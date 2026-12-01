@@ -1,0 +1,16 @@
+{
+  "name": "workshop-client",
+  "private": true,
+  "description": "The client half of workshop: the Elm page, its JavaScript and its CSS.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "check": "bin/check-client",
+    "format": "elm-format elm/src elm/tests elm/harness --yes"
+  },
+  "devDependencies": {
+    "elm": "0.19.1-6",
+    "elm-format": "0.8.8",
+    "elm-test": "0.19.1-revision16"
+  }
+}

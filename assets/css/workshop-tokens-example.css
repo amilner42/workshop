@@ -1,0 +1,131 @@
+/* The semantic tokens workshop.css reads, with a light and a dark value
+   each: a starting point for a host app without a design system of its
+   own. Import it before workshop.css, or copy it and change the values
+   (docs/client.md says what each token is for).
+
+   Light and dark: every colour is `light-dark(<light>, <dark>)`, resolved
+   by the element's `color-scheme`. The root follows the device unless the
+   host marks a choice on <html data-theme="light|dark">. A subtree marked
+   `data-scheme="dark"` (the image viewer locks itself dark) or
+   `data-scheme="light"` takes that scheme whatever the root's; its `color`
+   is set again there, because an inherited colour was resolved in the
+   parent's scheme. A host with tokens of its own must honour
+   `[data-scheme="dark"]` the same way, or the viewer is drawn light.
+
+   Browsers without `light-dark()` get the light values. */
+
+/* Light, for every browser */
+:root {
+  --surface-page: #dfe3e8;
+  --surface-raised: #f5f6f8;
+  --surface-sunken: #eaedf1;
+  --surface-hover: rgba(24, 32, 64, 0.06);
+  --surface-inverse: #23243a;
+  --surface-primary: #23243a;
+  --surface-idle: #b9b9c2;
+  --surface-scrim-soft: rgba(35, 36, 58, 0.35);
+  --fg-strong: #23243a;
+  --fg: #23243a;
+  --fg-secondary: #474c5f;
+  --fg-muted: #535869;
+  --fg-hint: #7f8290;
+  --fg-on-accent: #23243a;
+  --fg-on-inverse: #ffffff;
+  --fg-on-primary: #ffffff;
+  --fg-on-notice: #23243a;
+  --fg-error: #e3453b;
+  --border: rgba(24, 32, 64, 0.14);
+  --border-strong: rgba(24, 32, 64, 0.25);
+  --border-bold: #23243a;
+  --focus-ring: #2f5fd0;
+  --accent: #ffd93d;
+  --link: #2a56c2;
+  --notice: #dcaa52;
+  --danger: #e3453b;
+  --warning: #d9a100;
+  --success-fg: #1f7a45;
+  --success-soft: #e4f4e9;
+  --info-soft: #e6f3ff;
+  --skeleton: rgba(35, 36, 58, 0.07);
+  --code-bg: #eaedf1;
+  --code-fg: #23243a;
+}
+
+/* Light and dark */
+@supports (color: light-dark(#000, #fff)) {
+  :root {
+    color-scheme: light dark;
+    --surface-page: light-dark(#dfe3e8, #141a2c);
+    --surface-raised: light-dark(#f5f6f8, #1c2130);
+    --surface-sunken: light-dark(#eaedf1, #10152a);
+    --surface-hover: light-dark(rgba(24, 32, 64, 0.06), rgba(255, 255, 255, 0.06));
+    --surface-inverse: light-dark(#23243a, #bcc2d8);
+    --surface-primary: light-dark(#23243a, #ffd93d);
+    --surface-idle: light-dark(#b9b9c2, #5d6380);
+    --surface-scrim-soft: light-dark(rgba(35, 36, 58, 0.35), rgba(6, 8, 18, 0.45));
+    --fg-strong: light-dark(#23243a, #bcc2d8);
+    --fg: light-dark(#23243a, #b4bacf);
+    --fg-secondary: light-dark(#474c5f, #a3a9c2);
+    --fg-muted: light-dark(#535869, #9aa0b9);
+    --fg-hint: light-dark(#7f8290, #9aa0b9);
+    --fg-on-accent: light-dark(#23243a, #23243a);
+    --fg-on-inverse: light-dark(#ffffff, #141a2c);
+    --fg-on-primary: light-dark(#ffffff, #23243a);
+    --fg-on-notice: light-dark(#23243a, #23243a);
+    --fg-error: light-dark(#e3453b, #ff8f84);
+    --border: light-dark(rgba(24, 32, 64, 0.14), rgba(255, 255, 255, 0.08));
+    --border-strong: light-dark(rgba(24, 32, 64, 0.25), rgba(255, 255, 255, 0.16));
+    --border-bold: light-dark(#23243a, #9aa0b9);
+    --focus-ring: light-dark(#2f5fd0, #8fb0ff);
+    --accent: light-dark(#ffd93d, #ffd93d);
+    --link: light-dark(#2a56c2, #8fb0ff);
+    --notice: light-dark(#dcaa52, #dcaa52);
+    --danger: light-dark(#e3453b, #e3453b);
+    --warning: light-dark(#d9a100, #d9a100);
+    --success-fg: light-dark(#1f7a45, #7ad9a2);
+    --success-soft: light-dark(#e4f4e9, rgba(122, 217, 162, 0.12));
+    --info-soft: light-dark(#e6f3ff, rgba(143, 176, 255, 0.12));
+    --skeleton: light-dark(rgba(35, 36, 58, 0.07), rgba(188, 194, 216, 0.08));
+    --code-bg: light-dark(#eaedf1, #10152a);
+    --code-fg: light-dark(#23243a, #b4bacf);
+  }
+  :root[data-theme="light"], [data-scheme="light"] { color-scheme: light; }
+  :root[data-theme="dark"], [data-scheme="dark"] { color-scheme: dark; }
+  [data-scheme] { color: var(--fg); }
+}
+
+/* Faces, type, radii, shadows, motion: one value in both schemes */
+:root {
+  --family-text: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* the tiny capitals of the AGENT, SHIP and LIVE chips (8 to 9px): a
+     pixel face reads best there; any monospace will do */
+  --family-pixel: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-body: 13px;
+  --fs-md: 14px;
+  --fs-xl: 17px;
+  --round-sm: 4px;
+  --round-md: 8px;
+  --round-lg: 10px;
+  --round-xl: 14px;
+  --round-pill: 999px;
+  --elev-card: 0 1px 2px rgba(35, 36, 58, 0.05), 0 14px 28px -18px rgba(35, 36, 58, 0.28);
+  --elev-pop: 0 1px 2px rgba(35, 36, 58, 0.06), 0 16px 36px -14px rgba(35, 36, 58, 0.4);
+  --elev-raised: 0 1px 2px rgba(35, 36, 58, 0.06), 0 8px 24px -12px rgba(35, 36, 58, 0.25);
+  --elev-float: 0 18px 40px -16px rgba(35, 36, 58, 0.45);
+  --motion-fast: 120ms;
+  --motion-ease: ease;
+  --motion-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* the height of what the host draws above the Workshop (its bar): the
+     page fills the rest of the visual viewport */
+  --workshop-offset: 0px;
+}
+@supports (color: light-dark(#000, #fff)) {
+  :root {
+    --elev-card: 0 1px 2px light-dark(rgba(35, 36, 58, 0.05), rgba(0, 0, 0, 0.3)), 0 14px 28px -18px light-dark(rgba(35, 36, 58, 0.28), rgba(0, 0, 0, 0.55));
+    --elev-pop: 0 1px 2px light-dark(rgba(35, 36, 58, 0.06), rgba(0, 0, 0, 0.3)), 0 16px 36px -14px light-dark(rgba(35, 36, 58, 0.4), rgba(0, 0, 0, 0.65));
+    --elev-raised: 0 1px 2px light-dark(rgba(35, 36, 58, 0.06), rgba(0, 0, 0, 0.3)), 0 8px 24px -12px light-dark(rgba(35, 36, 58, 0.25), rgba(0, 0, 0, 0.55));
+    --elev-float: 0 18px 40px -16px light-dark(rgba(35, 36, 58, 0.45), rgba(0, 0, 0, 0.7));
+  }
+}

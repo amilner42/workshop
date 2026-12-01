@@ -1,0 +1,3023 @@
+port module Workshop.Page exposing
+    ( Model
+    , Msg(..)
+    , Out(..)
+    , Row(..)
+    , chips
+    , compose
+    , init
+    , leave
+    , open
+    , outgoing
+    , rows
+    , subscriptions
+    , title
+    , update
+    , view
+    , withConfig
+    )
+
+{-| The Workshop page: the owner and the members talk with the
+development agent in threads. Phone: the list, then a thread full-screen
+with a back arrow; from 1024px the two side by side. A thread is rows
+grouped by author with names and times, day separators, images in
+reserved boxes that open in the viewer (`Workshop.Viewer`: every image of
+the thread, left and right, zoom and pan), the agent's status pinned under
+the title, its quick replies (or the role's shortcuts) as chips over the
+composer, and approval cards the owner alone answers.
+
+Live through `assets/js/workshop.js` (one socket, the lobby and the open
+thread), sending through `Config.apiBase`. Every door is the server's to
+refuse: a 404 is drawn as the host's unknown page (`NotFound`).
+
+A host embeds it as any page of its own: `init` on a Workshop address
+(`Workshop.Route`), `open` on another one while the page is up, `update`
+(whose `Out` asks the host to navigate, or to show its unknown page),
+`view`, `subscriptions`, and `leave` when the reader goes elsewhere.
+
+-}
+
+import Browser.Events
+import File exposing (File)
+import File.Select
+import Html exposing (Html)
+import Html.Attributes as A exposing (class, classList, id)
+import Html.Events as E
+import Html.Keyed as Keyed
+import Json.Decode as D
+import Set exposing (Set)
+import Task
+import Time
+import Workshop.Api as W exposing (Author(..), Image, Message, Shortcut, Thread)
+import Workshop.Camera as WorkshopCamera
+import Workshop.Config exposing (Config)
+import Workshop.Http as Api
+import Workshop.Icon as Icon
+import Workshop.Releases as R
+import Workshop.Route as Route
+import Workshop.Text as Text
+import Workshop.Time exposing (clock, month, weekday)
+import Workshop.Viewer as Viewer
+
+
+
+-- PORTS
+
+
+port workshopOpen : { thread : Int } -> Cmd msg
+
+
+port workshopClose : () -> Cmd msg
+
+
+port workshopScroll : String -> Cmd msg
+
+
+port workshopFocus : String -> Cmd msg
+
+
+port workshopIn : (D.Value -> msg) -> Sub msg
+
+
+{-| The viewer's history entry (`workshop_viewer.js`): "open" pushes one at the
+same address, so the browser's Back closes the viewer ("viewer-back" on
+`workshopIn`); "close" goes back over it; "forget" leaves it (the page
+moved on by itself).
+-}
+port workshopViewer : String -> Cmd msg
+
+
+
+-- MODEL
+
+
+type Load
+    = Loading
+    | Ready
+    | Missing
+    | Failed
+
+
+type alias Attachment =
+    { file : File
+    , url : String
+    }
+
+
+{-| A message on its way: drawn at once, swapped for the real one when it
+lands (by its `ref`), or marked failed with a retry.
+-}
+type alias Pending =
+    { ref : String
+    , text : String
+    , files : List File
+    , urls : List String
+    , failed : Bool
+    , at : Int
+    }
+
+
+type alias Open =
+    { thread : Thread
+    , messages : List Message
+    , more : Bool
+    , loadingOlder : Bool
+    }
+
+
+type alias Model =
+    { config : Config
+    , selected : Maybe Int
+    , showArchived : Bool
+    , releasesOpen : Bool
+    , releases : Maybe R.Page
+    , releasesOlder : List R.Release
+    , releasesMore : Maybe Int
+    , releasesLoadingOlder : Bool
+    , releasesFailed : Bool
+    , composing : Bool
+    , listLoad : Load
+    , threadLoad : Load
+    , role : String
+    , me : String
+    , shortcuts : List Shortcut
+    , threads : List Thread
+    , listMore : Maybe String
+    , listPaged : Bool
+    , loadingMore : Bool
+    , current : Maybe Open
+    , atBottom : Bool
+    , below : Int
+    , arrived : Set Int
+    , draft : String
+    , attachments : List Attachment
+    , pending : List Pending
+    , nextRef : Int
+
+    -- The image viewer (`Workshop.Viewer`): the open image's id, and
+    -- which images have loaded or failed (the stage's spinner, its quiet
+    -- line)
+    , viewer : Maybe Int
+    , viewerLoaded : Set Int
+    , viewerFailed : Set Int
+    , answering : Maybe Int
+    , renaming : Maybe String
+    , now : Int
+    , zone : Time.Zone
+    , dragging : Bool
+    , notice : Maybe String
+
+    -- Where the bar's camera took its picture ("Page: /games/123456 ·
+    -- 390×844 · dark"): a chip over the new thread's
+    -- composer, sent under the words (`compose`)
+    , context : Maybe String
+    }
+
+
+type Out
+    = NoOut
+    | Go String
+    | NotFound
+
+
+{-| A Workshop address under the host's base (`Config.pageBase`).
+-}
+pathTo : Model -> Route.Route -> String
+pathTo model route =
+    Route.toPath model.config.pageBase route
+
+
+{-| The thread a Workshop address names, if any.
+-}
+selectedOf : Route.Route -> Maybe Int
+selectedOf at =
+    case at of
+        Route.Thread id ->
+            Just id
+
+        _ ->
+            Nothing
+
+
+init : Config -> Route.Route -> ( Model, Cmd Msg )
+init config at =
+    let
+        selected =
+            selectedOf at
+
+        model =
+            { config = config
+            , selected = selected
+            , showArchived = False
+            , releasesOpen = at == Route.Releases
+            , releases = Nothing
+            , releasesOlder = []
+            , releasesMore = Nothing
+            , releasesLoadingOlder = False
+            , releasesFailed = False
+            , composing = False
+            , listLoad = Loading
+            , threadLoad =
+                if selected == Nothing then
+                    Ready
+
+                else
+                    Loading
+            , role = ""
+            , me = ""
+            , shortcuts = []
+            , threads = []
+            , listMore = Nothing
+            , listPaged = False
+            , loadingMore = False
+            , current = Nothing
+            , atBottom = True
+            , below = 0
+            , arrived = Set.empty
+            , draft = ""
+            , attachments = []
+            , pending = []
+            , nextRef = 1
+            , viewer = Nothing
+            , viewerLoaded = Set.empty
+            , viewerFailed = Set.empty
+            , answering = Nothing
+            , renaming = Nothing
+            , now = 0
+            , zone = Time.utc
+            , dragging = False
+            , notice = Nothing
+            , context = Nothing
+            }
+    in
+    ( model
+    , Cmd.batch
+        [ W.fetchThreads config Nothing GotListing
+        , R.fetch config Nothing GotReleases
+        , fetchOpen model
+        , workshopOpen { thread = Maybe.withDefault 0 selected }
+        , Task.perform GotZone Time.here
+        , Task.perform Tick Time.now
+        ]
+    )
+
+
+fetchOpen : Model -> Cmd Msg
+fetchOpen model =
+    case model.selected of
+        Just id ->
+            W.fetchThread model.config id Nothing GotThread
+
+        Nothing ->
+            Cmd.none
+
+
+{-| Another Workshop address while on the page: the list stays, the
+thread changes (and its channel).
+-}
+open : Route.Route -> Model -> ( Model, Cmd Msg )
+open at model =
+    let
+        selected =
+            selectedOf at
+
+        releasesOpen =
+            at == Route.Releases
+    in
+    if selected == model.selected && releasesOpen == model.releasesOpen then
+        ( model, Cmd.none )
+
+    else if selected == model.selected then
+        -- Between the two tabs: to Releases leaves a new thread unsent; to
+        -- the Inbox keeps one the plus just opened (`NewThread`).
+        ( { model | releasesOpen = releasesOpen, composing = model.composing && not releasesOpen }, Cmd.none )
+
+    else
+        let
+            next =
+                { model
+                    | selected = selected
+                    , releasesOpen = releasesOpen
+                    , composing = model.composing && selected == Nothing && not releasesOpen
+                    , current = Nothing
+                    , threadLoad =
+                        if selected == Nothing then
+                            Ready
+
+                        else
+                            Loading
+                    , atBottom = True
+                    , below = 0
+                    , arrived = Set.empty
+                    , renaming = Nothing
+                    , viewer = Nothing
+                    , pending = List.filter .failed model.pending
+
+                    -- a camera's new thread left for another one is thrown
+                    -- away, its picture with it
+                    , context =
+                        if selected == Nothing then
+                            model.context
+
+                        else
+                            Nothing
+                    , attachments =
+                        if selected /= Nothing && model.context /= Nothing then
+                            []
+
+                        else
+                            model.attachments
+                }
+        in
+        ( next
+        , Cmd.batch
+            [ fetchOpen next
+            , workshopOpen { thread = Maybe.withDefault 0 selected }
+
+            -- Gone with the thread: its history entry is left as it is
+            -- (going back over it would undo this move).
+            , if model.viewer /= Nothing then
+                workshopViewer "forget"
+
+              else
+                Cmd.none
+            ]
+        )
+
+
+{-| The bar's camera's screenshot (`Workshop.Camera`): the
+new thread's composer open, the screenshot attached as a picked file is
+(the same checks, the same upload when it is sent), the line saying where
+the camera was tapped over it, and the caret in the box.
+-}
+compose : WorkshopCamera.Shot -> Model -> ( Model, Cmd Msg )
+compose shot model =
+    let
+        ( attached, cmd, _ ) =
+            attach [ shot.file ]
+                { model | composing = True, releasesOpen = False, draft = "", attachments = [], notice = Nothing, context = Just shot.context }
+    in
+    ( attached, Cmd.batch [ cmd, workshopFocus "ws-input" ] )
+
+
+{-| Leaving the page: the socket goes, and the viewer's history entry is
+forgotten (left where it is: going back over it would undo the move), so
+the next opening pushes one of its own.
+-}
+leave : Cmd msg
+leave =
+    Cmd.batch [ workshopClose (), workshopViewer "forget" ]
+
+
+withConfig : Config -> Model -> Model
+withConfig config model =
+    { model | config = config }
+
+
+title : Model -> String
+title model =
+    case ( onReleases model, model.current ) of
+        ( True, _ ) ->
+            "Releases"
+
+        ( False, Just o ) ->
+            o.thread.title
+
+        ( False, Nothing ) ->
+            "Workshop"
+
+
+{-| Which tab is up: Releases only while nothing of the Inbox's is open
+(a thread, the new thread's composer). Every way into a thread or the
+composer therefore selects the Inbox, whatever the address said before.
+-}
+onReleases : Model -> Bool
+onReleases model =
+    model.releasesOpen && model.selected == Nothing && not model.composing
+
+
+
+-- UPDATE
+
+
+type Msg
+    = GotListing (Result Api.Error W.Listing)
+    | GotMoreThreads Bool (Result Api.Error W.Listing)
+    | MoreThreads
+    | GotThread (Result Api.Error W.ThreadPage)
+    | GotOlder (Result Api.Error W.ThreadPage)
+    | Incoming D.Value
+    | Tick Time.Posix
+    | GotZone Time.Zone
+    | DraftChanged String
+    | Composed Bool
+    | Pressed String
+    | PressedShortcut Shortcut
+    | Pick
+    | Picked File (List File)
+    | Previewed File String
+    | Unattach Int
+    | DropContext
+    | DragOver Bool
+    | Sent String (Result Api.Error { message : Message, thread : Thread })
+    | Retry String
+    | Discard String
+    | Answer Int Bool
+    | Answered Int (Result Api.Error Message)
+    | OpenImage Int
+    | CloseImage
+    | ViewerStep Int (Maybe String)
+    | ViewerLoaded Int
+    | ViewerFailed Int
+    | ViewerFocus String
+    | Jump
+    | LoadOlder
+    | Back
+    | NewThread
+    | StartRename
+    | RenameChanged String
+    | SaveRename
+    | CancelRename
+    | Renamed (Result Api.Error Thread)
+    | Archive
+    | Archived (Result Api.Error ())
+    | Marked (Result Api.Error ())
+    | GotAll (Result Api.Error W.Listing)
+    | ToggleArchived
+    | InboxTab
+    | TabKey String
+    | Unarchive
+    | Unarchived (Result Api.Error Thread)
+    | GotReleases (Result Api.Error R.Page)
+    | OlderReleases
+    | RetryReleases
+    | GotOlderReleases (Result Api.Error R.Page)
+    | Escape
+    | Ignore
+
+
+{-| Every change, then one rule for the viewer: an open image the thread
+no longer holds (a refetch that kept only the newest page, a thread
+moved on) closes it, its history entry with it, so the viewer is never
+open without being on screen. The simpler of the two correct answers
+(rather than a snapshot of the images kept while it is open): what the
+reader sees is always the thread's.
+-}
+update : Msg -> Model -> ( Model, Cmd Msg, Out )
+update msg model =
+    let
+        ( next, cmd, out ) =
+            updatePage msg model
+    in
+    case next.viewer of
+        Just imageId ->
+            if Viewer.indexOf imageId (shownImages next) == Nothing then
+                ( { next | viewer = Nothing }, Cmd.batch [ cmd, workshopViewer "close" ], out )
+
+            else
+                ( next, cmd, out )
+
+        Nothing ->
+            ( next, cmd, out )
+
+
+updatePage : Msg -> Model -> ( Model, Cmd Msg, Out )
+updatePage msg model =
+    case msg of
+        GotListing (Ok listing) ->
+            if model.showArchived then
+                -- Asked before the toggle: the open list alone is not shown.
+                ( model, Cmd.none, NoOut )
+
+            else
+                landList listing model
+
+        GotListing (Err err) ->
+            refused err { model | listLoad = Failed }
+
+        GotAll (Ok listing) ->
+            if model.showArchived then
+                landList listing model
+
+            else
+                ( model, Cmd.none, NoOut )
+
+        GotAll (Err err) ->
+            refused err { model | listLoad = Failed }
+
+        -- The Inbox tab: always the page as a fresh landing shows it (the
+        -- link itself goes to /workshop): a new thread left unsent is
+        -- thrown away, as Back does.
+        InboxTab ->
+            ( leaveComposer model, Cmd.none, NoOut )
+
+        -- The tablist's keys: either arrow (two tabs), Home and End move to
+        -- the tab and select it.
+        TabKey key ->
+            let
+                releases =
+                    onReleases model
+
+                toReleases =
+                    case key of
+                        "Home" ->
+                            Just False
+
+                        "End" ->
+                            Just True
+
+                        "ArrowLeft" ->
+                            Just (not releases)
+
+                        "ArrowRight" ->
+                            Just (not releases)
+
+                        _ ->
+                            Nothing
+            in
+            case toReleases of
+                Just True ->
+                    ( model
+                    , workshopFocus "ws-tab-releases"
+                    , if releases then
+                        NoOut
+
+                      else
+                        Go (pathTo model Route.Releases)
+                    )
+
+                Just False ->
+                    ( leaveComposer model
+                    , workshopFocus "ws-tab-inbox"
+                    , if not model.releasesOpen && model.selected == Nothing then
+                        NoOut
+
+                      else
+                        Go (pathTo model Route.Inbox)
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        ToggleArchived ->
+            let
+                next =
+                    { model
+                        | showArchived = not model.showArchived
+                        , listLoad = Loading
+                        , threads = []
+                        , listMore = Nothing
+                        , listPaged = False
+                        , loadingMore = False
+                    }
+            in
+            ( next, fetchList next Nothing, NoOut )
+
+        MoreThreads ->
+            case ( model.listMore, model.loadingMore ) of
+                ( Just cursor, False ) ->
+                    ( { model | loadingMore = True }
+                    , (if model.showArchived then
+                        W.fetchAll
+
+                       else
+                        W.fetchThreads
+                      )
+                        model.config
+                        (Just cursor)
+                        (GotMoreThreads model.showArchived)
+                    , NoOut
+                    )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        GotMoreThreads archived (Ok listing) ->
+            -- A page asked for the other list (before a toggle) is not
+            -- this list's.
+            if archived /= model.showArchived || not model.loadingMore then
+                ( model, Cmd.none, NoOut )
+
+            else
+                ( { model
+                    | threads = model.threads ++ List.filter (\t -> not (List.any (\o -> o.id == t.id) model.threads)) listing.threads
+                    , listMore = listing.more
+                    , listPaged = True
+                    , loadingMore = False
+                  }
+                , Cmd.none
+                , NoOut
+                )
+
+        GotMoreThreads archived (Err _) ->
+            if archived == model.showArchived then
+                ( { model | loadingMore = False }, Cmd.none, NoOut )
+
+            else
+                ( model, Cmd.none, NoOut )
+
+        GotThread (Ok page) ->
+            if Just page.thread.id /= model.selected then
+                ( model, Cmd.none, NoOut )
+
+            else
+                let
+                    landed =
+                        { model
+                            | threadLoad = Ready
+                            , role = page.role
+                            , me = page.me
+                            , shortcuts = page.shortcuts
+                            , current = Just { thread = page.thread, messages = page.messages, more = page.more, loadingOlder = False }
+                            , threads =
+                                List.map
+                                    (\t ->
+                                        if t.id == page.thread.id then
+                                            { t | unread = 0, status = page.thread.status }
+
+                                        else
+                                            t
+                                    )
+                                    model.threads
+                            , below = 0
+                        }
+                in
+                ( landed, Cmd.batch [ workshopScroll "bottom", markNewest landed ], NoOut )
+
+        GotThread (Err err) ->
+            refused err { model | threadLoad = Failed }
+
+        GotOlder (Ok page) ->
+            case model.current of
+                Just o ->
+                    ( { model | current = Just { o | messages = page.messages ++ o.messages, more = page.more, loadingOlder = False } }
+                    , workshopScroll "release"
+                    , NoOut
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        GotOlder (Err _) ->
+            ( { model | current = Maybe.map (\o -> { o | loadingOlder = False }) model.current }, Cmd.none, NoOut )
+
+        Incoming value ->
+            incoming value model
+
+        Tick posix ->
+            ( { model | now = Time.posixToMillis posix }, Cmd.none, NoOut )
+
+        GotZone zone ->
+            ( { model | zone = zone }, Cmd.none, NoOut )
+
+        DraftChanged text ->
+            ( { model | draft = text }, Cmd.none, NoOut )
+
+        Composed _ ->
+            send model.draft model
+
+        Pressed words ->
+            sendOnly words model
+
+        PressedShortcut shortcut ->
+            if shortcut.action == "attach" then
+                ( model, File.Select.files [ "image/png", "image/jpeg", "image/webp", "image/gif" ] Picked, NoOut )
+
+            else
+                sendOnly shortcut.label model
+
+        Pick ->
+            ( model, File.Select.files [ "image/png", "image/jpeg", "image/webp", "image/gif" ] Picked, NoOut )
+
+        Picked file more ->
+            attach (file :: more) model
+
+        Previewed file url ->
+            ( { model
+                | attachments =
+                    List.map
+                        (\a ->
+                            if a.file == file && a.url == "" then
+                                { a | url = url }
+
+                            else
+                                a
+                        )
+                        model.attachments
+              }
+            , Cmd.none
+            , NoOut
+            )
+
+        Unattach i ->
+            ( { model | attachments = List.take i model.attachments ++ List.drop (i + 1) model.attachments }, Cmd.none, NoOut )
+
+        DropContext ->
+            ( { model | context = Nothing }, workshopFocus "ws-input", NoOut )
+
+        DragOver on ->
+            ( { model | dragging = on }, Cmd.none, NoOut )
+
+        Sent ref (Ok { message, thread }) ->
+            let
+                wasNew =
+                    model.selected == Nothing
+
+                -- Only into the list it belongs in: a message into an
+                -- archived thread leaves it archived (in the list only
+                -- while archived threads are shown).
+                shown threads =
+                    if not thread.archived || model.showArchived then
+                        upsertThread thread threads
+
+                    else
+                        threads
+
+                landed =
+                    { model
+                        | pending = List.filter (\p -> p.ref /= ref) model.pending
+                        , threads = shown model.threads
+                    }
+                        |> addMessage message
+            in
+            if wasNew then
+                ( { landed | threads = shown landed.threads }
+                , Cmd.none
+                , Go (pathTo model (Route.Thread thread.id))
+                )
+
+            else
+                ( landed, workshopScroll "smooth", NoOut )
+
+        Sent ref (Err err) ->
+            case err of
+                Api.ApiError { message } ->
+                    ( { model
+                        | pending =
+                            List.map
+                                (\p ->
+                                    if p.ref == ref then
+                                        { p | failed = True }
+
+                                    else
+                                        p
+                                )
+                                model.pending
+                        , notice = Just message
+                      }
+                    , Cmd.none
+                    , NoOut
+                    )
+
+                _ ->
+                    ( { model
+                        | pending =
+                            List.map
+                                (\p ->
+                                    if p.ref == ref then
+                                        { p | failed = True }
+
+                                    else
+                                        p
+                                )
+                                model.pending
+                      }
+                    , Cmd.none
+                    , NoOut
+                    )
+
+        Retry ref ->
+            case List.filter (\p -> p.ref == ref) model.pending of
+                p :: _ ->
+                    ( { model
+                        | pending =
+                            List.map
+                                (\q ->
+                                    if q.ref == ref then
+                                        { q | failed = False }
+
+                                    else
+                                        q
+                                )
+                                model.pending
+                        , notice = Nothing
+                      }
+                    , W.post model.config model.selected { text = p.text, ref = p.ref, files = p.files } (Sent p.ref)
+                    , NoOut
+                    )
+
+                [] ->
+                    ( model, Cmd.none, NoOut )
+
+        Discard ref ->
+            ( { model | pending = List.filter (\p -> p.ref /= ref) model.pending, notice = Nothing }, Cmd.none, NoOut )
+
+        Answer id approve ->
+            if model.answering /= Nothing then
+                ( model, Cmd.none, NoOut )
+
+            else
+                ( { model | answering = Just id }, W.answer model.config id approve (Answered id), NoOut )
+
+        Answered _ (Ok card) ->
+            ( replaceMessage card { model | answering = Nothing }, Cmd.none, NoOut )
+
+        Answered _ (Err _) ->
+            -- Answered already (another tap, another tab): ask the thread
+            -- again so the card shows its stamp.
+            ( { model | answering = Nothing }, refetch model, NoOut )
+
+        OpenImage imageId ->
+            if Viewer.indexOf imageId (shownImages model) == Nothing then
+                ( model, Cmd.none, NoOut )
+
+            else
+                -- A failure is asked again on every opening (a minute's
+                -- limit passes; a network comes back).
+                ( { model | viewer = Just imageId, viewerFailed = Set.empty }
+                , Cmd.batch [ workshopViewer "open", workshopFocus Viewer.dialogId ]
+                , NoOut
+                )
+
+        CloseImage ->
+            closeViewer True model
+
+        ViewerStep by source ->
+            case model.viewer of
+                Just imageId ->
+                    let
+                        shown =
+                            shownImages model
+                    in
+                    case Viewer.indexOf imageId shown |> Maybe.andThen (\at -> Viewer.neighbour at by shown |> Maybe.map (Tuple.pair at)) of
+                        Just ( at, next ) ->
+                            let
+                                nextAt =
+                                    at + by
+
+                                -- The arrow that was pressed (or held the
+                                -- focus) is disabled at the end: the focus
+                                -- goes to the dialog, never out of it.
+                                spent =
+                                    case source of
+                                        Just arrowId ->
+                                            not (List.member arrowId (Viewer.controls nextAt (List.length shown)))
+
+                                        Nothing ->
+                                            False
+                            in
+                            ( { model | viewer = Just next.image.id }
+                            , if spent then
+                                workshopFocus Viewer.dialogId
+
+                              else
+                                Cmd.none
+                            , NoOut
+                            )
+
+                        Nothing ->
+                            ( model, Cmd.none, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        ViewerLoaded imageId ->
+            ( { model | viewerLoaded = Set.insert imageId model.viewerLoaded }, Cmd.none, NoOut )
+
+        ViewerFailed imageId ->
+            ( { model | viewerFailed = Set.insert imageId model.viewerFailed }, Cmd.none, NoOut )
+
+        ViewerFocus elementId ->
+            ( model, workshopFocus elementId, NoOut )
+
+        Escape ->
+            if viewerShown model then
+                closeViewer True model
+
+            else
+                ( { model | renaming = Nothing }, Cmd.none, NoOut )
+
+        Jump ->
+            ( { model | below = 0, atBottom = True }, Cmd.batch [ workshopScroll "smooth", markNewest model ], NoOut )
+
+        LoadOlder ->
+            case model.current of
+                Just o ->
+                    if o.loadingOlder || not o.more then
+                        ( model, Cmd.none, NoOut )
+
+                    else
+                        ( { model | current = Just { o | loadingOlder = True } }
+                        , Cmd.batch
+                            [ workshopScroll "hold"
+                            , W.fetchThread model.config o.thread.id (List.head o.messages |> Maybe.map .id) GotOlder
+                            ]
+                        , NoOut
+                        )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        -- Leaving a new thread unsent throws it away: the words, the
+        -- images (a camera's picture too) and where it was taken.
+        Back ->
+            if onReleases model then
+                ( model, Cmd.none, Go (pathTo model Route.Inbox) )
+
+            else if model.composing then
+                ( leaveComposer model, Cmd.none, NoOut )
+
+            else
+                ( model, Cmd.none, Go (pathTo model Route.Inbox) )
+
+        -- The plus, from anywhere (a thread, the Releases tab): the new
+        -- thread's composer, on the Inbox at /workshop.
+        NewThread ->
+            if model.selected == Nothing then
+                ( { model | composing = True, releasesOpen = False, draft = "", attachments = [], context = Nothing }
+                , workshopFocus "ws-input"
+                , if model.releasesOpen then
+                    Go (pathTo model Route.Inbox)
+
+                  else
+                    NoOut
+                )
+
+            else
+                ( { model | composing = True, releasesOpen = False }, workshopFocus "ws-input", Go (pathTo model Route.Inbox) )
+
+        StartRename ->
+            ( { model | renaming = Maybe.map (\o -> o.thread.title) model.current }, workshopFocus "ws-rename", NoOut )
+
+        RenameChanged text ->
+            ( { model | renaming = Just text }, Cmd.none, NoOut )
+
+        SaveRename ->
+            case ( model.renaming, model.selected ) of
+                ( Just text, Just id ) ->
+                    if String.trim text == "" then
+                        ( { model | renaming = Nothing }, Cmd.none, NoOut )
+
+                    else
+                        ( { model | renaming = Nothing }, W.rename model.config id text Renamed, NoOut )
+
+                _ ->
+                    ( { model | renaming = Nothing }, Cmd.none, NoOut )
+
+        CancelRename ->
+            ( { model | renaming = Nothing }, Cmd.none, NoOut )
+
+        Renamed (Ok thread) ->
+            ( retitle thread.id thread.title model, Cmd.none, NoOut )
+
+        Renamed (Err _) ->
+            ( model, Cmd.none, NoOut )
+
+        Archive ->
+            case model.selected of
+                Just id ->
+                    ( { model | threads = archivedRow id True model }, W.archive model.config id Archived, Go (pathTo model Route.Inbox) )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        Archived _ ->
+            ( model, Cmd.none, NoOut )
+
+        Unarchive ->
+            case model.selected of
+                Just id ->
+                    ( model, W.unarchive model.config id Unarchived, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        Unarchived (Ok thread) ->
+            -- It reads as before; only its row changes: back in the open
+            -- list (asked again), or undimmed where archived ones show.
+            ( markArchived thread.id False { model | threads = archivedRow thread.id False model }
+            , if model.showArchived then
+                Cmd.none
+
+              else
+                fetchList model Nothing
+            , NoOut
+            )
+
+        Unarchived (Err _) ->
+            ( model, Cmd.none, NoOut )
+
+        Marked _ ->
+            ( model, Cmd.none, NoOut )
+
+        GotReleases (Ok page) ->
+            -- The newest page, again or for the first time: older pages
+            -- start over from its cursor.
+            ( { model | releases = Just page, releasesOlder = [], releasesMore = page.more, releasesFailed = False }, Cmd.none, NoOut )
+
+        GotReleases (Err _) ->
+            -- Never the unknown page: mid-roll an older machine has no
+            -- releases door and says 404 to a role-holder. Who may see the
+            -- Workshop at all is the route's gate and the list's read.
+            ( { model | releasesFailed = True }, Cmd.none, NoOut )
+
+        RetryReleases ->
+            ( { model | releasesFailed = False }, R.fetch model.config Nothing GotReleases, NoOut )
+
+        OlderReleases ->
+            case ( model.releasesMore, model.releasesLoadingOlder ) of
+                ( Just before, False ) ->
+                    ( { model | releasesLoadingOlder = True }, R.fetch model.config (Just before) GotOlderReleases, NoOut )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        GotOlderReleases (Ok page) ->
+            ( { model
+                | releasesOlder = model.releasesOlder ++ page.releases
+                , releasesMore = page.more
+                , releasesLoadingOlder = False
+              }
+            , Cmd.none
+            , NoOut
+            )
+
+        GotOlderReleases (Err _) ->
+            ( { model | releasesLoadingOlder = False }, Cmd.none, NoOut )
+
+        Ignore ->
+            ( model, Cmd.none, NoOut )
+
+
+{-| The list's first page (or the page after a cursor) of the threads it
+shows: the open ones, or (Show archived) the open and the archived
+together.
+-}
+fetchList : Model -> Maybe String -> Cmd Msg
+fetchList model before =
+    if model.showArchived then
+        W.fetchAll model.config before GotAll
+
+    else
+        W.fetchThreads model.config before GotListing
+
+
+{-| A thread archived or back, as the list shows it: where archived ones
+show, its row stays and dims (or brightens); else an archived one leaves.
+-}
+archivedRow : Int -> Bool -> Model -> List Thread
+archivedRow threadId archived model =
+    if archived && not model.showArchived then
+        List.filter (\t -> t.id /= threadId) model.threads
+
+    else
+        List.map
+            (\t ->
+                if t.id == threadId then
+                    { t | archived = archived }
+
+                else
+                    t
+            )
+            model.threads
+
+
+{-| Every image of the open thread in order, a message's and a card's
+alike, each with its caption for the viewer: who and when, and the
+message's first line (a card's title).
+-}
+shownImages : Model -> List Viewer.Shown
+shownImages model =
+    case model.current of
+        Just o ->
+            o.messages
+                |> List.concatMap
+                    (\m ->
+                        let
+                            who =
+                                case m.author of
+                                    Agent ->
+                                        "Agent"
+
+                                    Person p ->
+                                        if p.id == model.me then
+                                            "You"
+
+                                        else
+                                            p.name
+
+                            words =
+                                case m.card of
+                                    Just c ->
+                                        c.title
+
+                                    Nothing ->
+                                        m.body |> String.lines |> List.head |> Maybe.withDefault "" |> String.left 120
+                        in
+                        List.map (\img -> { image = img, who = who ++ " · " ++ ago model.zone model.now m.at, words = words }) m.images
+                    )
+
+        Nothing ->
+            []
+
+
+{-| The viewer is on screen: an image open that the thread holds. Its
+keys listen only then.
+-}
+viewerShown : Model -> Bool
+viewerShown model =
+    case model.viewer of
+        Just imageId ->
+            Viewer.indexOf imageId (shownImages model) /= Nothing
+
+        Nothing ->
+            False
+
+
+{-| The viewer closes: the focus goes back to the open image's thumbnail,
+and (unless the browser's Back already did) its history entry goes.
+-}
+closeViewer : Bool -> Model -> ( Model, Cmd Msg, Out )
+closeViewer goBack model =
+    case model.viewer of
+        Just imageId ->
+            ( { model | viewer = Nothing }
+            , Cmd.batch
+                [ if goBack then
+                    workshopViewer "close"
+
+                  else
+                    Cmd.none
+                , workshopFocus ("ws-thumb-" ++ String.fromInt imageId)
+                ]
+            , NoOut
+            )
+
+        Nothing ->
+            ( model, Cmd.none, NoOut )
+
+
+{-| A new thread left unsent is thrown away: the words, the images (a
+camera's picture too) and where it was taken.
+-}
+leaveComposer : Model -> Model
+leaveComposer model =
+    if model.composing then
+        { model | composing = False, draft = "", attachments = [], context = Nothing, notice = Nothing }
+
+    else
+        model
+
+
+{-| The first page, again or for the first time: once further pages are
+in, it is merged into them (and the cursor kept).
+-}
+landList : W.Listing -> Model -> ( Model, Cmd Msg, Out )
+landList listing model =
+    ( { model
+        | listLoad = Ready
+        , role = listing.role
+        , me = listing.me
+        , shortcuts = listing.shortcuts
+        , threads =
+            if model.listPaged then
+                -- Pins all come on the first page (either list): one not
+                -- on it any more has been answered.
+                model.threads
+                    |> List.filter (\t -> not t.needsYou)
+                    |> (\kept -> List.foldl upsertListed kept listing.threads)
+                    |> ordered
+
+            else
+                listing.threads
+        , listMore =
+            if model.listPaged then
+                model.listMore
+
+            else
+                listing.more
+      }
+    , Cmd.none
+    , NoOut
+    )
+
+
+refetch : Model -> Cmd Msg
+refetch model =
+    case model.selected of
+        Just t ->
+            W.fetchThread model.config t Nothing GotThread
+
+        Nothing ->
+            Cmd.none
+
+
+refused : Api.Error -> Model -> ( Model, Cmd Msg, Out )
+refused err model =
+    if Api.errorCode err == "not_found" then
+        ( { model | listLoad = Missing, threadLoad = Missing }, Cmd.none, NotFound )
+
+    else
+        ( model, Cmd.none, NoOut )
+
+
+{-| Mark the open thread read up to its newest message.
+-}
+markNewest : Model -> Cmd Msg
+markNewest model =
+    case model.current |> Maybe.andThen (\o -> List.reverse o.messages |> List.head) of
+        Just newest ->
+            W.markRead model.config newest.threadId newest.id Marked
+
+        Nothing ->
+            Cmd.none
+
+
+{-| A chip's words, sent as they are: the draft and its images stay.
+-}
+sendOnly : String -> Model -> ( Model, Cmd Msg, Out )
+sendOnly words model =
+    let
+        ( sent, cmd, out ) =
+            send words { model | attachments = [], context = Nothing }
+    in
+    ( { sent | draft = model.draft, attachments = model.attachments, context = model.context }, cmd, out )
+
+
+{-| What a send carries: the words, then the camera's line under them
+(alone when there are no words).
+-}
+outgoing : String -> Maybe String -> String
+outgoing words context =
+    case ( String.trim words, context ) of
+        ( "", Just line ) ->
+            line
+
+        ( said, Just line ) ->
+            said ++ "\n\n" ++ line
+
+        ( said, Nothing ) ->
+            said
+
+
+send : String -> Model -> ( Model, Cmd Msg, Out )
+send words model =
+    let
+        text =
+            outgoing words model.context
+
+        files =
+            List.map .file model.attachments
+    in
+    if String.trim words == "" && files == [] then
+        ( model, Cmd.none, NoOut )
+
+    else
+        let
+            ref =
+                "c" ++ String.fromInt model.nextRef ++ "-" ++ String.fromInt (modBy 100000 model.now)
+
+            pending =
+                { ref = ref, text = text, files = files, urls = List.map .url model.attachments, failed = False, at = model.now }
+        in
+        ( { model
+            | pending = model.pending ++ [ pending ]
+            , nextRef = model.nextRef + 1
+            , draft = ""
+            , attachments = []
+            , notice = Nothing
+            , context = Nothing
+            , below = 0
+          }
+        , Cmd.batch
+            [ W.post model.config model.selected { text = text, ref = ref, files = files } (Sent ref)
+            , workshopScroll "smooth"
+            ]
+        , NoOut
+        )
+
+
+attach : List File -> Model -> ( Model, Cmd Msg, Out )
+attach files model =
+    let
+        room =
+            4 - List.length model.attachments
+
+        images =
+            files
+                |> List.filter (\f -> List.member (File.mime f) [ "image/png", "image/jpeg", "image/webp", "image/gif" ])
+
+        taken =
+            List.take room images
+
+        notice =
+            if List.length images > room then
+                Just "Up to 4 images."
+
+            else if List.length images < List.length files then
+                Just "PNG, JPEG, WebP or GIF only."
+
+            else if List.any (\f -> File.size f > 6000000) taken then
+                Just "Each image is 6 MB at most."
+
+            else
+                Nothing
+
+        fits =
+            List.filter (\f -> File.size f <= 6000000) taken
+    in
+    ( { model | attachments = model.attachments ++ List.map (\f -> { file = f, url = "" }) fits, notice = notice, dragging = False }
+    , Cmd.batch
+        (workshopFocus "ws-input"
+            :: List.map (\f -> Task.perform (Previewed f) (File.toUrl f)) fits
+        )
+    , NoOut
+    )
+
+
+{-| A thread a send answered with: to the top, keeping what only the list
+knows (the unread count, the pin, the preview until the lobby's line
+brings the new one).
+-}
+upsertThread : Thread -> List Thread -> List Thread
+upsertThread thread threads =
+    let
+        kept =
+            List.filter (\t -> t.id /= thread.id) threads
+
+        old =
+            List.filter (\t -> t.id == thread.id) threads |> List.head
+    in
+    ordered
+        ({ thread
+            | unread = Maybe.map .unread old |> Maybe.withDefault 0
+            , needsYou = Maybe.map .needsYou old |> Maybe.withDefault False
+            , preview =
+                case thread.preview of
+                    Just p ->
+                        Just p
+
+                    Nothing ->
+                        Maybe.andThen .preview old
+         }
+            :: kept
+        )
+
+
+{-| A listed thread, fresh from the server, in place of the one held.
+-}
+upsertListed : Thread -> List Thread -> List Thread
+upsertListed thread threads =
+    thread :: List.filter (\t -> t.id /= thread.id) threads
+
+
+{-| The list's order, the server's: a card waiting for the owner first,
+then the newest activity.
+-}
+ordered : List Thread -> List Thread
+ordered threads =
+    List.sortWith
+        (\a b ->
+            case ( a.needsYou, b.needsYou ) of
+                ( True, False ) ->
+                    LT
+
+                ( False, True ) ->
+                    GT
+
+                _ ->
+                    case compare b.lastMessageMs a.lastMessageMs of
+                        EQ ->
+                            compare b.id a.id
+
+                        o ->
+                            o
+        )
+        threads
+
+
+retitle : Int -> String -> Model -> Model
+retitle id newTitle model =
+    { model
+        | threads =
+            List.map
+                (\t ->
+                    if t.id == id then
+                        { t | title = newTitle }
+
+                    else
+                        t
+                )
+                model.threads
+        , current =
+            Maybe.map
+                (\o ->
+                    if o.thread.id == id then
+                        let
+                            t =
+                                o.thread
+                        in
+                        { o | thread = { t | title = newTitle } }
+
+                    else
+                        o
+                )
+                model.current
+    }
+
+
+{-| A message into the open thread, once (by id), in order.
+-}
+addMessage : Message -> Model -> Model
+addMessage message model =
+    case model.current of
+        Just o ->
+            if o.thread.id /= message.threadId || List.any (\m -> m.id == message.id) o.messages then
+                model
+
+            else
+                { model
+                    | current = Just { o | messages = o.messages ++ [ message ] }
+                    , arrived = Set.insert message.id model.arrived
+                    , pending =
+                        case message.clientRef of
+                            Just ref ->
+                                List.filter (\p -> p.ref /= ref) model.pending
+
+                            Nothing ->
+                                model.pending
+                }
+
+        Nothing ->
+            model
+
+
+replaceMessage : Message -> Model -> Model
+replaceMessage message model =
+    { model
+        | current =
+            Maybe.map
+                (\o ->
+                    { o
+                        | messages =
+                            List.map
+                                (\m ->
+                                    if m.id == message.id then
+                                        message
+
+                                    else
+                                        m
+                                )
+                                o.messages
+                    }
+                )
+                model.current
+    }
+
+
+incoming : D.Value -> Model -> ( Model, Cmd Msg, Out )
+incoming value model =
+    case D.decodeValue (D.map2 Tuple.pair (D.field "type" D.string) (D.field "payload" D.value)) value of
+        -- A paste the page made into pictures it takes (`workshop_camera.js`:
+        -- a Mac's TIFF, Photos' HEIC, an <img> in copied HTML, redrawn as
+        -- PNG): attached as a picked file is.
+        Ok ( "pasted", payload ) ->
+            case D.decodeValue (D.list File.decoder) payload of
+                Ok (f :: more) ->
+                    attach (f :: more) model
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Ok ( "message", payload ) ->
+            case D.decodeValue W.messageDecoder payload of
+                Ok message ->
+                    let
+                        mine =
+                            case message.author of
+                                Person p ->
+                                    p.id == model.me
+
+                                Agent ->
+                                    False
+
+                        added =
+                            addMessage message model
+                    in
+                    if mine || model.atBottom then
+                        ( { added | below = 0 }
+                        , Cmd.batch
+                            [ workshopScroll "smooth"
+                            , if mine then
+                                Cmd.none
+
+                              else
+                                W.markRead model.config message.threadId message.id Marked
+                            ]
+                        , NoOut
+                        )
+
+                    else if message.kind == "answer" then
+                        ( added, Cmd.none, NoOut )
+
+                    else
+                        ( { added | below = added.below + 1 }, Cmd.none, NoOut )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Ok ( "card", payload ) ->
+            case D.decodeValue W.messageDecoder payload of
+                Ok card ->
+                    ( replaceMessage card model, Cmd.none, NoOut )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Ok ( "status", payload ) ->
+            case D.decodeValue W.statusEventDecoder payload of
+                Ok { threadId, status } ->
+                    ( setStatus threadId status model, Cmd.none, NoOut )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Ok ( "thread", payload ) ->
+            case D.decodeValue W.threadDecoder payload of
+                Ok thread ->
+                    ( retitle thread.id thread.title model, Cmd.none, NoOut )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Ok ( "activity", payload ) ->
+            if D.decodeValue (D.field "kind" D.string) payload == Ok "release" then
+                -- The agent wrote a deploy up: the tag and the releases again.
+                ( model, R.fetch model.config Nothing GotReleases, NoOut )
+
+            else
+                activityLine payload model
+
+        Ok ( "joined", _ ) ->
+            -- After a drop: anything missed while away.
+            ( model
+            , Cmd.batch
+                [ if model.current /= Nothing then
+                    refetch model
+
+                  else
+                    Cmd.none
+                , R.fetch model.config Nothing GotReleases
+                ]
+            , NoOut
+            )
+
+        Ok ( "viewer-back", _ ) ->
+            -- The browser's Back closed the viewer (its history entry is
+            -- spent already: nothing to go back over).
+            closeViewer False model
+
+        Ok ( "scrolled", payload ) ->
+            case D.decodeValue (D.field "at_bottom" D.bool) payload of
+                Ok at ->
+                    ( { model
+                        | atBottom = at
+                        , below =
+                            if at then
+                                0
+
+                            else
+                                model.below
+                      }
+                    , if at && model.below > 0 then
+                        markNewest model
+
+                      else
+                        Cmd.none
+                    , NoOut
+                    )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        _ ->
+            ( model, Cmd.none, NoOut )
+
+
+{-| A lobby line about a thread: a status, or a message anywhere.
+-}
+activityLine : D.Value -> Model -> ( Model, Cmd Msg, Out )
+activityLine payload model =
+    case ( D.decodeValue W.activityDecoder payload, D.decodeValue W.statusEventDecoder payload ) of
+        ( Ok a, Ok s ) ->
+            if a.kind == "status" then
+                -- The list shows what the agent is doing in each thread.
+                ( setStatus s.threadId s.status model, Cmd.none, NoOut )
+
+            else
+                activity a model
+
+        ( Ok a, Err _ ) ->
+            activity a model
+
+        _ ->
+            ( model, Cmd.none, NoOut )
+
+
+setStatus : Int -> Maybe W.Status -> Model -> Model
+setStatus threadId status model =
+    { model
+        | threads =
+            List.map
+                (\t ->
+                    if t.id == threadId then
+                        { t | status = status }
+
+                    else
+                        t
+                )
+                model.threads
+        , current =
+            Maybe.map
+                (\o ->
+                    if o.thread.id == threadId then
+                        let
+                            t =
+                                o.thread
+                        in
+                        { o | thread = { t | status = status } }
+
+                    else
+                        o
+                )
+                model.current
+    }
+
+
+{-| The open thread, archived or back: its head's button follows.
+-}
+markArchived : Int -> Bool -> Model -> Model
+markArchived threadId archived model =
+    { model
+        | current =
+            Maybe.map
+                (\o ->
+                    if o.thread.id == threadId then
+                        let
+                            t =
+                                o.thread
+                        in
+                        { o | thread = { t | archived = archived } }
+
+                    else
+                        o
+                )
+                model.current
+    }
+
+
+activity : W.Activity -> Model -> ( Model, Cmd Msg, Out )
+activity a model =
+    case a.kind of
+        "archived" ->
+            -- Out of the open list; dimmed where archived ones show.
+            ( markArchived a.threadId True { model | threads = archivedRow a.threadId True model }, Cmd.none, NoOut )
+
+        "unarchived" ->
+            -- Back in the open list (asked again: it may be pages away);
+            -- undimmed where archived ones show.
+            ( markArchived a.threadId False { model | threads = archivedRow a.threadId False model }
+            , if model.showArchived then
+                Cmd.none
+
+              else
+                fetchList model Nothing
+            , NoOut
+            )
+
+        "status" ->
+            ( model, Cmd.none, NoOut )
+
+        "thread" ->
+            ( retitle a.threadId (Maybe.withDefault "" a.title) model, Cmd.none, NoOut )
+
+        kind ->
+            let
+                known =
+                    List.any (\t -> t.id == a.threadId) model.threads
+
+                isOpen =
+                    model.selected == Just a.threadId
+
+                counts =
+                    (kind == "text" || kind == "approval") && a.authorId /= Just model.me && not isOpen
+            in
+            if not known || kind == "approval" || kind == "answer" || kind == "withdrawn" then
+                -- A thread the list has not got, or a card asked,
+                -- answered or withdrawn (the pins move): the first page again.
+                ( model, fetchList model Nothing, NoOut )
+
+            else
+                let
+                    bumped =
+                        model.threads
+                            |> List.map
+                                (\t ->
+                                    if t.id == a.threadId then
+                                        { t
+                                            | unread =
+                                                if counts then
+                                                    t.unread + 1
+
+                                                else
+                                                    t.unread
+                                            , lastMessageMs = Maybe.withDefault t.lastMessageMs a.at
+                                            , lastMessageId = Maybe.withDefault t.lastMessageId a.messageId
+                                            , preview =
+                                                case a.preview of
+                                                    Just p ->
+                                                        Just p
+
+                                                    Nothing ->
+                                                        t.preview
+                                        }
+
+                                    else
+                                        t
+                                )
+                            |> ordered
+                in
+                ( { model | threads = bumped }, Cmd.none, NoOut )
+
+
+
+-- WHAT THE THREAD SHOWS
+
+
+{-| A thread's rows: a day's separator, a group of one author's messages,
+a quiet status line, an approval card. Answers are not rows: the card
+wears its stamp.
+-}
+type Row
+    = Day String
+    | Group { author : Author, mine : Bool, at : Int, messages : List Message }
+    | Quiet Message
+    | CardRow Message
+
+
+rows : Time.Zone -> Int -> String -> List Message -> List Row
+rows zone now me messages =
+    messages
+        |> List.filter (\m -> m.kind /= "answer")
+        |> List.foldl (step zone now me) ( [], Nothing, Nothing )
+        |> (\( acc, _, _ ) -> List.reverse acc)
+
+
+step : Time.Zone -> Int -> String -> Message -> ( List Row, Maybe String, Maybe ( String, Int ) ) -> ( List Row, Maybe String, Maybe ( String, Int ) )
+step zone now me m ( acc, lastDay, lastAuthor ) =
+    let
+        day =
+            dayLabel zone now m.at
+
+        withDay =
+            if Just day /= lastDay then
+                Day day :: acc
+
+            else
+                acc
+
+        key =
+            authorKey m.author
+
+        sameGroup =
+            Just day
+                == lastDay
+                && (case lastAuthor of
+                        Just ( k, at ) ->
+                            k == key && m.at - at < 5 * 60 * 1000
+
+                        Nothing ->
+                            False
+                   )
+    in
+    case m.kind of
+        "status" ->
+            ( Quiet m :: withDay, Just day, Nothing )
+
+        "approval" ->
+            ( CardRow m :: withDay, Just day, Nothing )
+
+        _ ->
+            case ( sameGroup, withDay ) of
+                ( True, (Group g) :: rest ) ->
+                    ( Group { g | messages = g.messages ++ [ m ] } :: rest, Just day, Just ( key, m.at ) )
+
+                _ ->
+                    ( Group { author = m.author, mine = key == "u:" ++ me, at = m.at, messages = [ m ] } :: withDay, Just day, Just ( key, m.at ) )
+
+
+authorKey : Author -> String
+authorKey author =
+    case author of
+        Person p ->
+            "u:" ++ p.id
+
+        Agent ->
+            "agent"
+
+
+{-| The chips over the composer: the newest message's quick replies when
+it is the agent's and nothing came after it (nor is on its way), else the
+role's shortcuts.
+-}
+chips : Model -> ( Bool, List Shortcut )
+chips model =
+    let
+        newest =
+            model.current
+                |> Maybe.andThen (\o -> o.messages |> List.filter (\m -> m.kind /= "answer") |> List.reverse |> List.head)
+    in
+    case newest of
+        Just m ->
+            if m.author == Agent && m.replies /= [] && model.pending == [] then
+                ( True, List.map (\r -> { label = r, action = "send" }) m.replies )
+
+            else
+                ( False, model.shortcuts )
+
+        Nothing ->
+            ( False, model.shortcuts )
+
+
+
+-- TIME WORDS
+
+
+dayLabel : Time.Zone -> Int -> Int -> String
+dayLabel zone now at =
+    let
+        dayOf ms =
+            let
+                q =
+                    Time.millisToPosix ms
+            in
+            ( Time.toYear zone q, Time.toMonth zone q, Time.toDay zone q )
+
+        p =
+            Time.millisToPosix at
+    in
+    if dayOf at == dayOf now then
+        "Today"
+
+    else if dayOf at == dayOf (now - 86400000) then
+        "Yesterday"
+
+    else
+        weekday (Time.toWeekday zone p) ++ " " ++ String.fromInt (Time.toDay zone p) ++ " " ++ month (Time.toMonth zone p)
+
+
+ago : Time.Zone -> Int -> Int -> String
+ago zone now at =
+    if dayLabel zone now at == "Today" then
+        clock zone at
+
+    else
+        dayLabel zone now at
+
+
+
+-- SUBSCRIPTIONS
+
+
+subscriptions : Model -> Sub Msg
+subscriptions model =
+    Sub.batch
+        [ workshopIn Incoming
+        , Time.every 30000 Tick
+        , if viewerShown model then
+            -- The viewer's keys: Escape closes, the arrows move (and stop
+            -- at the ends); the arrow that had the focus says so.
+            Browser.Events.onKeyDown
+                (D.map2 Tuple.pair
+                    (D.field "key" D.string)
+                    (D.oneOf [ D.at [ "target", "id" ] D.string, D.succeed "" ])
+                    |> D.andThen
+                        (\( k, target ) ->
+                            case k of
+                                "Escape" ->
+                                    D.succeed Escape
+
+                                "ArrowLeft" ->
+                                    D.succeed (ViewerStep -1 (Just target))
+
+                                "ArrowRight" ->
+                                    D.succeed (ViewerStep 1 (Just target))
+
+                                _ ->
+                                    D.fail "other"
+                        )
+                )
+
+          else if model.renaming /= Nothing then
+            Browser.Events.onKeyDown
+                (D.field "key" D.string
+                    |> D.andThen
+                        (\k ->
+                            if k == "Escape" then
+                                D.succeed Escape
+
+                            else
+                                D.fail "other"
+                        )
+                )
+
+          else
+            Sub.none
+        ]
+
+
+
+-- VIEW
+
+
+view : Model -> Html Msg
+view model =
+    Html.div
+        [ class "ws"
+        , classList
+            [ ( "is-open", model.selected /= Nothing || model.composing )
+            , ( "is-releases", onReleases model )
+            ]
+        , id "workshop"
+        ]
+        [ listView model
+        , paneView model
+        , viewerView model
+        ]
+
+
+{-| The two tabs, Inbox and Releases, head the list's column (on a phone,
+the list's screen and the releases'): links, so a reload and Back know
+where you were; the arrows, Home and End move between them. The Inbox
+tab always lands on the fresh page (`InboxTab`). The newest release's
+version rides in the Releases tab.
+-}
+tabsView : Model -> Html Msg
+tabsView model =
+    let
+        releases =
+            onReleases model
+
+        version =
+            model.releases |> Maybe.andThen (.live >> .version)
+
+        keys =
+            E.preventDefaultOn "keydown"
+                (D.field "key" D.string
+                    |> D.andThen
+                        (\k ->
+                            if List.member k [ "ArrowLeft", "ArrowRight", "Home", "End" ] then
+                                D.succeed ( TabKey k, True )
+
+                            else
+                                D.fail "other"
+                        )
+                )
+
+        tab key href selected label extra =
+            Html.a
+                ([ A.href href
+                 , class "ws-tab"
+                 , classList [ ( "is-on", selected ) ]
+                 , id ("ws-tab-" ++ key)
+                 , A.attribute "role" "tab"
+                 , A.attribute "aria-selected"
+                    (if selected then
+                        "true"
+
+                     else
+                        "false"
+                    )
+                 , A.tabindex
+                    (if selected then
+                        0
+
+                     else
+                        -1
+                    )
+                 , keys
+                 ]
+                    ++ (if selected then
+                            [ A.attribute "aria-controls"
+                                (if key == "inbox" then
+                                    "ws-inbox"
+
+                                 else
+                                    "ws-releases"
+                                )
+                            ]
+
+                        else
+                            []
+                       )
+                    ++ (if key == "inbox" then
+                            [ E.onClick InboxTab ]
+
+                        else
+                            []
+                       )
+                )
+                (Html.span [ class "ws-tab-label" ] [ Html.text label ] :: extra)
+    in
+    Html.div [ class "ws-tabs", A.attribute "role" "tablist", A.attribute "aria-label" "Workshop" ]
+        [ tab "inbox" (pathTo model Route.Inbox) (not releases) "Inbox" []
+        , tab "releases"
+            (pathTo model Route.Releases)
+            releases
+            "Releases"
+            (case version of
+                Just v ->
+                    [ Html.span [ class "ws-ver", id "ws-ver", A.attribute "aria-label" ("live version " ++ v) ] [ Html.text v ] ]
+
+                Nothing ->
+                    []
+            )
+        ]
+
+
+{-| "Show archived": the Inbox's one switch. Off (every visit starts
+there) the open threads; on, the archived ones too, in the same list by
+activity, dimmed and tagged.
+-}
+archivedSwitch : Model -> Html Msg
+archivedSwitch model =
+    Html.div [ class "ws-list-bar" ]
+        [ Html.button
+            [ A.type_ "button"
+            , class "ws-switch"
+            , classList [ ( "is-on", model.showArchived ) ]
+            , id "ws-archived"
+            , A.attribute "aria-pressed"
+                (if model.showArchived then
+                    "true"
+
+                 else
+                    "false"
+                )
+            , E.onClick ToggleArchived
+            ]
+            [ Html.span [ class "ws-switch-label" ] [ Html.text "Show archived" ]
+            , Html.span [ class "ws-switch-track", A.attribute "aria-hidden" "true" ] [ Html.span [ class "ws-switch-knob" ] [] ]
+            ]
+        ]
+
+
+listView : Model -> Html Msg
+listView model =
+    Html.aside [ class "ws-list", A.attribute "aria-label" "Workshop" ]
+        [ Html.header [ class "ws-list-head" ]
+            [ Html.h1 [ class "ws-sr-only" ] [ Html.text "Workshop" ]
+            , tabsView model
+            , Html.span [ class "ws-list-tools" ]
+                [ Html.button
+                    [ A.type_ "button", class "ws-icon-btn ws-new", id "ws-new", A.attribute "data-tip" "New thread", A.attribute "aria-label" "New thread", E.onClick NewThread ]
+                    [ Icon.icon "plus" Icon.S20 ]
+                ]
+            ]
+        , if onReleases model then
+            -- The releases fill the pane; this column keeps only its tabs.
+            Html.div [ class "ws-list-rest" ] []
+
+          else
+            Html.div
+                [ class "ws-inbox"
+                , id "ws-inbox"
+                , A.attribute "role" "tabpanel"
+                , A.attribute "aria-labelledby" "ws-tab-inbox"
+                ]
+                [ archivedSwitch model
+                , inboxBody model
+                ]
+        ]
+
+
+inboxBody : Model -> Html Msg
+inboxBody model =
+    case ( model.listLoad, model.threads ) of
+        ( Loading, _ ) ->
+            Html.div [ class "ws-list-body" ] (List.repeat 4 (Html.div [ class "ws-skel" ] []))
+
+        ( _, [] ) ->
+            Html.div [ class "ws-empty ws-list-empty" ]
+                [ Html.p []
+                    [ Html.text
+                        (if model.showArchived then
+                            "No threads yet, open or archived."
+
+                         else
+                            "No threads yet."
+                        )
+                    ]
+                , Html.button [ A.type_ "button", class "ws-start", E.onClick NewThread ]
+                    [ Icon.icon "plus" Icon.S16, Html.text "New thread" ]
+                ]
+
+        _ ->
+            Keyed.node "ul"
+                [ class "ws-list-body" ]
+                (List.map (\t -> ( String.fromInt t.id, threadItem model t )) model.threads
+                    ++ (case model.listMore of
+                            Just _ ->
+                                [ ( "more"
+                                  , Html.li [ class "ws-list-more" ]
+                                        [ Html.button
+                                            [ A.type_ "button"
+                                            , class "ws-older"
+                                            , id "ws-more-threads"
+                                            , classList [ ( "is-busy", model.loadingMore ) ]
+                                            , E.onClick MoreThreads
+                                            ]
+                                            [ Html.text "More" ]
+                                        ]
+                                  )
+                                ]
+
+                            Nothing ->
+                                []
+                       )
+                )
+
+
+threadItem : Model -> Thread -> Html Msg
+threadItem model thread =
+    let
+        live =
+            liveStatus model thread.status
+    in
+    Html.li []
+        [ Html.a
+            [ A.href (pathTo model (Route.Thread thread.id))
+            , class "ws-item"
+            , classList
+                [ ( "is-active", model.selected == Just thread.id )
+                , ( "is-unread", thread.unread > 0 )
+                , ( "is-pinned", thread.needsYou )
+                , ( "is-archived", thread.archived )
+                ]
+            ]
+            [ Html.span [ class "ws-item-top" ]
+                [ Html.span [ class "ws-item-title" ] [ Html.text thread.title ]
+
+                -- Archived says so in words, not by its dimness alone.
+                , if thread.archived then
+                    Html.span [ class "ws-archived-tag" ] [ Html.text "Archived" ]
+
+                  else
+                    Html.text ""
+                , Html.span [ class "ws-item-time" ] [ Html.text (ago model.zone model.now thread.lastMessageMs) ]
+                ]
+            , Html.span [ class "ws-item-sub" ]
+                [ if thread.needsYou then
+                    Html.span [ class "ws-needs" ] [ Html.text "Needs you" ]
+
+                  else
+                    Html.text ""
+                , case live of
+                    Just s ->
+                        statusLine s
+
+                    Nothing ->
+                        Html.span [ class "ws-item-preview" ] [ Html.text (previewWords model thread.preview) ]
+                , Html.span [ class "ws-badge", classList [ ( "is-on", thread.unread > 0 ) ] ]
+                    [ Html.text
+                        (if thread.unread > 9 then
+                            "9+"
+
+                         else if thread.unread > 0 then
+                            String.fromInt thread.unread
+
+                         else
+                            ""
+                        )
+                    ]
+                ]
+            ]
+        ]
+
+
+{-| A list line's one line of the newest message: "Agent: ...", "You: ...",
+or the author's first name; an image alone is "Photo"; a card is its state.
+The line is cut to fit by CSS, never wrapped.
+-}
+previewWords : Model -> Maybe W.Preview -> String
+previewWords model preview =
+    case preview of
+        Nothing ->
+            "Nothing yet"
+
+        Just p ->
+            let
+                mine =
+                    not p.agent && p.authorId == Just model.me
+
+                who =
+                    if p.agent then
+                        "Agent"
+
+                    else if mine then
+                        "You"
+
+                    else
+                        p.name |> String.words |> List.head |> Maybe.withDefault p.name
+
+                words =
+                    p.text |> String.words |> String.join " "
+
+                said =
+                    case p.card of
+                        Just "pending" ->
+                            "Ship card · waiting"
+
+                        Just "approved" ->
+                            "Shipped"
+
+                        Just "declined" ->
+                            "Held"
+
+                        Just "withdrawn" ->
+                            "Ship card · withdrawn"
+
+                        _ ->
+                            if words /= "" then
+                                words
+
+                            else if p.images > 1 then
+                                String.fromInt p.images ++ " photos"
+
+                            else
+                                "Photo"
+            in
+            case p.card of
+                Just _ ->
+                    said
+
+                Nothing ->
+                    who ++ ": " ++ said
+
+
+liveStatus : Model -> Maybe W.Status -> Maybe W.Status
+liveStatus model status =
+    case status of
+        Just s ->
+            if model.now == 0 || s.expiresAt > model.now then
+                Just s
+
+            else
+                Nothing
+
+        Nothing ->
+            Nothing
+
+
+statusLine : W.Status -> Html msg
+statusLine s =
+    Html.span [ class ("ws-status is-" ++ s.state) ]
+        [ Html.span [ class "ws-status-dot", A.attribute "aria-hidden" "true" ] []
+        , Html.span [ class "ws-status-words" ]
+            [ Html.text
+                (stateWord s.state
+                    ++ (if s.text == "" then
+                            ""
+
+                        else
+                            " · " ++ s.text
+                       )
+                )
+            ]
+        , Html.span [ class "ws-status-dots", A.attribute "aria-hidden" "true" ] [ Html.i [] [], Html.i [] [], Html.i [] [] ]
+        ]
+
+
+stateWord : String -> String
+stateWord state =
+    case state of
+        "thinking" ->
+            "Thinking"
+
+        "building" ->
+            "Building"
+
+        "gate" ->
+            "Gate"
+
+        "deploying" ->
+            "Deploying"
+
+        "waiting" ->
+            "Waiting"
+
+        other ->
+            other
+
+
+paneView : Model -> Html Msg
+paneView model =
+    Html.section
+        [ class "ws-pane"
+        , classList [ ( "is-dragging", model.dragging ) ]
+        , E.preventDefaultOn "dragover" (D.succeed ( DragOver True, True ))
+        , E.on "dragleave" (D.succeed (DragOver False))
+        , E.preventDefaultOn "drop" (D.map (\fs -> ( dropped fs, True )) (D.at [ "dataTransfer", "files" ] (D.list File.decoder)))
+        ]
+        (case ( onReleases model, model.selected, model.composing ) of
+            ( True, _, _ ) ->
+                R.view
+                    { page = model.releases
+                    , older = model.releasesOlder
+                    , more = model.releasesMore
+                    , loadingOlder = model.releasesLoadingOlder
+                    , failed = model.releasesFailed
+                    , now = model.now
+                    , zone = model.zone
+                    , threadHref = \id -> pathTo model (Route.Thread id)
+                    , onOlder = OlderReleases
+                    , onRetry = RetryReleases
+                    }
+
+            ( False, Nothing, False ) ->
+                [ Html.div [ class "ws-pane-empty" ]
+                    [ Html.p [] [ Html.text "Pick a thread, or start one." ] ]
+                ]
+
+            _ ->
+                [ headView model
+                , logView model
+                , footView model
+                ]
+        )
+
+
+dropped : List File -> Msg
+dropped files =
+    case files of
+        f :: more ->
+            Picked f more
+
+        [] ->
+            DragOver False
+
+
+headView : Model -> Html Msg
+headView model =
+    let
+        thread =
+            Maybe.map .thread model.current
+
+        status =
+            thread |> Maybe.andThen (\t -> liveStatus model t.status)
+    in
+    Html.header [ class "ws-head" ]
+        [ Html.button [ A.type_ "button", class "ws-icon-btn ws-back", id "ws-back", A.attribute "aria-label" "Threads", E.onClick Back ]
+            [ Icon.icon "chevron-left" Icon.S20 ]
+        , Html.div [ class "ws-head-main" ]
+            [ case model.renaming of
+                Just text ->
+                    Html.form [ class "ws-rename", E.onSubmit SaveRename ]
+                        [ Html.input [ id "ws-rename", class "ws-rename-input", A.value text, A.maxlength 80, E.onInput RenameChanged, E.onBlur SaveRename, A.attribute "aria-label" "Thread name" ] [] ]
+
+                Nothing ->
+                    Html.button [ A.type_ "button", class "ws-head-title", id "ws-title", E.onClick StartRename, A.attribute "data-tip" "Rename" ]
+                        [ Html.text
+                            (Maybe.map .title thread
+                                |> Maybe.withDefault
+                                    (if model.composing then
+                                        "New thread"
+
+                                     else
+                                        ""
+                                    )
+                            )
+                        ]
+            , -- One line under the title, always there: the agent's status
+              -- while it works, else when the thread last spoke. The title
+              -- never moves as the status comes and goes.
+              Html.div [ class "ws-head-status", classList [ ( "is-on", status /= Nothing ) ] ]
+                [ case ( status, thread ) of
+                    ( Just s, _ ) ->
+                        statusLine s
+
+                    ( Nothing, Just t ) ->
+                        Html.span [ class "ws-head-quiet" ]
+                            [ Html.text
+                                (if t.lastMessageMs > 0 && model.now > 0 then
+                                    "Active "
+                                        ++ (case ago model.zone model.now t.lastMessageMs of
+                                                "Yesterday" ->
+                                                    "yesterday"
+
+                                                when ->
+                                                    when
+                                           )
+
+                                 else
+                                    ""
+                                )
+                            ]
+
+                    ( Nothing, Nothing ) ->
+                        Html.span [ class "ws-head-quiet" ] [ Html.text "" ]
+                ]
+            ]
+        , case thread of
+            Just t ->
+                if t.archived then
+                    -- Where Archive sits: the same people may (the maker, the owner).
+                    Html.button [ A.type_ "button", class "ws-icon-btn ws-archive", id "ws-unarchive", A.attribute "data-tip" "Unarchive", A.attribute "aria-label" "Unarchive", E.onClick Unarchive ]
+                        [ Icon.icon "arrow-uturn-left" Icon.S20 ]
+
+                else
+                    Html.button [ A.type_ "button", class "ws-icon-btn ws-archive", id "ws-archive", A.attribute "data-tip" "Archive", A.attribute "aria-label" "Archive", E.onClick Archive ]
+                        [ Icon.icon "archive-box" Icon.S20 ]
+
+            Nothing ->
+                Html.span [ class "ws-icon-btn is-blank" ] []
+        ]
+
+
+logView : Model -> Html Msg
+logView model =
+    let
+        messages =
+            Maybe.map .messages model.current |> Maybe.withDefault []
+
+        more =
+            Maybe.map .more model.current |> Maybe.withDefault False
+
+        threadRows =
+            rows model.zone model.now model.me messages
+    in
+    Html.div [ class "ws-log", id "ws-log", A.attribute "role" "log", A.attribute "aria-live" "polite" ]
+        [ if more then
+            Html.button [ A.type_ "button", class "ws-older", E.onClick LoadOlder ] [ Html.text "Earlier" ]
+
+          else
+            Html.text ""
+        , case ( model.threadLoad, threadRows, model.pending ) of
+            ( Loading, _, _ ) ->
+                Html.div [ class "ws-log-loading" ] [ Html.div [ class "ws-skel" ] [], Html.div [ class "ws-skel is-short" ] [] ]
+
+            ( _, [], [] ) ->
+                Html.p [ class "ws-empty ws-log-empty" ]
+                    [ Html.text
+                        (if model.composing then
+                            "Say what you need. The first line names it."
+
+                         else
+                            "Nothing here yet."
+                        )
+                    ]
+
+            _ ->
+                Keyed.node "div"
+                    [ class "ws-rows" ]
+                    (List.indexedMap (\i r -> ( rowKey i r, rowView model r )) threadRows
+                        ++ List.map (\p -> ( "p-" ++ p.ref, pendingView model p )) model.pending
+                    )
+        ]
+
+
+rowKey : Int -> Row -> String
+rowKey i row =
+    case row of
+        Day d ->
+            "d-" ++ d
+
+        Group g ->
+            "g-" ++ (List.head g.messages |> Maybe.map (.id >> String.fromInt) |> Maybe.withDefault (String.fromInt i))
+
+        Quiet m ->
+            "q-" ++ String.fromInt m.id
+
+        CardRow m ->
+            "c-" ++ String.fromInt m.id
+
+
+rowView : Model -> Row -> Html Msg
+rowView model row =
+    case row of
+        Day label ->
+            Html.div [ class "ws-day" ] [ Html.span [] [ Html.text label ] ]
+
+        Quiet m ->
+            Html.p [ class "ws-quiet", classList [ ( "is-new", Set.member m.id model.arrived ) ] ] (Text.view m.body)
+
+        CardRow m ->
+            cardView model m
+
+        Group g ->
+            Html.div
+                [ class "ws-group"
+                , classList [ ( "is-mine", g.mine ), ( "is-agent", g.author == Agent ) ]
+                ]
+                [ Html.div [ class "ws-group-head" ]
+                    (if g.mine then
+                        [ Html.span [ class "ws-time" ] [ Html.text (clock model.zone g.at) ] ]
+
+                     else
+                        [ avatar g.author
+                        ]
+                            ++ (case g.author of
+                                    -- The AGENT chip comes from the author's
+                                    -- kind alone; a person's name always wears
+                                    -- the role they wrote in, so nobody passes
+                                    -- for the owner or the agent by name.
+                                    Agent ->
+                                        [ Html.span [ class "ws-chip-agent" ] [ Html.text "AGENT" ] ]
+
+                                    Person p ->
+                                        [ Html.span [ class "ws-name" ] [ Html.text p.name ]
+                                        , roleChip p.role
+                                        ]
+                               )
+                            ++ [ Html.span [ class "ws-time" ] [ Html.text (clock model.zone g.at) ] ]
+                    )
+                , Html.div [ class "ws-group-body" ]
+                    (List.map (messageView model) g.messages)
+                ]
+
+
+avatar : Author -> Html msg
+avatar author =
+    case author of
+        Agent ->
+            Html.span [ class "ws-av is-agent", A.attribute "aria-hidden" "true" ] [ Icon.icon "sparkles" Icon.S16 ]
+
+        Person p ->
+            Html.span [ class "ws-av", A.attribute "aria-hidden" "true" ] [ Html.text (String.left 1 p.name |> String.toUpper) ]
+
+
+{-| A person's role as they wrote: OWNER or MEMBER (nothing for no role).
+-}
+roleChip : Maybe String -> Html msg
+roleChip role =
+    case role of
+        Just "owner" ->
+            Html.span [ class "ws-role is-owner" ] [ Html.text "OWNER" ]
+
+        Just "member" ->
+            Html.span [ class "ws-role" ] [ Html.text "MEMBER" ]
+
+        _ ->
+            Html.text ""
+
+
+messageView : Model -> Message -> Html Msg
+messageView model m =
+    Html.div [ class "ws-msg", classList [ ( "is-new", Set.member m.id model.arrived ) ], id ("ws-m-" ++ String.fromInt m.id) ]
+        ((if String.isEmpty m.body then
+            []
+
+          else
+            [ Html.p [ class "ws-text" ] (Text.view m.body) ]
+         )
+            ++ imagesView 240 m.images
+        )
+
+
+{-| A message's (or a card's) images. One is a box of its own shape
+(`thumbSize`); several are a grid of square boxes, two across on a phone
+and up to four from 640px (`.ws-images.is-grid`). Every box is reserved
+before its image loads, so the thread never shifts; a tall sheet shows
+its top, and the whole of it is the viewer's. A press opens the viewer
+on it (`OpenImage`, by id; the id `ws-thumb-<id>` takes the focus back
+when it closes).
+-}
+imagesView : Int -> List Image -> List (Html Msg)
+imagesView box images =
+    let
+        thumb size img =
+            Html.button
+                ([ A.type_ "button"
+                 , class "ws-thumb"
+                 , id ("ws-thumb-" ++ String.fromInt img.id)
+                 , A.attribute "aria-label" "View image"
+                 , A.attribute "data-tip" "View"
+                 , E.onClick (OpenImage img.id)
+                 ]
+                    ++ (case size of
+                            Just ( w, h ) ->
+                                [ A.style "width" (String.fromInt w ++ "px")
+                                , A.style "aspect-ratio" (String.fromInt w ++ " / " ++ String.fromInt h)
+                                ]
+
+                            Nothing ->
+                                []
+                       )
+                )
+                [ Html.img [ A.src img.url, A.alt "", A.width img.width, A.height img.height, A.attribute "loading" "lazy", A.attribute "decoding" "async" ] [] ]
+    in
+    case images of
+        [] ->
+            []
+
+        [ img ] ->
+            [ Html.div [ class "ws-images" ] [ thumb (Just (thumbSize box img)) img ] ]
+
+        _ ->
+            [ Html.div [ class ("ws-images is-grid is-n" ++ String.fromInt (min 4 (List.length images))) ]
+                (List.map (thumb Nothing) images)
+            ]
+
+
+{-| A lone image's box: its own shape, fitted inside a square of `side`
+pixels (never larger than it is), never lower than a third of the side,
+and never narrower than 9:16, so a tall phone screenshot or a mock sheet
+is a sensible card showing its top, not a column. The box is reserved
+before the image loads, so nothing moves.
+-}
+thumbSize : Int -> Image -> ( Int, Int )
+thumbSize side img =
+    let
+        w =
+            toFloat (max 1 img.width)
+
+        h =
+            toFloat (max 1 img.height)
+
+        scale =
+            List.minimum [ 1, toFloat side / w, toFloat side / h ] |> Maybe.withDefault 1
+
+        floor_ =
+            toFloat side / 3
+
+        high =
+            max floor_ (h * scale)
+    in
+    ( round (max (high * 9 / 16) (max floor_ (w * scale))), round high )
+
+
+pendingView : Model -> Pending -> Html Msg
+pendingView model p =
+    Html.div [ class "ws-group is-mine is-pending", classList [ ( "is-failed", p.failed ) ] ]
+        [ Html.div [ class "ws-group-body" ]
+            [ Html.div [ class "ws-msg is-new" ]
+                ((if p.text == "" then
+                    []
+
+                  else
+                    [ Html.p [ class "ws-text" ] (Text.view p.text) ]
+                 )
+                    ++ (if p.urls == [] then
+                            []
+
+                        else
+                            [ Html.div [ class "ws-images", classList [ ( "is-many", List.length p.urls > 1 ) ] ]
+                                (List.map (\u -> Html.span [ class "ws-thumb is-local" ] [ Html.img [ A.src u, A.alt "" ] [] ]) p.urls)
+                            ]
+                       )
+                )
+            , Html.div [ class "ws-sending" ]
+                (if p.failed then
+                    [ Html.span [ class "ws-failed-words" ] [ Html.text (Maybe.withDefault "Not sent." model.notice) ]
+                    , Html.button [ A.type_ "button", class "ws-link-btn", E.onClick (Retry p.ref) ] [ Html.text "Retry" ]
+                    , Html.button [ A.type_ "button", class "ws-link-btn is-quiet", E.onClick (Discard p.ref) ] [ Html.text "Discard" ]
+                    ]
+
+                 else
+                    [ Html.text "Sending" ]
+                )
+            ]
+        ]
+
+
+{-| The release card: what the agent asks to ship, the owner's two
+buttons (busy while the answer is on its way; a second tap does nothing),
+a member's "Waiting for <the owner's name>" (`Config.ownerName`), and once answered the stamp: who and when.
+-}
+cardView : Model -> Message -> Html Msg
+cardView model m =
+    case m.card of
+        Nothing ->
+            Html.text ""
+
+        Just card ->
+            let
+                busy =
+                    model.answering == Just m.id
+
+                owner =
+                    model.role == "owner"
+            in
+            Html.article
+                [ class "ws-card"
+                , classList [ ( "is-new", Set.member m.id model.arrived ), ( "is-" ++ card.state, True ) ]
+                , id ("ws-card-" ++ String.fromInt m.id)
+                ]
+                [ Html.div [ class "ws-card-top" ]
+                    [ Html.span [ class "ws-card-eyebrow" ] [ Icon.icon "rocket-launch" Icon.S16, Html.text "SHIP" ]
+                    , Html.span [ class "ws-time" ] [ Html.text (clock model.zone m.at) ]
+                    ]
+                , Html.h3 [ class "ws-card-title" ] [ Html.text card.title ]
+                , -- What the tap authorises: the ref names the exact
+                  -- commit. Whole where it fits (and selectable), cut in
+                  -- the middle where it does not; whole in the tip.
+                  Html.p [ class "ws-card-ref", A.attribute "data-tip" card.ref ]
+                    [ Html.span [ class "ws-ref-full" ] [ Html.text card.ref ]
+                    , Html.span [ class "ws-ref-short", A.attribute "aria-hidden" "true" ] [ Html.text (middleCut 26 card.ref) ]
+                    ]
+                , if m.body == "" then
+                    Html.text ""
+
+                  else
+                    Html.p [ class "ws-card-body" ] (Text.view m.body)
+                , Html.div [ class "ws-card-images" ] (imagesView 200 m.images)
+                , Html.div [ class "ws-card-foot" ]
+                    (case card.state of
+                        "pending" ->
+                            if owner then
+                                [ Html.button
+                                    [ A.type_ "button", class "ws-ship", id ("ws-ship-" ++ String.fromInt m.id), A.disabled (model.answering /= Nothing), classList [ ( "is-busy", busy ) ], E.onClick (Answer m.id True) ]
+                                    [ Html.text "Ship it" ]
+                                , Html.button
+                                    [ A.type_ "button", class "ws-hold", id ("ws-hold-" ++ String.fromInt m.id), A.disabled (model.answering /= Nothing), E.onClick (Answer m.id False) ]
+                                    [ Html.text "Not yet" ]
+                                ]
+
+                            else
+                                [ Html.p [ class "ws-card-wait" ] [ Html.text ("Waiting for " ++ Maybe.withDefault "the owner" model.config.ownerName) ] ]
+
+                        "withdrawn" ->
+                            -- Taken back by the agent: nothing to answer.
+                            [ Html.p [ class "ws-stamp is-withdrawn" ]
+                                [ Icon.icon "minus-circle" Icon.S20
+                                , Html.text
+                                    ("Withdrawn"
+                                        ++ (case card.withdrawnAt of
+                                                Just at ->
+                                                    " · " ++ clock model.zone at
+
+                                                Nothing ->
+                                                    ""
+                                           )
+                                    )
+                                ]
+                            ]
+
+                        state ->
+                            [ Html.p [ class "ws-stamp", classList [ ( "is-held", state == "declined" ) ] ]
+                                [ Icon.icon
+                                    (if state == "approved" then
+                                        "check-circle"
+
+                                     else
+                                        "pause-circle"
+                                    )
+                                    Icon.S20
+                                , Html.text
+                                    ((if state == "approved" then
+                                        "Shipped by "
+
+                                      else
+                                        "Held by "
+                                     )
+                                        ++ Maybe.withDefault "the owner" card.answeredBy
+                                        ++ (case card.answeredAt of
+                                                Just at ->
+                                                    " · " ++ clock model.zone at
+
+                                                Nothing ->
+                                                    ""
+                                           )
+                                    )
+                                ]
+                            ]
+                    )
+                ]
+
+
+{-| A long value cut in its middle, its start and end kept: "deploy-1a2b3c…7d8e9f".
+-}
+middleCut : Int -> String -> String
+middleCut most value =
+    if String.length value <= most then
+        value
+
+    else
+        let
+            head =
+                (most - 1) // 2 + 3
+
+            tail =
+                most - 1 - head
+        in
+        String.left head value ++ "…" ++ String.right tail value
+
+
+jumpView : Model -> Html Msg
+jumpView model =
+    Html.button
+        [ A.type_ "button"
+        , class "ws-jump"
+        , classList [ ( "is-on", model.below > 0 ) ]
+        , A.attribute "aria-hidden"
+            (if model.below > 0 then
+                "false"
+
+             else
+                "true"
+            )
+        , A.tabindex
+            (if model.below > 0 then
+                0
+
+             else
+                -1
+            )
+        , E.onClick Jump
+        ]
+        [ Html.text
+            (if model.below == 1 then
+                "1 new message"
+
+             else
+                String.fromInt model.below ++ " new messages"
+            )
+        , Icon.icon "arrow-down" Icon.S16
+        ]
+
+
+footView : Model -> Html Msg
+footView model =
+    let
+        ( fromAgent, list ) =
+            chips model
+
+        ready =
+            String.trim model.draft /= "" || model.attachments /= []
+    in
+    Html.footer [ class "ws-foot", id "ws-foot" ]
+        [ -- The pill floats just over the foot, whatever its height.
+          jumpView model
+        , Html.div
+            [ class "ws-chips"
+            , classList [ ( "is-replies", fromAgent ) ]
+            , A.attribute "role" "group"
+            , A.attribute "aria-label"
+                (if fromAgent then
+                    "Quick replies"
+
+                 else
+                    "Shortcuts"
+                )
+            ]
+            (List.map
+                (\c ->
+                    Html.button
+                        [ A.type_ "button"
+                        , class "ws-chip"
+                        , classList [ ( "is-attach", c.action == "attach" ) ]
+                        , E.onClick (PressedShortcut c)
+                        ]
+                        (if c.action == "attach" then
+                            [ Icon.icon "camera" Icon.S16, Html.text c.label ]
+
+                         else
+                            [ Html.text c.label ]
+                        )
+                )
+                list
+            )
+
+        -- Where the camera took its picture: sent under the words, one
+        -- line that never wraps (the whole of it is its tooltip), and an
+        -- × to leave it out
+        , case model.context of
+            Just line ->
+                Html.div [ class "ws-context", id "ws-context" ]
+                    [ Icon.icon "map-pin" Icon.S16
+                    , Html.span [ class "ws-context-text", A.attribute "data-tip" line ] [ Html.text line ]
+                    , Html.button [ A.type_ "button", class "ws-context-x", id "ws-context-x", A.attribute "aria-label" "Leave out where it was taken", E.onClick DropContext ]
+                        [ Icon.icon "x-mark" Icon.S12 ]
+                    ]
+
+            Nothing ->
+                Html.text ""
+        , if model.attachments == [] then
+            Html.text ""
+
+          else
+            Html.div [ class "ws-attachments" ]
+                (List.indexedMap
+                    (\i a ->
+                        Html.span [ class "ws-attachment" ]
+                            [ if a.url == "" then
+                                Html.span [ class "ws-attachment-blank" ] []
+
+                              else
+                                Html.img [ A.src a.url, A.alt "" ] []
+                            , Html.button [ A.type_ "button", class "ws-attachment-x", A.attribute "aria-label" "Remove image", E.onClick (Unattach i) ]
+                                [ Icon.icon "x-mark" Icon.S12 ]
+                            ]
+                    )
+                    model.attachments
+                )
+        , case model.notice of
+            Just words ->
+                if List.any .failed model.pending then
+                    Html.text ""
+
+                else
+                    Html.p [ class "ws-notice" ] [ Html.text words ]
+
+            Nothing ->
+                Html.text ""
+        , Html.form [ class "ws-composer", E.onSubmit (Composed True) ]
+            [ Html.button [ A.type_ "button", class "ws-icon-btn ws-attach", id "ws-attach", A.attribute "data-tip" "Add images", A.attribute "aria-label" "Add images", E.onClick Pick ]
+                [ Icon.icon "photo" Icon.S20 ]
+            , Html.textarea
+                [ id "ws-input"
+                , class "ws-input"
+                , A.placeholder "Message"
+                , A.value model.draft
+                , A.rows (clamp 1 6 (List.length (String.lines model.draft)))
+                , A.attribute "enterkeyhint" "send"
+                , A.attribute "aria-label" "Message"
+                , E.onInput DraftChanged
+                , E.preventDefaultOn "keydown" enterSends
+                , E.preventDefaultOn "paste" pastedImages
+                ]
+                []
+            , Html.button
+                [ A.type_ "submit", class "ws-send", id "ws-send", classList [ ( "is-ready", ready ) ], A.attribute "aria-label" "Send", A.attribute "data-tip" "Send" ]
+                [ Icon.icon "arrow-up" Icon.S20 ]
+            ]
+        ]
+
+
+{-| Enter sends on a desktop (Shift+Enter is a new line); on a touch
+screen Enter is a new line and the button sends (`workshop.js` marks the
+pointer on the root).
+-}
+enterSends : D.Decoder ( Msg, Bool )
+enterSends =
+    D.map4
+        (\key shift composing pointer ->
+            if key == "Enter" && not shift && not composing && pointer /= "coarse" then
+                ( Composed True, True )
+
+            else
+                ( Ignore, False )
+        )
+        (D.field "key" D.string)
+        (D.oneOf [ D.field "shiftKey" D.bool, D.succeed False ])
+        (D.oneOf [ D.field "isComposing" D.bool, D.succeed False ])
+        (D.oneOf [ D.at [ "target", "ownerDocument", "documentElement", "dataset", "pointer" ] D.string, D.succeed "fine" ])
+
+
+{-| An image on the clipboard is attached (and not pasted as text); a
+paste of words goes on as ever.
+-}
+pastedImages : D.Decoder ( Msg, Bool )
+pastedImages =
+    D.at [ "clipboardData", "files" ] (D.list File.decoder)
+        |> D.map
+            (\files ->
+                case files of
+                    f :: more ->
+                        ( Picked f more, True )
+
+                    [] ->
+                        ( Ignore, False )
+            )
+
+
+{-| The image viewer over the page (`Workshop.Viewer`): every image of
+the thread, from the one pressed.
+-}
+viewerView : Model -> Html Msg
+viewerView model =
+    case model.viewer of
+        Just imageId ->
+            let
+                shown =
+                    shownImages model
+            in
+            case Viewer.indexOf imageId shown of
+                Just at ->
+                    Viewer.view
+                        { shown = shown
+                        , at = at
+                        , loaded = model.viewerLoaded
+                        , failed = model.viewerFailed
+                        , close = CloseImage
+                        , step = ViewerStep
+                        , loadedMsg = ViewerLoaded
+                        , failedMsg = ViewerFailed
+                        , tab = ViewerFocus
+                        }
+
+                Nothing ->
+                    Html.text ""
+
+        Nothing ->
+            Html.text ""

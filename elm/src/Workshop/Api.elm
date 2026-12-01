@@ -1,0 +1,482 @@
+module Workshop.Api exposing
+    ( Activity
+    , Author(..)
+    , Card
+    , Image
+    , Listing
+    , Message
+    , PostEncoding(..)
+    , Preview
+    , Shortcut
+    , Status
+    , Thread
+    , ThreadPage
+    , activityDecoder
+    , answer
+    , archive
+    , fetchAll
+    , fetchThread
+    , fetchThreads
+    , markRead
+    , messageDecoder
+    , post
+    , postEncoding
+    , postJson
+    , rename
+    , statusEventDecoder
+    , threadDecoder
+    , unarchive
+    )
+
+{-| The Workshop's people's doors, under `Config.apiBase`
+(`/papi/workshop` by default): the threads, a thread's messages, posting
+(words alone as JSON, with images multipart), reading, renaming,
+archiving, and the owner's answer to a card. Every door is a
+role-holder's; for anyone else each answers 404, which the page draws as
+the unknown page (`Workshop.Page.NotFound`).
+
+The decoders read the server's JSON as it is: the wire format is the
+server half's, unchanged.
+
+-}
+
+import File exposing (File)
+import Http
+import Json.Decode as D exposing (Decoder)
+import Json.Encode as E
+import Workshop.Config exposing (Config)
+import Workshop.Http as Api
+
+
+type alias Status =
+    { state : String
+    , text : String
+    , expiresAt : Int
+    }
+
+
+type alias Thread =
+    { id : Int
+    , title : String
+    , lastMessageMs : Int
+    , lastMessageId : Int
+    , unread : Int
+    , status : Maybe Status
+    , needsYou : Bool
+    , preview : Maybe Preview
+    , archived : Bool
+    }
+
+
+{-| A thread's newest message as the list shows it: who (the agent, or a
+person's name), its first words (a card's title), how many images, and for
+a card or an answer the card's state.
+-}
+type alias Preview =
+    { agent : Bool
+    , authorId : Maybe String
+    , name : String
+    , text : String
+    , images : Int
+    , card : Maybe String
+    }
+
+
+type Author
+    = Person { id : String, name : String, role : Maybe String }
+    | Agent
+
+
+type alias Card =
+    { title : String
+    , ref : String
+    , state : String
+    , answeredBy : Maybe String
+    , answeredAt : Maybe Int
+    , withdrawnAt : Maybe Int
+    }
+
+
+type alias Image =
+    { id : Int
+    , url : String
+    , width : Int
+    , height : Int
+    }
+
+
+type alias Message =
+    { id : Int
+    , threadId : Int
+    , kind : String
+    , author : Author
+    , body : String
+    , replies : List String
+    , card : Maybe Card
+    , images : List Image
+    , at : Int
+    , clientRef : Maybe String
+    }
+
+
+{-| A composer chip: `send` (its words are the message) or `attach` (the
+picker, then the composer).
+-}
+type alias Shortcut =
+    { label : String
+    , action : String
+    }
+
+
+{-| A page of the list; `more` is the next page's cursor.
+-}
+type alias Listing =
+    { role : String
+    , me : String
+    , shortcuts : List Shortcut
+    , threads : List Thread
+    , more : Maybe String
+    }
+
+
+type alias ThreadPage =
+    { role : String
+    , me : String
+    , thread : Thread
+    , shortcuts : List Shortcut
+    , messages : List Message
+    , more : Bool
+    }
+
+
+statusDecoder : Decoder Status
+statusDecoder =
+    D.map3 Status
+        (D.field "state" D.string)
+        (D.field "text" D.string)
+        (D.field "expires_at_ms" D.int)
+
+
+threadDecoder : Decoder Thread
+threadDecoder =
+    D.map6 Thread
+        (D.field "id" D.int)
+        (D.field "title" D.string)
+        (D.field "last_message_ms" D.int)
+        (D.field "last_message_id" D.int)
+        (D.oneOf [ D.field "unread" D.int, D.succeed 0 ])
+        (D.oneOf [ D.field "status" (D.nullable statusDecoder), D.succeed Nothing ])
+        |> D.andThen
+            (\t ->
+                D.map3 t
+                    (D.oneOf [ D.field "needs_you" D.bool, D.succeed False ])
+                    (D.oneOf [ D.field "preview" (D.nullable previewDecoder), D.succeed Nothing ])
+                    (D.oneOf [ D.field "archived" D.bool, D.succeed False ])
+            )
+
+
+previewDecoder : Decoder Preview
+previewDecoder =
+    D.map6 Preview
+        (D.field "agent" D.bool)
+        (D.oneOf [ D.field "author_id" (D.nullable D.string), D.succeed Nothing ])
+        (D.field "name" D.string)
+        (D.field "text" D.string)
+        (D.oneOf [ D.field "images" D.int, D.succeed 0 ])
+        (D.oneOf [ D.field "card" (D.nullable D.string), D.succeed Nothing ])
+
+
+authorDecoder : Decoder Author
+authorDecoder =
+    D.field "kind" D.string
+        |> D.andThen
+            (\kind ->
+                if kind == "agent" then
+                    D.succeed Agent
+
+                else
+                    D.map3 (\id name role -> Person { id = id, name = name, role = role })
+                        (D.field "id" D.string)
+                        (D.field "name" D.string)
+                        (D.oneOf [ D.field "role" (D.nullable D.string), D.succeed Nothing ])
+            )
+
+
+cardDecoder : Decoder Card
+cardDecoder =
+    D.map6 Card
+        (D.field "title" D.string)
+        (D.field "ref" D.string)
+        (D.field "state" D.string)
+        (D.oneOf [ D.field "answered_by" (D.nullable D.string), D.succeed Nothing ])
+        (D.oneOf [ D.field "answered_at_ms" (D.nullable D.int), D.succeed Nothing ])
+        (D.oneOf [ D.field "withdrawn_at_ms" (D.nullable D.int), D.succeed Nothing ])
+
+
+imageDecoder : Decoder Image
+imageDecoder =
+    D.map4 Image
+        (D.field "id" D.int)
+        (D.field "url" D.string)
+        (D.field "width" D.int)
+        (D.field "height" D.int)
+
+
+messageDecoder : Decoder Message
+messageDecoder =
+    D.map8 Message
+        (D.field "id" D.int)
+        (D.field "thread_id" D.int)
+        (D.field "kind" D.string)
+        (D.field "author" authorDecoder)
+        (D.field "body" D.string)
+        (D.oneOf [ D.field "replies" (D.list D.string), D.succeed [] ])
+        (D.oneOf [ D.field "card" (D.nullable cardDecoder), D.succeed Nothing ])
+        (D.oneOf [ D.field "images" (D.list imageDecoder), D.succeed [] ])
+        |> D.andThen
+            (\m ->
+                D.map2 m
+                    (D.field "at_ms" D.int)
+                    (D.oneOf [ D.field "client_ref" (D.nullable D.string), D.succeed Nothing ])
+            )
+
+
+shortcutDecoder : Decoder Shortcut
+shortcutDecoder =
+    D.map2 Shortcut (D.field "label" D.string) (D.field "action" D.string)
+
+
+shortcutsDecoder : Decoder (List Shortcut)
+shortcutsDecoder =
+    D.oneOf [ D.field "shortcuts" (D.list shortcutDecoder), D.succeed [] ]
+
+
+{-| The list's first page, or the page after a cursor (`Listing.more`).
+-}
+fetchThreads : Config -> Maybe String -> (Result Api.Error Listing -> msg) -> Cmd msg
+fetchThreads config before toMsg =
+    fetchList config
+        (case before of
+            Just cursor ->
+                "?before=" ++ cursor
+
+            Nothing ->
+                ""
+        )
+        toMsg
+
+
+{-| "Show archived": the open threads and the archived ones together, one
+list newest activity first (the owner's pins still first), its first page
+or the page after a cursor. (`?archived=1`, the archived ones alone, is
+kept on the server for older pages.)
+-}
+fetchAll : Config -> Maybe String -> (Result Api.Error Listing -> msg) -> Cmd msg
+fetchAll config before toMsg =
+    fetchList config
+        ("?archived=all"
+            ++ (case before of
+                    Just cursor ->
+                        "&before=" ++ cursor
+
+                    Nothing ->
+                        ""
+               )
+        )
+        toMsg
+
+
+fetchList : Config -> String -> (Result Api.Error Listing -> msg) -> Cmd msg
+fetchList config query toMsg =
+    Api.get config
+        (config.apiBase ++ query)
+        (D.map5 Listing
+            (D.field "role" D.string)
+            (D.field "me" D.string)
+            shortcutsDecoder
+            (D.field "threads" (D.list threadDecoder))
+            (D.oneOf [ D.field "more" (D.nullable D.string), D.succeed Nothing ])
+        )
+        toMsg
+
+
+{-| A thread's newest page, or the page before message `before`.
+-}
+fetchThread : Config -> Int -> Maybe Int -> (Result Api.Error ThreadPage -> msg) -> Cmd msg
+fetchThread config id before toMsg =
+    Api.get config
+        (config.apiBase
+            ++ "/threads/"
+            ++ String.fromInt id
+            ++ (case before of
+                    Just b ->
+                        "?before=" ++ String.fromInt b
+
+                    Nothing ->
+                        ""
+               )
+        )
+        (D.map6 ThreadPage
+            (D.field "role" D.string)
+            (D.field "me" D.string)
+            (D.field "thread" threadDecoder)
+            shortcutsDecoder
+            (D.field "messages" (D.list messageDecoder))
+            (D.oneOf [ D.field "more" D.bool, D.succeed False ])
+        )
+        toMsg
+
+
+{-| Send a message: to a thread, or (no thread) as a new thread's first.
+`ref` is the optimistic row's id, echoed back on the real one.
+-}
+post : Config -> Maybe Int -> { text : String, ref : String, files : List File } -> (Result Api.Error { message : Message, thread : Thread } -> msg) -> Cmd msg
+post config thread { text, ref, files } toMsg =
+    let
+        url =
+            case thread of
+                Just id ->
+                    config.apiBase ++ "/threads/" ++ String.fromInt id ++ "/messages"
+
+                Nothing ->
+                    config.apiBase ++ "/threads"
+
+        decoder =
+            D.map2 (\m t -> { message = m, thread = t })
+                (D.field "message" messageDecoder)
+                (D.field "thread" threadDecoder)
+    in
+    case postEncoding files of
+        AsJson ->
+            Api.post config url (postJson { text = text, ref = ref }) decoder toMsg
+
+        AsMultipart ->
+            Api.sendParts config
+                url
+                (Http.stringPart "text" text
+                    :: Http.stringPart "client_ref" ref
+                    :: List.map (Http.filePart "images[]") files
+                )
+                decoder
+                toMsg
+
+
+{-| How a post travels. Words alone go as JSON: no upload slot and no
+upload minute (the server spends those on multipart only), so two quick
+messages never meet "One upload at a time". Multipart only with images.
+-}
+type PostEncoding
+    = AsJson
+    | AsMultipart
+
+
+postEncoding : List File -> PostEncoding
+postEncoding files =
+    if List.isEmpty files then
+        AsJson
+
+    else
+        AsMultipart
+
+
+{-| A words-only post's JSON body.
+-}
+postJson : { text : String, ref : String } -> E.Value
+postJson { text, ref } =
+    E.object [ ( "text", E.string text ), ( "client_ref", E.string ref ) ]
+
+
+markRead : Config -> Int -> Int -> (Result Api.Error () -> msg) -> Cmd msg
+markRead config thread messageId toMsg =
+    Api.post config
+        (config.apiBase ++ "/threads/" ++ String.fromInt thread ++ "/read")
+        (E.object [ ( "message_id", E.int messageId ) ])
+        (D.succeed ())
+        toMsg
+
+
+rename : Config -> Int -> String -> (Result Api.Error Thread -> msg) -> Cmd msg
+rename config thread title toMsg =
+    Api.post config
+        (config.apiBase ++ "/threads/" ++ String.fromInt thread ++ "/title")
+        (E.object [ ( "title", E.string title ) ])
+        (D.field "thread" threadDecoder)
+        toMsg
+
+
+archive : Config -> Int -> (Result Api.Error () -> msg) -> Cmd msg
+archive config thread toMsg =
+    Api.post config
+        (config.apiBase ++ "/threads/" ++ String.fromInt thread ++ "/archive")
+        (E.object [])
+        (D.succeed ())
+        toMsg
+
+
+{-| Back into everyone's list (the thread's maker or the owner; anyone
+else is told 404).
+-}
+unarchive : Config -> Int -> (Result Api.Error Thread -> msg) -> Cmd msg
+unarchive config thread toMsg =
+    Api.post config
+        (config.apiBase ++ "/threads/" ++ String.fromInt thread ++ "/unarchive")
+        (E.object [])
+        (D.field "thread" threadDecoder)
+        toMsg
+
+
+{-| The owner's answer to a card: `True` approves (Ship it).
+-}
+answer : Config -> Int -> Bool -> (Result Api.Error Message -> msg) -> Cmd msg
+answer config messageId approve toMsg =
+    Api.post config
+        (config.apiBase ++ "/messages/" ++ String.fromInt messageId ++ "/answer")
+        (E.object
+            [ ( "answer"
+              , E.string
+                    (if approve then
+                        "approve"
+
+                     else
+                        "decline"
+                    )
+              )
+            ]
+        )
+        (D.field "card" messageDecoder)
+        toMsg
+
+
+{-| The lobby's line: `{thread_id, kind, message_id?, title?, author_id?, at_ms?, preview?, status?}`.
+-}
+type alias Activity =
+    { threadId : Int
+    , kind : String
+    , messageId : Maybe Int
+    , title : Maybe String
+    , authorId : Maybe String
+    , at : Maybe Int
+    , preview : Maybe Preview
+    }
+
+
+activityDecoder : Decoder Activity
+activityDecoder =
+    D.map6 Activity
+        (D.field "thread_id" D.int)
+        (D.oneOf [ D.field "kind" D.string, D.succeed "" ])
+        (D.maybe (D.field "message_id" D.int))
+        (D.maybe (D.field "title" D.string))
+        (D.oneOf [ D.field "author_id" (D.nullable D.string), D.succeed Nothing ])
+        (D.maybe (D.field "at_ms" D.int))
+        |> D.andThen
+            (\a ->
+                D.map a (D.oneOf [ D.field "preview" (D.nullable previewDecoder), D.succeed Nothing ])
+            )
+
+
+statusEventDecoder : Decoder { threadId : Int, status : Maybe Status }
+statusEventDecoder =
+    D.map2 (\t s -> { threadId = t, status = s })
+        (D.field "thread_id" D.int)
+        (D.field "status" (D.nullable statusDecoder))
