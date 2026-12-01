@@ -6,7 +6,10 @@ defmodule Workshop.Bell do
   the thread id, opening the thread. Only a role-holder has any, and only
   a reader the host names (never through a read-only view). Read by
   opening the thread, or by the bell's own mark (up to the moment it
-  showed). Plain data: the host renders its own bell.
+  showed). The bell itself is `Workshop.Bell` in the client half
+  (elm/src/Workshop/Bell.elm), on the people's `GET <path>/bell` and
+  `POST <path>/bell/read` (`Workshop.Handlers.People.bell_json/2`); a
+  host may also draw its own from these.
   """
 
   alias Workshop.{Config, Rules}
@@ -40,14 +43,15 @@ defmodule Workshop.Bell do
       sub: bell.title,
       path: Config.page_path() <> "/t/" <> id,
       latest_ms: bell.latest_ms,
-      unread: bell.unread
+      unread: bell.unread,
+      card: bell.approval
     }
   end
 
   @doc """
   The reader's entries, newest first, each older than `before_ms` (0:
   now), at most `limit`: `[%{kind, subject, line, sub, path, latest_ms,
-  unread}]`. Nothing for a reader without a role.
+  unread, card}]` (`card`: the line is a card still waiting). Nothing for a reader without a role.
   """
   def notes(reader, before_ms \\ 0, limit \\ 50) do
     case Rules.enter(reader) do

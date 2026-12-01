@@ -93,6 +93,8 @@ defmodule Workshop.Router do
         post "/messages/:id/answer", Workshop.Web.PeopleController, :answer
         get "/files/:id", Workshop.Web.PeopleController, :file
         get "/releases", Workshop.Web.PeopleController, :releases
+        get "/bell", Workshop.Web.PeopleController, :bell
+        post "/bell/read", Workshop.Web.PeopleController, :bell_read
       end
     end
   end

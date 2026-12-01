@@ -41,6 +41,11 @@ defmodule Workshop.Web.ApiTest do
         assert refused?(fn -> c |> recycle() |> get("/papi/workshop/files/1") end)
         assert refused?(fn -> c |> recycle() |> post("/papi/workshop/messages/1/answer") end)
         assert refused?(fn -> c |> recycle() |> get("/papi/workshop/releases") end)
+        assert refused?(fn -> c |> recycle() |> get("/papi/workshop/bell") end)
+
+        assert refused?(fn ->
+                 c |> recycle() |> post("/papi/workshop/bell/read", %{"items" => []})
+               end)
       end
 
       assert conn |> recycle() |> get("/papi/workshop/threads/999999") |> json_response(404)
@@ -1026,6 +1031,148 @@ defmodule Workshop.Web.ApiTest do
 
       assert Repo.query!("SELECT 1 FROM workshop_reads WHERE user_id = $1::text::uuid", [plain.id]).num_rows ==
                0
+    end
+
+    test "GET /bell lists the entries and the count; POST /bell/read reads them up to what it showed" do
+      owner = account("owner")
+      member = account("member")
+      id = new_thread(signed_in(owner), "Bell door")
+
+      agent()
+      |> post("/papi/workshop/agent/messages", %{"thread_id" => id, "text" => "Done"})
+      |> json_response(200)
+
+      conn = owner |> signed_in() |> get("/papi/workshop/bell")
+      assert get_resp_header(conn, "cache-control") == ["private, no-store"]
+      body = json_response(conn, 200)
+      assert body["ok"] == true
+      assert body["unread"] >= 1
+      assert body["more"] == false
+      item = Enum.find(body["items"], &(&1["subject"] == "#{id}"))
+
+      assert %{
+               "kind" => "workshop",
+               "line" => "The agent wrote",
+               "sub" => "Bell door",
+               "path" => path,
+               "unread" => true,
+               "card" => false,
+               "latest_ms" => at_ms
+             } = item
+
+      assert path == "/workshop/t/#{id}"
+      assert is_integer(at_ms)
+
+      # The member never read it either: their own bell rings too.
+      member_items = member |> signed_in() |> get("/papi/workshop/bell") |> json_response(200)
+      assert Enum.any?(member_items["items"], &(&1["subject"] == "#{id}" and &1["unread"]))
+
+      read =
+        owner
+        |> signed_in()
+        |> post("/papi/workshop/bell/read", %{
+          "items" => [%{"kind" => "workshop", "subject" => "#{id}", "at_ms" => at_ms}]
+        })
+        |> json_response(200)
+
+      assert read["unread"] == Workshop.me(owner.id).unread
+      after_read = owner |> signed_in() |> get("/papi/workshop/bell") |> json_response(200)
+      assert %{"unread" => false} = Enum.find(after_read["items"], &(&1["subject"] == "#{id}"))
+
+      # One owner's read is theirs alone.
+      again = member |> signed_in() |> get("/papi/workshop/bell") |> json_response(200)
+      assert Enum.any?(again["items"], &(&1["subject"] == "#{id}" and &1["unread"]))
+
+      # News after the mark still rings.
+      agent()
+      |> post("/papi/workshop/agent/messages", %{"thread_id" => id, "text" => "More"})
+      |> json_response(200)
+
+      later = owner |> signed_in() |> get("/papi/workshop/bell") |> json_response(200)
+      assert %{"unread" => true} = Enum.find(later["items"], &(&1["subject"] == "#{id}"))
+    end
+
+    test "a waiting card is the bell's ask; pages are twenty, older by before" do
+      owner = account("owner")
+
+      ids =
+        for n <- 1..21 do
+          thread = Workshop.Store.create_thread("T#{n}", owner.id)
+          m = text(thread.id, nil, "news #{n}")
+
+          # a second apart, oldest first
+          Repo.query!(
+            "UPDATE workshop_messages SET inserted_at = now() - make_interval(secs => $1) WHERE id = $2",
+            [100 - n, m.id]
+          )
+
+          thread.id
+        end
+
+      first = owner |> signed_in() |> get("/papi/workshop/bell") |> json_response(200)
+      assert length(first["items"]) == 20
+      assert first["more"] == true
+      last = List.last(first["items"])
+
+      older =
+        owner
+        |> signed_in()
+        |> get("/papi/workshop/bell?before=#{last["latest_ms"]}")
+        |> json_response(200)
+
+      assert [%{"subject" => oldest}] = older["items"]
+      assert oldest == "#{List.first(ids)}"
+      assert older["more"] == false
+
+      for bad <- ["x", "-1", "99999999999999999999999999"] do
+        none =
+          owner |> signed_in() |> get("/papi/workshop/bell?before=#{bad}") |> json_response(200)
+
+        assert none["items"] == []
+      end
+
+      card_thread = List.first(ids)
+
+      agent()
+      |> post("/papi/workshop/agent/approvals", %{
+        "thread_id" => card_thread,
+        "title" => "Ship abc",
+        "body" => "x",
+        "ref" => "deploy-abc"
+      })
+      |> json_response(200)
+
+      now = owner |> signed_in() |> get("/papi/workshop/bell") |> json_response(200)
+
+      assert %{"line" => "The agent asks to ship", "card" => true} =
+               Enum.find(now["items"], &(&1["subject"] == "#{card_thread}"))
+    end
+
+    test "POST /bell/read refuses what is not a list of marks, and more than fifty" do
+      owner = account("owner")
+      conn = fn -> signed_in(owner) end
+
+      for body <- [
+            %{},
+            %{"items" => "x"},
+            %{"items" => [%{"subject" => 1, "at_ms" => 1}]},
+            %{"items" => [%{"subject" => "1"}]},
+            %{"items" => List.duplicate(%{"subject" => "1", "at_ms" => 1}, 51)}
+          ] do
+        assert %{"error" => %{"message" => "That is not a request."}} =
+                 conn.() |> post("/papi/workshop/bell/read", body) |> json_response(422)
+      end
+
+      # A subject that names no thread is nothing, not an error.
+      assert %{"unread" => _} =
+               conn.()
+               |> post("/papi/workshop/bell/read", %{
+                 "items" => [
+                   %{"subject" => "nope", "at_ms" => 1},
+                   %{"subject" => "999999", "at_ms" => 1}
+                 ]
+               })
+               |> json_response(200)
     end
 
     test "the bell's cursors are clamped: huge or negative numbers are never a 500" do

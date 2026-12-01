@@ -33,6 +33,7 @@
   --fg-on-inverse: #ffffff;
   --fg-on-primary: #ffffff;
   --fg-on-notice: #23243a;
+  --fg-on-danger: #ffffff;
   --fg-error: #e3453b;
   --border: rgba(24, 32, 64, 0.14);
   --border-strong: rgba(24, 32, 64, 0.25);
@@ -72,6 +73,7 @@
     --fg-on-inverse: light-dark(#ffffff, #141a2c);
     --fg-on-primary: light-dark(#ffffff, #23243a);
     --fg-on-notice: light-dark(#23243a, #23243a);
+    --fg-on-danger: light-dark(#ffffff, #ffffff);
     --fg-error: light-dark(#e3453b, #ff8f84);
     --border: light-dark(rgba(24, 32, 64, 0.14), rgba(255, 255, 255, 0.08));
     --border-strong: light-dark(rgba(24, 32, 64, 0.25), rgba(255, 255, 255, 0.16));
