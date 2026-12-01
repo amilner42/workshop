@@ -83,6 +83,8 @@ defmodule Workshop.RulesTest do
     TestStore.strict()
     TestStore.stub(:role, &Workshop.Store.role/1)
     TestStore.stub(:thread, fn id -> if id == 7, do: thread() end)
+    TestStore.stub(:agent_thread, fn id -> if id == 7, do: thread() end)
+    TestStore.stub(:role_holders, fn -> [] end)
     TestStore.stub(:message, fn id -> if id == 41, do: card(card_state) end)
     TestStore.stub(:post, &posted/1)
 
@@ -102,6 +104,7 @@ defmodule Workshop.RulesTest do
     TestStore.stub(:threads, fn _, _, _ -> [] end)
     TestStore.stub(:pending_threads, fn _ -> [] end)
     TestStore.stub(:messages, fn _, _, _ -> [] end)
+    TestStore.stub(:messages, fn _, _, _, _ -> [] end)
     TestStore.stub(:create_thread, fn title, _ -> %{thread() | id: 8, title: title} end)
   end
 

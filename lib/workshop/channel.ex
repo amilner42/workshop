@@ -25,16 +25,31 @@ defmodule Workshop.Channel do
   every minute, before every push, and at once when the account's role
   changes (`workshop_role:<user id>`, `Workshop.Roles.tell_role_changed/2`).
   Each time the socket's reader is asked again, so a sign-out or another
-  sign-in on that browser ends the joins too. Nothing is sent up this
-  channel: people write through the HTTP doors.
+  sign-in on that browser ends the joins too.
+
+  A thread's channel also pushes `reactions` (`{message_id, reactions}`:
+  someone's reaction on or off) and relays `typing`. The one thing sent up
+  a channel is `typing` on a thread's topic (the payload is ignored): the
+  rule is asked again first, a socket relays at most one each 0.4 s and an
+  account `typing_per_minute/0` a minute (the rest are dropped), and it goes
+  to the thread's other subscribers as `{user_id, name, typing: true}`,
+  the name read from the account, never from the request. It is never
+  stored, never pushed back to the sender's own sockets, and never reaches
+  the agent. A socket that leaves after typing says `typing: false`.
+  People write everything else through the HTTP doors.
   """
   use Phoenix.Channel
 
   alias Workshop.Handlers.People
 
   @recheck_ms 60_000
+  @typing_gap_ms 400
+  @typing_quiet_ms 6_000
 
-  intercept ["message", "card", "status", "thread", "activity"]
+  @doc "Typing relays one account may send a minute, over all its sockets."
+  def typing_per_minute, do: 40
+
+  intercept ["message", "card", "status", "thread", "activity", "reactions", "typing"]
 
   @impl true
   def join("workshop:" <> topic, _params, socket) do
@@ -62,9 +77,49 @@ defmodule Workshop.Channel do
   end
 
   @impl true
+  def handle_in("typing", _payload, socket) do
+    topic = socket.assigns[:workshop_topic]
+    now = System.monotonic_time(:millisecond)
+    last = socket.assigns[:workshop_typing_at]
+
+    cond do
+      topic in [nil, "lobby"] ->
+        {:noreply, socket}
+
+      last != nil and now - last < @typing_gap_ms ->
+        {:noreply, socket}
+
+      not still_in?(socket) ->
+        {:stop, :normal, socket}
+
+      true ->
+        reader = socket.assigns.workshop_reader
+        bucket = {"workshop_typing:" <> reader <> ":minute", typing_per_minute(), 60}
+
+        case Workshop.Limiter.allow([bucket]) do
+          :ok ->
+            socket = named(socket)
+            broadcast_from(socket, "typing", typing(socket, true))
+            {:noreply, assign(socket, :workshop_typing_at, now)}
+
+          _ ->
+            {:noreply, socket}
+        end
+    end
+  end
+
   def handle_in(_event, _payload, socket), do: {:noreply, socket}
 
   @impl true
+  def handle_out("typing", payload, socket) do
+    cond do
+      not still_in?(socket) -> {:stop, :normal, socket}
+      # The sender's other tabs: never their own dots.
+      payload["user_id"] == socket.assigns[:workshop_reader] -> {:noreply, socket}
+      true -> push_on(socket, "typing", payload)
+    end
+  end
+
   def handle_out(event, payload, socket) do
     if still_in?(socket) do
       push(socket, event, payload)
@@ -98,6 +153,50 @@ defmodule Workshop.Channel do
   end
 
   def handle_info(_other, socket), do: {:noreply, socket}
+
+  @impl true
+  def terminate(_reason, socket) do
+    at = socket.assigns[:workshop_typing_at]
+
+    # Left (or the page closed) within moments of typing: the dots go at
+    # once rather than when the receivers' own clocks run out.
+    if at != nil and System.monotonic_time(:millisecond) - at < @typing_quiet_ms do
+      Phoenix.Channel.Server.broadcast_from(
+        Workshop.Config.pubsub(),
+        self(),
+        socket.topic,
+        "typing",
+        typing(socket, false)
+      )
+    end
+
+    :ok
+  end
+
+  defp push_on(socket, event, payload) do
+    push(socket, event, payload)
+    {:noreply, socket}
+  end
+
+  # The sender's name, as the accounts table has it (read once a socket).
+  defp named(socket) do
+    if socket.assigns[:workshop_name],
+      do: socket,
+      else:
+        assign(
+          socket,
+          :workshop_name,
+          Workshop.Store.name(socket.assigns.workshop_reader) || "Someone"
+        )
+  end
+
+  defp typing(socket, on?) do
+    %{
+      "user_id" => socket.assigns.workshop_reader,
+      "name" => socket.assigns[:workshop_name] || "Someone",
+      "typing" => on?
+    }
+  end
 
   @doc false
   def still_in?(socket) do

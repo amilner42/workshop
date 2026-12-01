@@ -5,12 +5,18 @@ module Workshop.Api exposing
     , Image
     , Listing
     , Message
+    , Named
     , PostEncoding(..)
     , Preview
+    , Reaction
+    , ReactionKind
+    , Reactions
     , Shortcut
     , Status
+    , Tag
     , Thread
     , ThreadPage
+    , Typing
     , activityDecoder
     , answer
     , archive
@@ -22,9 +28,12 @@ module Workshop.Api exposing
     , post
     , postEncoding
     , postJson
+    , react
+    , reactionsDecoder
     , rename
     , statusEventDecoder
     , threadDecoder
+    , typingDecoder
     , unarchive
     )
 
@@ -107,6 +116,10 @@ type alias Image =
     }
 
 
+{-| A message. `aside`: it tags someone, so it is people's alone (the
+agent never reads it); `tags`: whom, their name now, and the tag as it was
+written; `reactions`: people's, in the set's order.
+-}
 type alias Message =
     { id : Int
     , threadId : Int
@@ -118,6 +131,44 @@ type alias Message =
     , images : List Image
     , at : Int
     , clientRef : Maybe String
+    , aside : Bool
+    , tags : List Tag
+    , reactions : List Reaction
+    }
+
+
+type alias Tag =
+    { id : String
+    , name : String
+    , written : String
+    }
+
+
+{-| One kind of reaction on a message: how many, and who (oldest first).
+-}
+type alias Reaction =
+    { reaction : String
+    , count : Int
+    , by : List Named
+    }
+
+
+{-| One of the reactions a person may leave, as the server defines them
+(`Workshop.Rules.reactions/0`, the one definition): its key, glyph and
+name.
+-}
+type alias ReactionKind =
+    { reaction : String
+    , glyph : String
+    , label : String
+    }
+
+
+{-| A role-holder: whom a message may tag.
+-}
+type alias Named =
+    { id : String
+    , name : String
     }
 
 
@@ -138,6 +189,7 @@ type alias Listing =
     , shortcuts : List Shortcut
     , threads : List Thread
     , more : Maybe String
+    , people : List Named
     }
 
 
@@ -148,6 +200,8 @@ type alias ThreadPage =
     , shortcuts : List Shortcut
     , messages : List Message
     , more : Bool
+    , people : List Named
+    , reactionKinds : List ReactionKind
     }
 
 
@@ -239,10 +293,41 @@ messageDecoder =
         (D.oneOf [ D.field "images" (D.list imageDecoder), D.succeed [] ])
         |> D.andThen
             (\m ->
-                D.map2 m
+                D.map5 m
                     (D.field "at_ms" D.int)
                     (D.oneOf [ D.field "client_ref" (D.nullable D.string), D.succeed Nothing ])
+                    (D.oneOf [ D.field "aside" D.bool, D.succeed False ])
+                    (D.oneOf [ D.field "tags" (D.list tagDecoder), D.succeed [] ])
+                    (D.oneOf [ D.field "reactions" (D.list reactionDecoder), D.succeed [] ])
             )
+
+
+tagDecoder : Decoder Tag
+tagDecoder =
+    D.map3 Tag (D.field "id" D.string) (D.field "name" D.string) (D.field "written" D.string)
+
+
+personDecoder : Decoder Named
+personDecoder =
+    D.map2 Named (D.field "id" D.string) (D.field "name" D.string)
+
+
+reactionDecoder : Decoder Reaction
+reactionDecoder =
+    D.map3 Reaction
+        (D.field "reaction" D.string)
+        (D.field "count" D.int)
+        (D.oneOf [ D.field "by" (D.list personDecoder), D.succeed [] ])
+
+
+reactionKindDecoder : Decoder ReactionKind
+reactionKindDecoder =
+    D.map3 ReactionKind (D.field "reaction" D.string) (D.field "glyph" D.string) (D.field "label" D.string)
+
+
+peopleDecoder : Decoder (List Named)
+peopleDecoder =
+    D.oneOf [ D.field "people" (D.list personDecoder), D.succeed [] ]
 
 
 shortcutDecoder : Decoder Shortcut
@@ -294,12 +379,13 @@ fetchList : Config -> String -> (Result Api.Error Listing -> msg) -> Cmd msg
 fetchList config query toMsg =
     Api.get config
         (config.apiBase ++ query)
-        (D.map5 Listing
+        (D.map6 Listing
             (D.field "role" D.string)
             (D.field "me" D.string)
             shortcutsDecoder
             (D.field "threads" (D.list threadDecoder))
             (D.oneOf [ D.field "more" (D.nullable D.string), D.succeed Nothing ])
+            peopleDecoder
         )
         toMsg
 
@@ -327,6 +413,12 @@ fetchThread config id before toMsg =
             shortcutsDecoder
             (D.field "messages" (D.list messageDecoder))
             (D.oneOf [ D.field "more" D.bool, D.succeed False ])
+            |> D.andThen
+                (\page ->
+                    D.map2 page
+                        peopleDecoder
+                        (D.oneOf [ D.field "reactions" (D.list reactionKindDecoder), D.succeed [] ])
+                )
         )
         toMsg
 
@@ -450,6 +542,52 @@ answer config messageId approve toMsg =
         )
         (D.field "card" messageDecoder)
         toMsg
+
+
+{-| A message's reactions now (`{message_id, reactions}`): the answer to
+a reaction, and the thread channel's `reactions` event.
+-}
+type alias Reactions =
+    { messageId : Int
+    , reactions : List Reaction
+    }
+
+
+reactionsDecoder : Decoder Reactions
+reactionsDecoder =
+    D.map2 Reactions
+        (D.field "message_id" D.int)
+        (D.field "reactions" (D.list reactionDecoder))
+
+
+{-| The reader's reaction of a kind on a message, on, or off when it is
+there already (one of each kind per person per message).
+-}
+react : Config -> Int -> String -> (Result Api.Error Reactions -> msg) -> Cmd msg
+react config messageId reaction toMsg =
+    Api.post config
+        (config.apiBase ++ "/messages/" ++ String.fromInt messageId ++ "/react")
+        (E.object [ ( "reaction", E.string reaction ) ])
+        reactionsDecoder
+        toMsg
+
+
+{-| Someone in the open thread is typing (`typing: true`) or stopped: the
+thread channel's `typing`, the name the server's.
+-}
+type alias Typing =
+    { userId : String
+    , name : String
+    , typing : Bool
+    }
+
+
+typingDecoder : Decoder Typing
+typingDecoder =
+    D.map3 Typing
+        (D.field "user_id" D.string)
+        (D.field "name" D.string)
+        (D.oneOf [ D.field "typing" D.bool, D.succeed True ])
 
 
 {-| The lobby's line: `{thread_id, kind, message_id?, title?, author_id?, at_ms?, preview?, status?}`.

@@ -103,13 +103,16 @@ suite =
                             , images = []
                             , at = 1000
                             , clientRef = Nothing
+                            , aside = False
+                            , tags = []
+                            , reactions = []
                             }
 
                         thread =
                             { id = 7, title = "T", lastMessageMs = 0, lastMessageId = 9, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False }
 
                         ( landed, _, _ ) =
-                            Page.update (GotThread (Ok { role = "member", me = "m1", thread = thread, shortcuts = [], messages = [ card ], more = False })) model
+                            Page.update (GotThread (Ok { role = "member", me = "m1", thread = thread, shortcuts = [], messages = [ card ], more = False, people = [], reactionKinds = [] })) model
                     in
                     Page.view landed
                         |> Query.fromHtml

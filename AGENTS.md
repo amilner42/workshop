@@ -40,6 +40,12 @@ client (`elm/`, `assets/`), `bin/workshop` for the agent's laptop.
   errors, the tests.
 - **This repo is public.** No person's name, email, host app name or
   domain, ticket id, local path or secret. Write "the host app", "an
-  owner", "a member". No emojis.
+  owner", "a member". No emojis. The one exception is the feature itself:
+  the reaction set, defined once in `Workshop.Rules.reactions/0` (written
+  as escapes) and copied only into tests.
+- **Asides are never the agent's.** A message that tags a person is an
+  aside: every agent door, `bin/workshop` with them, leaves it out
+  (docs/workshop.md, "Asides"). A new agent-facing read must too, with a
+  test; reactions and typing never reach the agent either.
 - Never print, log or commit an agent token. The dev token a host sets is
   in the host's `config/dev.exs`, never here.

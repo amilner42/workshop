@@ -37,6 +37,7 @@ defmodule Workshop.ArchiveRulesTest do
   defp strict do
     TestStore.strict()
     TestStore.stub(:role, &Workshop.Store.role/1)
+    TestStore.stub(:role_holders, fn -> [] end)
   end
 
   # Threads 1..35 archived, newest first; thread 7 made by the maker; 3 holds a pending card.

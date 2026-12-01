@@ -91,6 +91,7 @@ defmodule Workshop.Router do
         post "/threads/:id/unarchive", Workshop.Web.PeopleController, :unarchive
         post "/threads/:id/read", Workshop.Web.PeopleController, :read
         post "/messages/:id/answer", Workshop.Web.PeopleController, :answer
+        post "/messages/:id/react", Workshop.Web.PeopleController, :react
         get "/files/:id", Workshop.Web.PeopleController, :file
         get "/releases", Workshop.Web.PeopleController, :releases
         get "/bell", Workshop.Web.PeopleController, :bell

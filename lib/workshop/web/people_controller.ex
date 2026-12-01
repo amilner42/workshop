@@ -75,6 +75,9 @@ defmodule Workshop.Web.PeopleController do
   def answer(conn, %{"id" => id}),
     do: reply(conn, People.answer_json(reader(conn), id, conn.body_params))
 
+  def react(conn, %{"id" => id}),
+    do: reply(conn, People.react_json(reader(conn), id, conn.body_params))
+
   def file(conn, %{"id" => id}), do: send_image(conn, People.file(reader(conn), id))
 
   def bell(conn, params),

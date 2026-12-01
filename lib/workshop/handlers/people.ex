@@ -12,6 +12,7 @@ defmodule Workshop.Handlers.People do
       POST   /threads/:id/unarchive
       POST   /threads/:id/read       {message_id}
       POST   /messages/:id/answer    {answer: approve|decline}, an owner only
+      POST   /messages/:id/react     {reaction}: a person's reaction on or off
       GET    /files/:id              an image
       GET    /bell?before=           the bell's entries and its count
       POST   /bell/read              {items: [{subject, at_ms}]}
@@ -107,8 +108,9 @@ defmodule Workshop.Handlers.People do
   defp more_json(cursor), do: cursor_to_string(cursor)
 
   @doc """
-  `GET /?before=`: `{role, me, shortcuts, threads, more}`, a page of the
-  list (`list_page/3`); `more` is the next page's cursor or null. Every
+  `GET /?before=`: `{role, me, shortcuts, threads, more, people}`, a page
+  of the list (`list_page/3`); `more` is the next page's cursor or null;
+  `people` the role-holders a message may tag (`[{id, name}]`). Every
   owner's first page leads with the threads whose card waits for an owner
   (`needs_you`).
   """
@@ -123,7 +125,8 @@ defmodule Workshop.Handlers.People do
          {"me", user_id},
          {"shortcuts", shortcuts_json(role)},
          {"threads", Enum.map(shown, &Wire.listed_json(&1, now_ms, owner?))},
-         {"more", more_json(next)}
+         {"more", more_json(next)},
+         {"people", people_json()}
        ])}
     end
   end
@@ -148,7 +151,8 @@ defmodule Workshop.Handlers.People do
          {"shortcuts", shortcuts_json(role)},
          {"archived", true},
          {"threads", Enum.map(page, &Wire.listed_json(&1, now_ms, owner?))},
-         {"more", more_json(next_cursor(more?, page))}
+         {"more", more_json(next_cursor(more?, page))},
+         {"people", people_json()}
        ])}
     end
   end
@@ -175,7 +179,8 @@ defmodule Workshop.Handlers.People do
          {"shortcuts", shortcuts_json(role)},
          {"archived", "all"},
          {"threads", Enum.map(shown, &Wire.listed_json(&1, now_ms, owner?))},
-         {"more", more_json(next)}
+         {"more", more_json(next)},
+         {"people", people_json()}
        ])}
     end
   end
@@ -198,8 +203,10 @@ defmodule Workshop.Handlers.People do
 
   @doc """
   `GET /threads/:id?before=`: `{role, me, thread, shortcuts, messages,
-  more}`, the newest page (or the page before message `before`), oldest
-  first.
+  more, people, reactions}`, the newest page (or the page before message
+  `before`), oldest first. `people` (`[{id, name}]`) are the role-holders a
+  message may tag; `reactions` the set a person may leave
+  (`[{reaction, glyph, label}]`).
   """
   def thread_json(reader, raw_id, before, now_ms) do
     with {:ok, {user_id, role}} <- Rules.enter(reader),
@@ -221,9 +228,15 @@ defmodule Workshop.Handlers.People do
          {"thread", Wire.thread_json(thread, 0, now_ms)},
          {"shortcuts", shortcuts_json(role)},
          {"messages", Enum.map(page, &Wire.message_json(&1, nil))},
-         {"more", more?}
+         {"more", more?},
+         {"people", people_json()},
+         {"reactions", Wire.reaction_kinds_json()}
        ])}
     end
+  end
+
+  defp people_json do
+    Enum.map(@store.role_holders(), fn {id, name} -> object([{"id", id}, {"name", name}]) end)
   end
 
   @doc "The composer's chips for a role: `[{label, action}]`, `action` `send` or `attach`."
@@ -348,6 +361,12 @@ defmodule Workshop.Handlers.People do
   words) and `POST /threads/:id/messages`: `{message, thread}`. The words
   (may be empty with an image), up to four images (`files`: their bytes),
   by the session's account.
+
+  A message that tags a role-holder (`Workshop.Rules.tags/2`, against the
+  role-holders now) is an aside: stored with whom it tags, shown to
+  people, and never the agent's (no inbox wake-up; the agent's reads leave
+  it out). A new thread whose first message is an aside, given no title,
+  is titled `Workshop.Rules.aside_title/0`, never from its words.
   """
   def post_json(reader, thread, text, title, client_ref, files, now_ms) do
     with {:ok, {user_id, _role}} <- Rules.enter(reader),
@@ -362,10 +381,14 @@ defmodule Workshop.Handlers.People do
          # A first look, so a refused post makes no empty thread; the real
          # check is the write's own, under the account's lock.
          :ok <- budgeted(Rules.budget(@store.usage(user_id), bytes)) do
+      tags = Rules.tags(text, @store.role_holders())
+      aside? = tags != []
+
       thread =
         existing ||
           @store.create_thread(
-            (title && Rules.check_title(title)) || Rules.title_from(text),
+            (title && Rules.check_title(title)) ||
+              if(aside?, do: Rules.aside_title(), else: Rules.title_from(text)),
             user_id
           )
 
@@ -377,7 +400,8 @@ defmodule Workshop.Handlers.People do
         replies: [],
         card: nil,
         answer_of: nil,
-        uploads: uploads
+        uploads: uploads,
+        tags: tags
       }
 
       case @store.post_budgeted(draft, &Rules.budget(&1, bytes)) do
@@ -385,7 +409,8 @@ defmodule Workshop.Handlers.People do
           client_ref = clean_client_ref(client_ref)
           @store.mark_read(user_id, thread.id, message.id)
           announce_message(thread, message, client_ref)
-          @store.announce(:inbox)
+          # An aside never wakes the agent: it is not the agent's to read.
+          if not aside?, do: @store.announce(:inbox)
           thread = @store.thread(thread.id) || thread
 
           {:ok,
@@ -543,6 +568,43 @@ defmodule Workshop.Handlers.People do
     end
   end
 
+  @doc """
+  `POST /messages/:id/react {reaction}`: the reader's reaction of that kind
+  on the message, on, or off when it is already there (one of each kind
+  per person per message). Any role-holder, on a text (a person's or the
+  agent's) or a card; any other message, and a message that is not there,
+  is 404; a kind outside `Workshop.Rules.reactions/0` is 422. One act.
+  Everyone with the thread open hears `reactions` on its channel
+  (`{message_id, reactions}`); nothing reaches the agent, the bell or an
+  unread count. `{message_id, reactions}`.
+  """
+  def react_json(reader, raw_id, body) do
+    with {:ok, {user_id, _}} <- Rules.enter(reader),
+         :ok <- acting(user_id),
+         {:ok, id} <- parse_id(raw_id),
+         {:ok, message} <- found(@store.message(id)),
+         :ok <- reactable(message.kind),
+         {:ok, reaction} <- field(body, "reaction", &is_binary/1),
+         :ok <- known_reaction(reaction) do
+      @store.toggle_reaction(id, user_id, reaction)
+      now = @store.message(id) || message
+      reactions = Wire.reactions_json(Map.get(now, :reactions, []))
+      payload = [{"message_id", id}, {"reactions", reactions}]
+      @store.announce({:thread, message.thread_id, "reactions", object(payload)})
+      {:ok, ok(payload)}
+    end
+  end
+
+  defp reactable(kind) do
+    if Rules.reactable?(kind), do: :ok, else: {:error, Rules.not_found()}
+  end
+
+  defp known_reaction(reaction) do
+    if Rules.reaction?(reaction),
+      do: :ok,
+      else: {:error, invalid("That is not one of the reactions.")}
+  end
+
   defp found(nil), do: {:error, Rules.not_found()}
   defp found(message), do: {:ok, message}
 
@@ -632,6 +694,7 @@ defmodule Workshop.Handlers.People do
     object([
       {"kind", note.kind},
       {"subject", note.subject},
+      {"note", note.note},
       {"line", note.line},
       {"sub", note.sub},
       {"path", note.path},

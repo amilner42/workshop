@@ -218,9 +218,9 @@
    the tint; the corner nearest the name is the tight one, as in any
    messenger. An image alone wears no bubble. */
 .ws-msg { background: var(--ws-theirs); border: 1px solid var(--ws-line); border-radius: 4px 18px 18px 18px; padding: 7px 12px; }
-.ws-msg + .ws-msg { border-radius: 4px 18px 18px 4px; }
+.ws-msg-row + .ws-msg-row > .ws-msg { border-radius: 4px 18px 18px 4px; }
 .ws-group.is-mine .ws-msg { background: var(--ws-mine); color: var(--ws-mine-fg); border-color: transparent; border-radius: 18px 4px 18px 18px; }
-.ws-group.is-mine .ws-msg + .ws-msg { border-radius: 18px 4px 4px 18px; }
+.ws-group.is-mine .ws-msg-row + .ws-msg-row > .ws-msg { border-radius: 18px 4px 4px 18px; }
 .ws-group.is-mine .ws-msg .ws-link { color: var(--ws-mine-fg); }
 .ws-msg:has(> .ws-images:only-child) { background: none; border-color: transparent; padding: 0; }
 .ws-code {
@@ -276,6 +276,46 @@
 }
 
 /* Sending, sent, failed. */
+/* ---- People to people: asides, tags, reactions ----
+   A message row is its bubble and, beside it, the control that opens the
+   reactions: its room is always kept (it only fades in on hover with a
+   mouse; it is always there, quiet, on a touch screen), so nothing moves.
+   An aside (a message that tags someone, never the agent's) is the same
+   bubble with a dashed edge and one quiet line saying so; a tag is a small
+   chip. */
+.ws-msg-row { display: flex; align-items: flex-end; gap: 2px; max-width: 100%; min-width: 0; }
+.ws-group.is-mine .ws-msg-row { flex-direction: row-reverse; }
+.ws-msg-row > .ws-msg { min-width: 0; }
+.ws-react-add {
+  flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; border: 0; padding: 0;
+  background: transparent; color: var(--fg-hint); cursor: pointer; opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
+}
+.ws-msg-row:hover .ws-react-add, .ws-card:hover .ws-react-add, .ws-react-add:focus-visible, .ws-react-add.is-on { opacity: 1; }
+.ws-react-add:hover, .ws-react-add.is-on { background: var(--ws-active); color: var(--fg); }
+@media (pointer: coarse) { .ws-react-add { opacity: 0.6; } }
+.ws-msg-row.is-picked > .ws-msg, .ws-card.is-picked { box-shadow: 0 0 0 2px var(--focus-ring); }
+.ws-card-top-end { display: inline-flex; align-items: center; gap: 4px; }
+.ws-msg.is-aside { border-style: dashed; border-color: var(--border-strong); }
+.ws-group.is-mine .ws-msg.is-aside { border-color: var(--border-strong); }
+.ws-aside { margin: 0 0 2px; font-size: var(--fs-xs); line-height: 16px; color: var(--ws-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-tag {
+  display: inline; padding: 0 5px; border-radius: var(--round-sm, 4px); font-weight: 700; color: var(--link);
+  background: var(--surface-sunken); -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+.ws-reacts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.ws-card > .ws-reacts { margin-top: 12px; }
+.ws-react {
+  display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border-radius: var(--round-pill, 999px);
+  font: inherit; font-size: var(--fs-sm); line-height: 1; color: var(--fg); cursor: pointer;
+  background: var(--surface-sunken); border: 1px solid var(--ws-line);
+}
+.ws-react:hover { border-color: var(--border-strong); }
+.ws-react.is-mine { background: var(--info-soft); border-color: var(--link); }
+.ws-react-glyph { font-size: 14px; }
+.ws-react-n { font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) { .ws-react { height: 32px; padding: 0 10px; } }
+
 .ws-group.is-pending .ws-msg { opacity: 0.72; }
 .ws-group.is-failed .ws-msg { opacity: 1; box-shadow: inset 0 0 0 1px var(--danger); }
 .ws-group.is-pending { margin-top: 6px; }
@@ -397,6 +437,52 @@
   position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%;
   background: var(--surface-inverse); color: var(--fg-on-inverse); border: 0; cursor: pointer;
 }
+/* One line over the chips, always there: who else is typing (three dots
+   that bounce unless motion is reduced) at its start, the aside warning
+   at its end. */
+.ws-foot-line {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 16px; overflow: hidden;
+  max-width: var(--ws-measure); width: 100%; margin: 0 auto; padding: 0 4px; box-sizing: border-box;
+  font-size: var(--fs-xs); line-height: 16px; color: var(--ws-muted);
+}
+.ws-typing { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; }
+.ws-typing-words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-typing-dots { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.ws-typing-dots i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: 0.7; }
+@media (prefers-reduced-motion: no-preference) {
+  .ws-typing-dots i { animation: ws-bounce 1.2s var(--motion-ease) infinite; }
+  .ws-typing-dots i:nth-child(2) { animation-delay: 0.15s; }
+  .ws-typing-dots i:nth-child(3) { animation-delay: 0.3s; }
+}
+@keyframes ws-bounce { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-3px); } }
+.ws-aside-warn { flex: none; white-space: nowrap; font-weight: 700; color: var(--fg-secondary); }
+/* The `@` picker and the reactions float over the composer; the clear
+   layer under the reactions closes them on a tap beside. */
+.ws-mentions {
+  position: absolute; z-index: 5; left: calc(10px + env(safe-area-inset-left)); bottom: calc(100% + 6px);
+  width: min(280px, calc(100% - 20px)); margin: 0; padding: 4px; list-style: none; box-sizing: border-box;
+  background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: var(--round-lg); box-shadow: var(--elev-float);
+}
+.ws-mention {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 40px; padding: 0 8px; border: 0; border-radius: var(--round-md);
+  background: transparent; font: inherit; font-size: var(--fs-md); color: var(--fg); text-align: left; cursor: pointer;
+}
+.ws-mention.is-at, .ws-mention:hover { background: var(--ws-active); }
+.ws-mention-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-react-layer { display: contents; }
+.ws-react-scrim { position: fixed; inset: 0; z-index: 4; background: transparent; }
+.ws-react-pick {
+  position: absolute; z-index: 5; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%);
+  display: flex; gap: 2px; padding: 4px; max-width: calc(100vw - 16px); box-sizing: border-box;
+  background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: var(--round-pill, 999px); box-shadow: var(--elev-float);
+}
+.ws-react-choice {
+  flex: none; width: 40px; height: 40px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; font-size: 22px; line-height: 1; cursor: pointer;
+}
+.ws-react-choice:hover { background: var(--ws-active); }
+.ws-react-choice.is-mine { background: var(--info-soft); box-shadow: inset 0 0 0 1px var(--link); }
+@media (max-width: 340px) { .ws-react-choice { width: 36px; height: 36px; font-size: 20px; } }
 .ws-notice { margin: 0 auto; max-width: var(--ws-measure); width: 100%; font-size: var(--fs-xs); color: var(--fg-error); }
 .ws-composer { display: flex; align-items: flex-end; gap: 6px; margin: 0 auto; max-width: var(--ws-measure); width: 100%; }
 .ws-input {
@@ -709,6 +795,7 @@ html.ws-viewer-open, html.ws-viewer-open body { overflow: hidden; }
   flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
   background: var(--ws-agent); color: var(--ws-agent-fg);
 }
+.ws-bell-item.is-note .ws-bell-av { background: var(--surface-sunken); color: var(--fg-muted); }
 .ws-bell-words { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .ws-bell-line { font-size: 13.5px; line-height: 18px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-bell-item.is-unread .ws-bell-line { font-weight: 800; }
@@ -752,6 +839,7 @@ html.ws-viewer-open, html.ws-viewer-open body { overflow: hidden; }
 .ws-ico-check-circle { --ws-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M9%2012.75%2011.25%2015%2015%209.75M21%2012a9%209%200%201%201-18%200%209%209%200%200%201%2018%200Z%22%2F%3E%3C%2Fsvg%3E"); }
 .ws-ico-chevron-left { --ws-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M15.75%2019.5%208.25%2012l7.5-7.5%22%2F%3E%3C%2Fsvg%3E"); }
 .ws-ico-chevron-right { --ws-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22m8.25%204.5%207.5%207.5-7.5%207.5%22%2F%3E%3C%2Fsvg%3E"); }
+.ws-ico-face-smile { --ws-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M15.182%2015.182a4.5%204.5%200%200%201-6.364%200M21%2012a9%209%200%201%201-18%200%209%209%200%200%201%2018%200ZM9.75%209.75c0%20.414-.168.75-.375.75S9%2010.164%209%209.75%209.168%209%209.375%209s.375.336.375.75Zm-.375%200h.008v.015h-.008V9.75Zm5.625%200c0%20.414-.168.75-.375.75s-.375-.336-.375-.75.168-.75.375-.75.375.336.375.75Zm-.375%200h.008v.015h-.008V9.75Z%22%2F%3E%3C%2Fsvg%3E"); }
 .ws-ico-map-pin { --ws-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M15%2010.5a3%203%200%201%201-6%200%203%203%200%200%201%206%200Z%22%2F%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M19.5%2010.5c0%207.142-7.5%2011.25-7.5%2011.25S4.5%2017.642%204.5%2010.5a7.5%207.5%200%201%201%2015%200Z%22%2F%3E%3C%2Fsvg%3E"); }
 .ws-ico-minus-circle { --ws-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M15%2012H9m12%200a9%209%200%201%201-18%200%209%209%200%200%201%2018%200Z%22%2F%3E%3C%2Fsvg%3E"); }
 .ws-ico-pause-circle { --ws-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M14.25%209v6m-4.5%200V9M21%2012a9%209%200%201%201-18%200%209%209%200%200%201%2018%200Z%22%2F%3E%3C%2Fsvg%3E"); }

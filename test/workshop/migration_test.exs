@@ -96,7 +96,7 @@ defmodule Workshop.MigrationTest do
 
     # Running it again is nothing.
     Repo.put_dynamic_repo(pid)
-    assert Workshop.Migration.current_version() == 2
+    assert Workshop.Migration.current_version() == 3
 
     run(pid, [{1, Workshop.UsersMigration}, {2, Workshop.LibraryMigration}], :down, to: 2)
 
@@ -202,5 +202,52 @@ defmodule Workshop.MigrationTest do
              fresh2,
              "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'workshop_%'"
            ) == []
+  end
+
+  test "v3 adds asides, tags and reactions over v2, and its down takes exactly them away" do
+    db = fresh("workshop_test_migration_v3")
+    run(db, [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigrationV2}], :up)
+    v2 = shape(db)
+
+    v2_tables =
+      q(db, "SELECT tablename FROM pg_tables WHERE tablename LIKE 'workshop_%' ORDER BY 1")
+
+    run(db, [{2, Workshop.LibraryMigrationV3}], :up)
+    assert version(db) == [["3"]]
+
+    assert q(db, "SELECT tablename FROM pg_tables WHERE tablename LIKE 'workshop_%' ORDER BY 1") ==
+             Enum.sort(v2_tables ++ [["workshop_reactions"], ["workshop_tags"]])
+
+    assert [["aside", "boolean", "NO", "false"]] =
+             q(db, """
+             SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
+              WHERE table_name = 'workshop_messages' AND column_name = 'aside'
+             """)
+
+    assert q(
+             db,
+             "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'workshop_reactions_pkey'"
+           ) ==
+             [["PRIMARY KEY (message_id, user_id, reaction)"]]
+
+    # An aside is a person's text only.
+    q(
+      db,
+      "INSERT INTO workshop_threads (title, last_message_at, inserted_at) VALUES ('t', now(), now())"
+    )
+
+    assert_raise Postgrex.Error, fn ->
+      q(
+        db,
+        "INSERT INTO workshop_messages (thread_id, author_kind, kind, body, aside, inserted_at) " <>
+          "SELECT id, 'agent', 'text', 'x', true, now() FROM workshop_threads"
+      )
+    end
+
+    # Running it again is nothing; down to v2 is v2 exactly.
+    run(db, [{2, Workshop.LibraryMigrationV3}], :up)
+    run(db, [{2, Workshop.LibraryMigrationV3}], :down, to: 2)
+    assert version(db) == [["2"]]
+    assert shape(db) == v2
   end
 end

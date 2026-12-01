@@ -159,14 +159,16 @@ The page: `docs/client.md`.
 
 ## The rows
 
-`Workshop.Migration` v1, and v2 (which only drops v1's one-owner index;
-docs/host.md, "The migration"):
+`Workshop.Migration` v1, v2 (which only drops v1's one-owner index) and
+v3 (asides, tags and reactions; docs/host.md, "The migration"):
 
 | table | what |
 |---|---|
 | `users.workshop_role` | `owner` \| `member` \| null (a check); any number of owners since v2 (v1 had a one-owner index) |
 | `workshop_threads` | title, `created_by` (null: the agent), `archived_at`, `last_message_at`, the agent's status (`status_state`, `status_text`, `status_at`) |
-| `workshop_messages` | the id is the cursor; `author_kind` user\|agent (`user_id` null for the agent); `author_role`; `kind` text\|status\|approval\|answer; `body`; `replies` (up to 4, each at most 40 characters, agent only); card fields (`approval_title`, `approval_ref`, `approval_state` pending\|approved\|declined\|withdrawn, `answered_by`, `answered_at`, `answered_role`, `spent_at`, `withdrawn_at`); `answer_of` (an answer's card) |
+| `workshop_messages` | the id is the cursor; `author_kind` user\|agent (`user_id` null for the agent); `author_role`; `kind` text\|status\|approval\|answer; `body`; `replies` (up to 4, each at most 40 characters, agent only); card fields (`approval_title`, `approval_ref`, `approval_state` pending\|approved\|declined\|withdrawn, `answered_by`, `answered_at`, `answered_role`, `spent_at`, `withdrawn_at`); `answer_of` (an answer's card); `aside` (v3: a person's text that tags someone; a check keeps it to those) |
+| `workshop_tags` | v3: `(message_id, user_id)` (the key) and `written`, the tag as it stands in the words; goes with its message and with the account |
+| `workshop_reactions` | v3: `(message_id, user_id, reaction)` (the key: one of a kind per person per message) and `inserted_at`; goes with its message and with the account |
 | `workshop_files` | `message_id`, sniffed `content_type`, `size`, `width`, `height`, `bytes` |
 | `workshop_reads` | `(user_id, thread_id) -> last_read_message_id` (it only moves forward) |
 | `workshop_releases` | one row per deploy: `version` (`v553`, unique) and its `number`, `sha` (40 hex), `body`, `thread_ids` (bigint[]), `shipped_at`, `inserted_at`, `updated_at` |
@@ -178,10 +180,77 @@ the card's state, never from the words in it.
 The decisions are `Workshop.Rules`, `Workshop.Image`, `Workshop.Releases`,
 `Workshop.Wire` and `Workshop.Handlers.*`; the IO is `Workshop.Store`.
 
+## Asides
+
+People talk to each other in a thread too. `@` followed by the username
+of a current role-holder (owner or member) is a **tag**
+(`Workshop.Rules.tags/2`): matched without regard to case, the longest
+name first (a username may hold spaces), the `@` at the start of the words
+or after a character that is not a letter, digit or `_`, and the name not
+running on into one. `@` followed by anything else is plain text. Whom a
+message tags is decided when it is written, against the role-holders then,
+and stored by account (`workshop_tags`): a later rename does not break it
+(people see the name as it is now), and a name that stops being a
+role-holder's is plain text in what is written after.
+
+A message with at least one tag is an **aside**. People see it in the
+thread as any message, marked as an aside, its tags as chips. Tagging
+yourself makes an aside too, and notifies nobody.
+
+**Asides are hidden from the agent, completely.** No door of the agent
+API returns one or anything of one: the inbox (and so `bin/workshop
+wait`) passes over it, and the cursor with it (`id > cursor` finds the next
+message the agent may read; `latest_id` is never an aside's); a thread's
+messages leave it out (a page is still fifty of the others); a list's
+preview, last message, unread count and order are of what the agent may
+read; its images are 404 at `agent/files/:id`; its id is no card. Posting
+one never wakes the agent's long poll, and it changes nothing the agent
+owes (its status, its cards). A thread whose messages are all asides is
+not there for the agent at all (404 at every door that names it, left out
+of its list, refused as a release's thread) until someone writes a plain
+message in it. Such a thread, started without a title, is titled "Aside",
+never from its words, so the title the agent later reads holds nothing of
+it. An aside is still Workshop content: only role-holders read or write
+one, at the same doors as every other message.
+
+The tagged person's bell rings ("`<name>` left you a note", the thread's
+title under it; "The bell"). Others' unread counts in the list count an
+aside like any message in the thread (it is people's to read); their
+bells do not ring for it.
+
+## Reactions
+
+Any role-holder may react to a text (a person's or the agent's) or a card
+with one of a small fixed set: thumbs up, thumbs down, laughing, heart,
+fire, eyes, skull. The set is defined once, in `Workshop.Rules.reactions/0`
+(stored by key; the glyphs travel to the client on the thread's answer,
+written in the source as escapes). One reaction of each kind per person per
+message (the table's key); `POST <path>/messages/:id/react {reaction}`
+puts the reader's on, or takes it back when it is there. Everyone with the
+thread open hears it at once (`reactions` on the thread's channel).
+Reactions are people's alone: never on the agent's wire, never a bell
+note, never an unread count, never a wake-up.
+
+## Typing
+
+While a person types in a thread, the others with it open see their name
+and three dots. The client sends `typing` up the thread's channel at most
+once every 2.5 s while its reader types; the server relays it to the
+thread's other subscribers only (never back to the sender's own sockets)
+as `{user_id, name, typing: true}`, the name read from the account (never
+from the request), after asking the rule again; it is never stored and
+never reaches the agent. A socket relays at most one each 0.4 s and an
+account forty a minute (the rest are dropped). Receivers forget a name
+five seconds after its last ping, at once when that person's message
+lands, and when their socket leaves (`typing: false`).
+
 ## Live
 
 - `workshop:<thread id>` pushes `message`, `card` (an answer, a
-  withdrawal, or a deploy's card gone live with its release), `status` and `thread` (a rename). `workshop:lobby` pushes
+  withdrawal, or a deploy's card gone live with its release), `status`,
+  `thread` (a rename), `reactions` (`{message_id, reactions}`) and
+  `typing` (`{user_id, name, typing}`; "Typing"). `typing` is the one
+  event a client sends up a channel. `workshop:lobby` pushes
   `activity`: one line per message anywhere (`{thread_id, title,
   message_id, at_ms, kind, author_id, preview}`), and per rename
   (`kind: "thread"`), archive, unarchive, status, withdrawal and release
@@ -224,13 +293,17 @@ owner's bell.
 ## The bell
 
 `Workshop.Bell.notes/3` lists, for a role-holder, each thread where the
-agent wrote a message or a card since they last read it: "The agent asks
-to ship" for a card still waiting, else "The agent wrote", the thread's
-title under it, the path `<page_path>/t/<id>`. For every owner a thread
+agent wrote a message or a card, or where someone else left them a note
+(an aside that tags them), since they last read it: the newer of the two
+says what the entry is. "`<name>` left you a note" for a note (`note:
+true`), "The agent asks to ship" for a card still waiting, else "The agent
+wrote", the thread's title under it, the path `<page_path>/t/<id>`. A note
+in an archived thread rings while it is unread. For every owner a thread
 whose newest agent message is a waiting card stays even once archived.
 Unread counts and read marks are each reader's own: one owner reading a
 thread does not quiet it for another.
-`Workshop.me/1` returns `%{role, unread}` for the host's `/me`.
+`Workshop.me/1` returns `%{role, unread}` for the host's `/me` (`unread`
+counts those threads, notes included).
 
 The library draws the bell too (`Workshop.Bell` in the client half,
 docs/client.md "The bell"), on two people's doors: `GET bell` (the
@@ -247,26 +320,29 @@ People, under `path` (default `/papi/workshop`); every answer is
 
 | | |
 |---|---|
-| `GET /?before=` | `{role, me, shortcuts, threads, more}`: a page of 30 threads not archived, newest activity first; `more` is the next page's cursor (`<us>_<id>`) or null. Each thread `{id, title, archived, last_message_ms, last_message_id, unread, status, needs_you, pending_card, preview}`; `preview` is `{agent, author_id, name, text, images, card}` |
+| `GET /?before=` | `{role, me, shortcuts, threads, more, people}`: a page of 30 threads not archived, newest activity first; `more` is the next page's cursor (`<us>_<id>`) or null; `people` the role-holders a message may tag (`[{id, name}]`). Each thread `{id, title, archived, last_message_ms, last_message_id, unread, status, needs_you, pending_card, preview}`; `preview` is `{agent, author_id, name, text, images, card}` |
 | `GET /?archived=all&before=` | the same shape (`archived: "all"`): open and archived together, an owner's pins first |
 | `GET /?archived=1&before=` | the same shape (`archived: true`), archived only, no pins |
 | `POST /threads` | a new thread and its first message (`text`, `title?`, `client_ref?`, plus `images[]` as multipart; words alone as JSON): `{message, thread}` |
-| `GET /threads/:id?before=` | `{role, me, thread, shortcuts, messages, more}`: fifty a page, oldest first; `more` a boolean |
+| `GET /threads/:id?before=` | `{role, me, thread, shortcuts, messages, more, people, reactions}`: fifty a page, oldest first; `more` a boolean; `people` as the list's; `reactions` the set (`[{reaction, glyph, label}]`) |
 | `POST /threads/:id/messages` | a message (as above) |
 | `POST /threads/:id/title` | `{title}`: `{thread}` (the maker or an owner) |
 | `POST /threads/:id/archive` | `{}` (the maker or an owner) |
 | `POST /threads/:id/unarchive` | `{thread}` (the maker or an owner) |
 | `POST /threads/:id/read` | `{message_id}`: the reader's mark moves forward |
 | `POST /messages/:id/answer` | `{answer: approve\|decline}`: an owner only (any owner); once, whoever answers (409 after, for every owner); a withdrawn card is 409 "That card was withdrawn." `{card}` |
+| `POST /messages/:id/react` | `{reaction}`: the reader's reaction of that kind on a text or a card, on, or off when it is there (any role-holder); a kind outside the set is 422; any other message, or none, 404. One act. `{message_id, reactions}` |
 | `GET /files/:id` | an image |
 | `GET /releases?before=` | `{live, releases, more}` |
-| `GET /bell?before=` | `{unread, items, more}`: the bell's entries, newest first, twenty a page, each older than `before` (epoch ms, compared as each entry's `latest_ms`; a `before` that is not a bounded whole number: no items). An item is `{kind: "workshop", subject, line, sub, path, latest_ms, unread, card}` (`subject` the thread id; `card`: a card still waiting, "The agent asks to ship") |
+| `GET /bell?before=` | `{unread, items, more}`: the bell's entries, newest first, twenty a page, each older than `before` (epoch ms, compared as each entry's `latest_ms`; a `before` that is not a bounded whole number: no items). An item is `{kind: "workshop", subject, note, line, sub, path, latest_ms, unread, card}` (`subject` the thread id; `note`: someone left the reader a note; `card`: a card still waiting, "The agent asks to ship") |
 | `POST /bell/read` | `{items: [{subject, at_ms}]}` (at most 50; `kind` may ride along): each thread read up to its newest message at or before `at_ms`; one act. `{unread}` |
 
 A message on the people's wire is `{id, thread_id, kind, author: {kind,
 id, name, role}, body, replies, card: {title, ref, state, answered_by,
 answered_at_ms, withdrawn_at_ms, deploy, live_in}, answer_of, images: [{id, url, type,
-size, width, height}], at_ms, client_ref}`. A shortcut is `{label,
+size, width, height}], at_ms, client_ref, aside, tags: [{id, name, written}],
+reactions: [{reaction, count, by: [{id, name}]}]}` (`reactions` in the
+set's order, only kinds left at least once). A shortcut is `{label,
 action: send|attach}`. Errors are `{ok: false, error: {code, message,
 retry_after_s?}}` with 404, 409, 415, 422, 429 or 400.
 
@@ -274,15 +350,15 @@ The agent, under `<path>/agent`:
 
 | | |
 |---|---|
-| `GET inbox?after=<id>&wait=<0..25>` | people's messages and the owners' answers after the cursor, across all threads: `{messages, cursor, latest_id}`. A message is `{id, thread_id, thread_title, kind, author, author_id, name, role, text, replies, file_ids, approval, at_ms}`; `approval` (for an answer, or a card) is `{message_id, ref, title, state, approved_by_owner, answered_by, answered_at_ms}` |
+| `GET inbox?after=<id>&wait=<0..25>` | people's messages and the owners' answers after the cursor, across all threads, never an aside: `{messages, cursor, latest_id}` (`latest_id` the newest message the agent may read). A message is `{id, thread_id, thread_title, kind, author, author_id, name, role, text, replies, file_ids, approval, at_ms}`; `approval` (for an answer, or a card) is `{message_id, ref, title, state, approved_by_owner, answered_by, answered_at_ms}` |
 | `POST messages` | `{thread_id \| title, text, replies?, kind?: text\|status}` as JSON, or the same fields (`replies[]`) as multipart with up to ten `images[]` (the older `image` counts with them; then `text` may be empty) |
 | `POST approvals` | `thread_id, title, body, ref`, plus up to ten `images[]` |
 | `PUT status` | `{thread_id, state: idle\|thinking\|building\|gate\|deploying\|waiting, text}` |
-| `GET threads?before=`, `GET threads/:id?before=` | a page (pins first, then newest activity), and a thread in the inbox's shape |
+| `GET threads?before=`, `GET threads/:id?before=` | a page (pins first, then newest activity), and a thread in the inbox's shape; never an aside, nor a thread holding only asides ("Asides") |
 | `GET approvals/:message_id` | a card's facts only: `{approval: {id, thread_id, ref, state, approved_by_owner, answered_by: {id, name, role_at_answer}, answered_at_ms, spent, spent_at_ms, withdrawn, withdrawn_at_ms}}`; anything else 404 |
 | `POST approvals/:message_id/spend` | `spent_at` set once; only a card an owner approved (else 409) |
 | `POST approvals/:message_id/withdraw` | a pending card taken back, once; an answered card is 409; not a card 404 |
-| `GET files/:id` | an image |
+| `GET files/:id` | an image (never one an aside holds) |
 | `POST releases` | `{version, sha, text, thread_ids?, shipped_at?}`: an upsert by `version`. `version` is `v` and digits, `sha` the full 40-hex commit, `text` 1 to 2,000 characters and at most 8,000 bytes, `thread_ids` at most 10 threads that exist, `shipped_at` ISO 8601 with a zone (else now; not more than ten minutes ahead, not before 2026). `{release, live}` |
 | `GET releases?before=` | as the people's |
 

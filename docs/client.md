@@ -20,7 +20,7 @@ tooltips. The library never imports a host module.
 | `elm/src/Workshop/Api.elm` | the people's API: decoders, encoders and requests |
 | `elm/src/Workshop/Http.elm` | JSON get and post, the multipart send, the `{ok, error}` envelope, the one CSRF retry |
 | `elm/src/Workshop/Releases.elm` | the releases: decoders, the request, the pane |
-| `elm/src/Workshop/Text.elm` | a message's words as text: backticks mono, http(s) links, never HTML |
+| `elm/src/Workshop/Text.elm` | a message's words as text: backticks mono, http(s) links, tags as chips, never HTML; the composer's guess at whom words tag |
 | `elm/src/Workshop/Viewer.elm` | the image viewer's view and its rules |
 | `elm/src/Workshop/Camera.elm` | the optional camera for the host's bar (a port module) |
 | `elm/src/Workshop/Menu.elm` | what the host's menu row needs: the membership decoder and the unread dot |
@@ -28,7 +28,7 @@ tooltips. The library never imports a host module.
 | `elm/src/Workshop/Icon.elm`, `Time.elm` | icons (drawn by the CSS) and time words |
 | `elm/harness/Main.elm` | a minimal host: typechecks the library and is the embedding example |
 | `elm/tests/` | the Elm tests |
-| `assets/js/workshop.js` | `installWorkshop`: the socket (the page's and the bell's), the scroll, the keyboard; re-exports `installWorkshopCamera` |
+| `assets/js/workshop.js` | `installWorkshop`: the socket (the page's and the bell's, and the reader's `typing` up the thread's channel), the scroll, the keyboard; re-exports `installWorkshopCamera` |
 | `assets/js/workshop_viewer.js` | the `<workshop-zoom>` element (zoom, pan, swipe) and the viewer's history entry |
 | `assets/js/workshop_camera.js`, `workshop_camera_size.js` | the composer's paste and the camera's clipboard read |
 | `assets/css/workshop.css` | every rule the page draws with, on semantic tokens |
@@ -167,6 +167,40 @@ into `NotFound`. A 404 from the releases is not one: it is drawn as
 **Height.** The page fills the visual viewport under the host's chrome:
 set `--workshop-offset` to the height of what the host draws above it.
 
+### Asides, reactions, typing
+
+The page draws three things people do with each other (docs/workshop.md,
+"Asides", "Reactions", "Typing"); a host wires nothing more for them.
+
+- **Asides.** A message the server marks `aside` wears a dashed edge and
+  one quiet line, "Aside · not sent to the agent"; each tag (`tags`, as
+  written) is a small chip with the person's name now. Over the chips, a
+  line that is always there (so nothing moves) says "Aside · the agent
+  won't see this" once the words would tag someone
+  (`Workshop.Text.tagged`: the composer's guess at the server's rule; the
+  server decides). Typing `@` at the end of the words floats the
+  Workshop's people over the composer (the reader left out), filtered as
+  typed; a tap, or Enter or Tab on the chosen one (the arrows choose;
+  Escape puts it away), puts `@<name> ` in. Without it, typed names work
+  the same.
+- **Reactions.** Each message has a control beside its bubble (a card, in
+  its top line) that opens the server's set floating over the composer,
+  the message outlined; a clear layer under it, a tap beside or Escape
+  closes it. The control keeps its room: it fades in on hover with a mouse
+  and is always there, quiet, on a touch screen. Under the words, a chip per
+  kind used with its count, the reader's own lit (pressed again, taken
+  back), who reacted in its tip. A reader at the bottom of the thread stays
+  there as chips come and go; anywhere else the browser holds what is on
+  screen (`overflow-anchor`; a browser without it may shift by a chip's
+  height). The glyphs are the server's (`reactions` on the thread's
+  answer): the library's Elm names none.
+- **Typing.** While the reader types in a thread the page sends `typing`
+  at most once every 2.5 s (`workshopTyping`); others' names show in the
+  same line as three dots and "Kim is typing" (two names, or "Several
+  people"), forgotten five seconds after their last ping, at once when
+  their message lands, and when they leave. With reduced motion the dots
+  do not bounce. The agent's status keeps its own line under the title.
+
 ### The menu row
 
 The host draws its own menu row into the Workshop. `Workshop.Menu` has
@@ -247,8 +281,9 @@ must not declare ports with these names.**
 | `workshopClose : () -> Cmd msg` | Elm to JS: leave, close the socket | `Workshop.Page` |
 | `workshopScroll : String -> Cmd msg` | Elm to JS: `bottom`, `smooth`, `hold`, `release` | `Workshop.Page` |
 | `workshopFocus : String -> Cmd msg` | Elm to JS: focus an element by id | `Workshop.Page` |
+| `workshopTyping : () -> Cmd msg` | Elm to JS: the reader is typing in the open thread (`typing` up its channel) | `Workshop.Page` |
 | `workshopViewer : String -> Cmd msg` | Elm to JS: the viewer's history entry, `open`, `close`, `forget` | `Workshop.Page` |
-| `workshopIn : (Value -> msg) -> Sub msg` | JS to Elm: `{type, payload}` for channel events, `joined`, `scrolled`, `pasted`, `viewer-back`, `connection` | `Workshop.Page` |
+| `workshopIn : (Value -> msg) -> Sub msg` | JS to Elm: `{type, payload}` for channel events (`reactions` and `typing` among them), `joined`, `scrolled`, `pasted`, `viewer-back`, `connection` | `Workshop.Page` |
 | `workshopCameraAnswer : (Value -> msg) -> Sub msg` | JS to Elm: the clipboard read's answer | `Workshop.Camera` |
 | `workshopBell : Bool -> Cmd msg` | Elm to JS: the bell listens to the lobby (`True`) or stops | `Workshop.Bell` |
 | `workshopBellIn : (Value -> msg) -> Sub msg` | JS to Elm: the lobby's `activity` and `read`, and `joined` after each (re)join | `Workshop.Bell` |
@@ -375,7 +410,9 @@ Carried over unchanged from the reference: fixed heights for the head, the
 status line, the chip row and the composer; badges and the menu dot keep
 their room; every image box is reserved from its stored size before a byte
 loads; the pill, the viewer, the camera's hint, the drop veil and the
-bell's panel float; the bell's count sits over its icon.
+bell's panel, the `@` picker and the reactions float; the line over the
+chips (typing, the aside warning) is always there; the bell's count sits
+over its icon.
 Nothing moves when a control changes. Check a host's integration at 390
 and 320 wide in portrait and 844x390 in landscape.
 
@@ -389,9 +426,12 @@ library ships none, and works without one (every control is labelled).
 ## The DOM contract
 
 The JS finds the page by these ids and classes, which the Elm draws:
-`#ws-log` (the thread's scroller), `#ws-input` (the composer), `.ws`
+`#ws-log` (the thread's scroller), `#ws-input` (the composer, whose
+`keydown` the page reads for the `@` picker), `.ws`
 (the page), `#nav-camera` (the camera), `ws-thumb-<id>` (a thumbnail, for
-focus), and `<workshop-zoom>` (the viewer's stage). The bell draws
+focus), and `<workshop-zoom>` (the viewer's stage). The page also draws
+`#ws-typing`, `#ws-aside-warn`, `#ws-mentions`, `#ws-react-pick` and
+`ws-react-<message id>` (a message's reaction control). The bell draws
 `#ws-bell`, `#ws-bell-count`, `#ws-bell-panel` and `#ws-bell-*` inside it. Keep them out of the
 host's own markup.
 
@@ -407,12 +447,14 @@ request with `x-csrf-token`:
 | `POST threads`, `POST threads/:id/messages` | a message: JSON `{text, client_ref}`, or multipart (`text`, `client_ref`, `images[]`) when it carries images |
 | `POST threads/:id/read`, `/title`, `/archive`, `/unarchive` | |
 | `POST messages/:id/answer` | `{answer: approve \| decline}` (any owner; the first answer stands) |
+| `POST messages/:id/react` | `{reaction}`: the reader's reaction on or off |
 | `GET releases?before=` | the releases |
 | `GET bell?before=` | the bell's entries and count |
 | `POST bell/read` | `{items: [{kind, subject, at_ms}]}`: what the bell's panel showed, read |
 
 The socket joins `workshop:lobby` (`activity`, and the reader's own
-`read`) and `workshop:<id>` (`message`, `card`, `status`, `thread`). Images are fetched by the `url`
+`read`) and `workshop:<id>` (`message`, `card`, `status`, `thread`,
+`reactions`, `typing`), and sends `typing` up the thread's channel. Images are fetched by the `url`
 each message carries.
 
 ## Checks

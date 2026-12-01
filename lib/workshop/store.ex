@@ -64,6 +64,25 @@ defmodule Workshop.Store do
     :ok
   end
 
+  @doc "Every account holding a role, `[{id, name}]` (whom a message may tag)."
+  def role_holders do
+    query!(
+      "SELECT id::text, name FROM users WHERE workshop_role IN ('owner', 'member') ORDER BY lower(name)",
+      []
+    ).rows
+    |> Enum.map(fn [id, name] -> {id, name} end)
+  end
+
+  @doc "An account's name, or nil."
+  def name(user_id) when is_binary(user_id) do
+    case Ecto.UUID.cast(user_id) do
+      {:ok, uuid} -> Map.get(names([uuid]), uuid)
+      :error -> nil
+    end
+  end
+
+  def name(_), do: nil
+
   defp names([]), do: %{}
 
   defp names(ids) do
@@ -73,66 +92,114 @@ defmodule Workshop.Store do
 
   # ---------- Threads ----------
 
-  @thread_cols """
-  t.id, t.title, t.archived_at IS NOT NULL,
-  (extract(epoch from t.last_message_at) * 1000)::bigint,
-  coalesce((SELECT max(m.id) FROM workshop_messages m WHERE m.thread_id = t.id), 0),
-  t.status_state, t.status_text,
-  (extract(epoch from t.status_at) * 1000)::bigint,
-  (extract(epoch from t.inserted_at) * 1000)::bigint,
-  t.created_by::text
+  # A thread as people read it, and as the agent does: the agent's
+  # `last_message_ms` and `last_message_id` are of the messages it may read
+  # (no aside), from the lateral `seen` the agent's reads join
+  # (`@agent_seen`), so an aside moves nothing the agent sees.
+  defp thread_cols(:people) do
+    """
+    t.id, t.title, t.archived_at IS NOT NULL,
+    (extract(epoch from t.last_message_at) * 1000)::bigint,
+    coalesce((SELECT max(m.id) FROM workshop_messages m WHERE m.thread_id = t.id), 0),
+    t.status_state, t.status_text,
+    (extract(epoch from t.status_at) * 1000)::bigint,
+    (extract(epoch from t.inserted_at) * 1000)::bigint,
+    t.created_by::text
+    """
+  end
+
+  defp thread_cols(:agent) do
+    """
+    t.id, t.title, t.archived_at IS NOT NULL,
+    (extract(epoch from #{activity(:agent)}) * 1000)::bigint,
+    coalesce(seen.id, 0),
+    t.status_state, t.status_text,
+    (extract(epoch from t.status_at) * 1000)::bigint,
+    (extract(epoch from t.inserted_at) * 1000)::bigint,
+    t.created_by::text
+    """
+  end
+
+  # The messages the agent may read in a thread: every one but an aside. A
+  # thread whose messages are all asides is not there for it (one with no
+  # message at all, a moment before its first lands, is).
+  @agent_seen """
+  JOIN LATERAL (
+    SELECT max(m.id) AS id, max(m.inserted_at) AS at FROM workshop_messages m
+     WHERE m.thread_id = t.id AND NOT m.aside
+  ) seen ON (seen.id IS NOT NULL
+             OR NOT EXISTS (SELECT 1 FROM workshop_messages a WHERE a.thread_id = t.id))
   """
+
+  defp view(nil), do: :agent
+  defp view(_reader), do: :people
+
+  # Where a list orders by: the thread's activity, for the agent only what
+  # it may read.
+  defp activity(:people), do: "t.last_message_at"
+  defp activity(:agent), do: "coalesce(seen.at, t.last_message_at)"
 
   # What a list row carries besides the thread: the reader's unread count
   # (texts and cards by others after the reader's mark; 0 with no reader,
   # the agent), whether a card in it waits for the owner, its place in the
-  # order (`last_message_at` in microseconds: the page's cursor) and its
-  # newest message as a preview (a text, a card or an answer).
-  defp listed_cols(reader?) do
+  # order (its activity in microseconds: the page's cursor) and its
+  # newest message as a preview (a text, a card or an answer; for the agent
+  # never an aside).
+  defp listed_cols(view) do
     unread =
-      if reader? do
-        """
-        (SELECT count(*) FROM workshop_messages m
-          WHERE m.thread_id = t.id AND m.kind IN ('text', 'approval')
-            AND m.user_id IS DISTINCT FROM $1::text::uuid
-            AND m.id > coalesce((SELECT r.last_read_message_id FROM workshop_reads r
-                                  WHERE r.user_id = $1::text::uuid AND r.thread_id = t.id), 0))
-        """
-      else
-        "0"
+      case view do
+        :people ->
+          """
+          (SELECT count(*) FROM workshop_messages m
+            WHERE m.thread_id = t.id AND m.kind IN ('text', 'approval')
+              AND m.user_id IS DISTINCT FROM $1::text::uuid
+              AND m.id > coalesce((SELECT r.last_read_message_id FROM workshop_reads r
+                                    WHERE r.user_id = $1::text::uuid AND r.thread_id = t.id), 0))
+          """
+
+        :agent ->
+          "0"
       end
 
     """
-    #{@thread_cols}, #{unread},
+    #{thread_cols(view)}, #{unread},
     EXISTS (SELECT 1 FROM workshop_messages p WHERE p.thread_id = t.id AND p.approval_state = 'pending'),
-    (extract(epoch from t.last_message_at) * 1000000)::bigint,
+    (extract(epoch from #{activity(view)}) * 1000000)::bigint,
     last.author_kind, last.user_id, last.text, last.images, last.card_state
     """
   end
 
-  @listed_from """
-  FROM workshop_threads t
-  LEFT JOIN LATERAL (
-    SELECT m.author_kind, m.user_id::text AS user_id,
-           CASE WHEN m.kind = 'approval' THEN coalesce(m.approval_title, '') ELSE left(m.body, 200) END AS text,
-           (SELECT count(*) FROM workshop_files f WHERE f.message_id = m.id) AS images,
-           CASE WHEN m.kind = 'approval' THEN m.approval_state
-                WHEN m.kind = 'answer' THEN (SELECT c.approval_state FROM workshop_messages c WHERE c.id = m.answer_of)
-           END AS card_state
-      FROM workshop_messages m
-     WHERE m.thread_id = t.id AND m.kind IN ('text', 'approval', 'answer')
-     ORDER BY m.id DESC LIMIT 1
-  ) last ON true
-  """
+  defp listed_from(view) do
+    """
+    FROM workshop_threads t
+    #{if view == :agent, do: @agent_seen, else: ""}
+    LEFT JOIN LATERAL (
+      SELECT m.author_kind, m.user_id::text AS user_id,
+             CASE WHEN m.kind = 'approval' THEN coalesce(m.approval_title, '') ELSE left(m.body, 200) END AS text,
+             (SELECT count(*) FROM workshop_files f WHERE f.message_id = m.id) AS images,
+             CASE WHEN m.kind = 'approval' THEN m.approval_state
+                  WHEN m.kind = 'answer' THEN (SELECT c.approval_state FROM workshop_messages c WHERE c.id = m.answer_of)
+             END AS card_state
+        FROM workshop_messages m
+       WHERE m.thread_id = t.id AND m.kind IN ('text', 'approval', 'answer')
+             #{if view == :agent, do: "AND NOT m.aside", else: ""}
+       ORDER BY m.id DESC LIMIT 1
+    ) last ON true
+    """
+  end
 
   @doc """
   A page of the threads not archived (with `archived: true`, the archived
   ones only; with `archived: :all`, both together), newest activity first,
   older than the cursor `{last_message_us, id}` (nil: the newest), at most
   `limit`. Each is `%{thread, unread, pending, order_us, preview}`.
-  `reader` is the account counting unread (nil: the agent, 0 unread).
+  `reader` is the account counting unread; nil is the agent: 0 unread,
+  and only what it may read (no thread whose only messages are asides; a
+  preview, an order and a last message that are never an aside's).
   """
   def threads(reader, before, limit, opts \\ []) do
+    view = view(reader)
+
     which =
       case opts[:archived] do
         :all -> "WHERE true"
@@ -140,13 +207,13 @@ defmodule Workshop.Store do
         _ -> "WHERE t.archived_at IS NULL"
       end
 
-    {params, reader?} = if reader, do: {[reader], true}, else: {[], false}
+    params = if reader, do: [reader], else: []
     n = length(params)
 
     {keyset, params} =
       case before do
         {us, id} ->
-          {" AND (t.last_message_at, t.id) < " <>
+          {" AND (#{activity(view)}, t.id) < " <>
              "((to_timestamp($#{n + 1}::double precision / 1000000) AT TIME ZONE 'UTC'), $#{n + 2})",
            params ++ [us, id]}
 
@@ -155,9 +222,9 @@ defmodule Workshop.Store do
       end
 
     query!(
-      "SELECT #{listed_cols(reader?)} #{@listed_from} #{which}" <>
+      "SELECT #{listed_cols(view)} #{listed_from(view)} #{which}" <>
         keyset <>
-        " ORDER BY t.last_message_at DESC, t.id DESC LIMIT $#{length(params) + 1}",
+        " ORDER BY #{activity(view)} DESC, t.id DESC LIMIT $#{length(params) + 1}",
       params ++ [limit]
     ).rows
     |> listed_maps()
@@ -168,12 +235,13 @@ defmodule Workshop.Store do
   activity first (at most 50): every owner's list pins them.
   """
   def pending_threads(reader) do
-    {params, reader?} = if reader, do: {[reader], true}, else: {[], false}
+    view = view(reader)
+    params = if reader, do: [reader], else: []
 
     query!(
-      "SELECT #{listed_cols(reader?)} #{@listed_from} WHERE t.id IN " <>
+      "SELECT #{listed_cols(view)} #{listed_from(view)} WHERE t.id IN " <>
         "(SELECT p.thread_id FROM workshop_messages p WHERE p.approval_state = 'pending') " <>
-        "ORDER BY t.last_message_at DESC, t.id DESC LIMIT 50",
+        "ORDER BY #{activity(view)} DESC, t.id DESC LIMIT 50",
       params
     ).rows
     |> listed_maps()
@@ -217,7 +285,21 @@ defmodule Workshop.Store do
   end
 
   def thread(id) when is_integer(id) do
-    case query!("SELECT #{@thread_cols} FROM workshop_threads t WHERE t.id = $1", [id]).rows do
+    case query!("SELECT #{thread_cols(:people)} FROM workshop_threads t WHERE t.id = $1", [id]).rows do
+      [row] -> thread_map(row)
+      _ -> nil
+    end
+  end
+
+  @doc """
+  A thread as the agent reads it: nil while it holds nothing but asides;
+  its last message (id and time) the newest the agent may read.
+  """
+  def agent_thread(id) when is_integer(id) do
+    case query!(
+           "SELECT #{thread_cols(:agent)} FROM workshop_threads t #{@agent_seen} WHERE t.id = $1",
+           [id]
+         ).rows do
       [row] -> thread_map(row)
       _ -> nil
     end
@@ -312,21 +394,28 @@ defmodule Workshop.Store do
   (SELECT r.version FROM workshop_releases r
     WHERE m.approval_state = 'approved' AND m.approval_ref LIKE 'deploy-%'
       AND r.sha = substr(m.approval_ref, 8)
-    ORDER BY r.number LIMIT 1)
+    ORDER BY r.number LIMIT 1),
+  m.aside
   """
 
-  @doc "A thread's messages before `before` (0: the newest), at most `limit`, oldest first."
-  def messages(thread_id, before, limit) do
+  @doc """
+  A thread's messages before `before` (0: the newest), at most `limit`,
+  oldest first. With `agent: true`, only what the agent may read: never an
+  aside (a page is still `limit` of the others).
+  """
+  def messages(thread_id, before, limit, opts \\ []) do
+    hide = if opts[:agent], do: " AND NOT m.aside", else: ""
+
     rows =
       if before > 0 do
         query!(
-          "SELECT #{@message_cols} FROM workshop_messages m WHERE m.thread_id = $1 AND m.id < $2 " <>
+          "SELECT #{@message_cols} FROM workshop_messages m WHERE m.thread_id = $1 AND m.id < $2#{hide} " <>
             "ORDER BY m.id DESC LIMIT $3",
           [thread_id, before, limit]
         ).rows
       else
         query!(
-          "SELECT #{@message_cols} FROM workshop_messages m WHERE m.thread_id = $1 " <>
+          "SELECT #{@message_cols} FROM workshop_messages m WHERE m.thread_id = $1#{hide} " <>
             "ORDER BY m.id DESC LIMIT $2",
           [thread_id, limit]
         ).rows
@@ -342,11 +431,16 @@ defmodule Workshop.Store do
     end
   end
 
-  @doc "People's messages (texts and answers) with an id after the cursor, oldest first."
+  @doc """
+  People's messages (texts and answers) with an id after the cursor,
+  oldest first: the agent's inbox, so never an aside. An aside's id is
+  simply passed over: the next message after it is found by the same
+  `id > cursor`, so the cursor never waits on one.
+  """
   def inbox(cursor, limit) do
     query!(
       "SELECT #{@message_cols} FROM workshop_messages m WHERE m.id > $1 AND m.author_kind = 'user' " <>
-        "ORDER BY m.id LIMIT $2",
+        "AND NOT m.aside ORDER BY m.id LIMIT $2",
       [cursor, limit]
     ).rows
     |> hydrate()
@@ -366,9 +460,9 @@ defmodule Workshop.Store do
     |> hydrate()
   end
 
-  @doc "The newest message id (0 for none)."
+  @doc "The newest message id the agent may read (0 for none): an aside's is never it."
   def latest_id do
-    [[id]] = query!("SELECT coalesce(max(id), 0) FROM workshop_messages", []).rows
+    [[id]] = query!("SELECT coalesce(max(id), 0) FROM workshop_messages WHERE NOT aside", []).rows
     id
   end
 
@@ -404,13 +498,47 @@ defmodule Workshop.Store do
 
     named = names(Enum.flat_map(raw ++ cards, &people/1))
 
-    cards = Map.new(cards, fn c -> {c.id, c |> named(named) |> Map.put(:images, [])} end)
+    cards =
+      Map.new(cards, fn c ->
+        {c.id, c |> named(named) |> Map.merge(%{images: [], tags: [], reactions: []})}
+      end)
+
+    tags = tags_of(ids)
+    reactions = reactions_of(ids)
 
     Enum.map(raw, fn m ->
       m
       |> named(named)
       |> Map.put(:images, Map.get(images, m.id, []))
       |> Map.put(:answer_of, m.answer_of_id && Map.get(cards, m.answer_of_id))
+      |> Map.put(:tags, Map.get(tags, m.id, []))
+      |> Map.put(:reactions, Map.get(reactions, m.id, []))
+    end)
+  end
+
+  # Whom each message tags, with their names as they are now (a rename
+  # shows; the written words stay as they were written).
+  defp tags_of(ids) do
+    query!(
+      "SELECT g.message_id, g.user_id::text, u.name, g.written FROM workshop_tags g " <>
+        "JOIN users u ON u.id = g.user_id WHERE g.message_id = ANY($1) ORDER BY g.message_id, u.name",
+      [ids]
+    ).rows
+    |> Enum.group_by(&hd/1, fn [_, id, name, written] ->
+      %{user_id: id, name: name, written: written}
+    end)
+  end
+
+  # Each message's reactions, oldest first: `%{reaction, user_id, name}`.
+  defp reactions_of(ids) do
+    query!(
+      "SELECT r.message_id, r.reaction, r.user_id::text, u.name FROM workshop_reactions r " <>
+        "JOIN users u ON u.id = r.user_id WHERE r.message_id = ANY($1) " <>
+        "ORDER BY r.message_id, r.inserted_at, u.name",
+      [ids]
+    ).rows
+    |> Enum.group_by(&hd/1, fn [_, reaction, id, name] ->
+      %{reaction: reaction, user_id: id, name: name}
     end)
   end
 
@@ -451,7 +579,8 @@ defmodule Workshop.Store do
          answered_role,
          spent_ms,
          withdrawn_ms,
-         live_in
+         live_in,
+         aside
        ]) do
     %{
       id: id,
@@ -477,7 +606,8 @@ defmodule Workshop.Store do
             live_in: live_in
           },
       answer_of_id: answer_of,
-      inserted_ms: inserted_ms
+      inserted_ms: inserted_ms,
+      aside: aside == true
     }
   end
 
@@ -497,12 +627,14 @@ defmodule Workshop.Store do
             nil -> {nil, nil, nil}
           end
 
+        tags = Map.get(draft, :tags, [])
+
         [[id]] =
           query!(
             "INSERT INTO workshop_messages (thread_id, author_kind, user_id, author_role, kind, body, replies, " <>
-              "approval_title, approval_ref, approval_state, answer_of, inserted_at) " <>
+              "approval_title, approval_ref, approval_state, answer_of, aside, inserted_at) " <>
               "VALUES ($1, $2, $3::text::uuid, (SELECT workshop_role FROM users WHERE id = $3::text::uuid), " <>
-              "$4, $5, $6, $7, $8, $9, $10, (now() AT TIME ZONE 'UTC')) RETURNING id",
+              "$4, $5, $6, $7, $8, $9, $10, $11, (now() AT TIME ZONE 'UTC')) RETURNING id",
             [
               draft.thread_id,
               if(draft.user_id, do: "user", else: "agent"),
@@ -513,9 +645,18 @@ defmodule Workshop.Store do
               title,
               ref,
               state,
-              draft.answer_of
+              draft.answer_of,
+              tags != []
             ]
           ).rows
+
+        for {user_id, written} <- tags do
+          query!(
+            "INSERT INTO workshop_tags (message_id, user_id, written) VALUES ($1, $2::text::uuid, $3) " <>
+              "ON CONFLICT DO NOTHING",
+            [id, user_id, written]
+          )
+        end
 
         for upload <- draft.uploads do
           query!(
@@ -621,11 +762,20 @@ defmodule Workshop.Store do
     :ok
   end
 
-  @doc "An image held by a message, with its bytes."
-  def image(id) when is_integer(id) do
+  @doc """
+  An image held by a message, with its bytes. With `agent: true`, never
+  one an aside holds.
+  """
+  def image(id, opts \\ []) when is_integer(id) do
+    hide =
+      if opts[:agent],
+        do:
+          " AND NOT EXISTS (SELECT 1 FROM workshop_messages m WHERE m.id = f.message_id AND m.aside)",
+        else: ""
+
     case query!(
-           "SELECT id, content_type, size, width, height, bytes FROM workshop_files " <>
-             "WHERE id = $1 AND message_id IS NOT NULL",
+           "SELECT f.id, f.content_type, f.size, f.width, f.height, f.bytes FROM workshop_files f " <>
+             "WHERE f.id = $1 AND f.message_id IS NOT NULL" <> hide,
            [id]
          ).rows do
       [[id, type, size, w, h, bytes]] ->
@@ -633,6 +783,25 @@ defmodule Workshop.Store do
 
       _ ->
         nil
+    end
+  end
+
+  @doc """
+  One person's reaction on a message, on or off: taken back when it is
+  there, else left (one of a kind per person per message, the table's
+  key). `:added` or `:removed`.
+  """
+  def toggle_reaction(message_id, user_id, reaction) do
+    case query!(
+           "WITH gone AS (DELETE FROM workshop_reactions WHERE message_id = $1 " <>
+             "AND user_id = $2::text::uuid AND reaction = $3 RETURNING 1) " <>
+             "INSERT INTO workshop_reactions (message_id, user_id, reaction, inserted_at) " <>
+             "SELECT $1, $2::text::uuid, $3, (now() AT TIME ZONE 'UTC') WHERE NOT EXISTS (SELECT 1 FROM gone) " <>
+             "ON CONFLICT DO NOTHING RETURNING 1",
+           [message_id, user_id, reaction]
+         ).num_rows do
+      1 -> :added
+      _ -> :removed
     end
   end
 
@@ -745,38 +914,68 @@ defmodule Workshop.Store do
 
   # ---------- The bell ----------
 
+  # A thread's news for one reader: the agent's newest text or card, and
+  # the newest aside by someone else that tags the reader (a note); the
+  # entry is the newer of the two. An archived thread keeps its entry for
+  # an owner while the agent's newest is a card still waiting, and for
+  # anyone while a note in it is unread.
   @bell_news """
   FROM workshop_threads t
   JOIN users u ON u.id = $1::text::uuid AND u.workshop_role IS NOT NULL
   LEFT JOIN workshop_reads r ON r.user_id = u.id AND r.thread_id = t.id
-  JOIN LATERAL (
+  LEFT JOIN LATERAL (
     SELECT m.id, m.kind, m.inserted_at, m.approval_state FROM workshop_messages m
      WHERE m.thread_id = t.id AND m.author_kind = 'agent' AND m.kind IN ('text', 'approval')
      ORDER BY m.id DESC LIMIT 1
-  ) newest ON true
-  WHERE (t.archived_at IS NULL
-         OR (u.workshop_role = 'owner' AND newest.approval_state = 'pending'))
+  ) agent ON true
+  LEFT JOIN LATERAL (
+    SELECT m.id, m.inserted_at, m.user_id FROM workshop_messages m
+      JOIN workshop_tags g ON g.message_id = m.id AND g.user_id = u.id
+     WHERE m.thread_id = t.id AND m.aside AND m.user_id IS DISTINCT FROM u.id
+     ORDER BY m.id DESC LIMIT 1
+  ) note ON true
+  CROSS JOIN LATERAL (
+    SELECT (note.id IS NOT NULL AND (agent.id IS NULL OR note.id > agent.id)) AS is_note,
+           GREATEST(agent.id, note.id) AS id
+  ) newest
+  WHERE newest.id IS NOT NULL
+    AND (t.archived_at IS NULL
+         OR (u.workshop_role = 'owner' AND agent.approval_state = 'pending')
+         OR note.id > coalesce(r.last_read_message_id, 0))
   """
 
+  @bell_at "(extract(epoch from CASE WHEN newest.is_note THEN note.inserted_at ELSE agent.inserted_at END) * 1000)::bigint"
+
   @doc """
-  The bell's entries: threads whose newest agent message (text or card) is
-  after the reader's mark, newest first, older than `before_ms` (0: now;
-  clamped by `Workshop.Bell`; compared as the `latest_ms` each entry
-  carries, so a page's last entry is never on the next), at most `limit`. Nothing for an account with
-  no role. `approval` is true only for a card still waiting.
+  The bell's entries: threads whose news (the agent's newest text or card,
+  or the newest aside tagging the reader by someone else) is after the
+  reader's mark, newest first, older than `before_ms` (0: now; clamped by
+  `Workshop.Bell`; compared as the `latest_ms` each entry carries, so a
+  page's last entry is never on the next), at most `limit`. Nothing for an
+  account with no role. `approval` is true only for a card still waiting
+  (and the entry not a newer note); `note_by` is the name of who left the
+  note, when the entry is one.
   """
   def bell_notes(user_id, before_ms, limit) do
     query!(
-      "SELECT t.id, t.title, (extract(epoch from newest.inserted_at) * 1000)::bigint, " <>
-        "newest.kind = 'approval' AND newest.approval_state IS NOT DISTINCT FROM 'pending', " <>
-        "newest.id > coalesce(r.last_read_message_id, 0) " <>
+      "SELECT t.id, t.title, #{@bell_at}, " <>
+        "NOT newest.is_note AND agent.kind = 'approval' AND agent.approval_state IS NOT DISTINCT FROM 'pending', " <>
+        "newest.id > coalesce(r.last_read_message_id, 0), " <>
+        "CASE WHEN newest.is_note THEN coalesce((SELECT w.name FROM users w WHERE w.id = note.user_id), 'Someone') END " <>
         @bell_news <>
-        " AND ($2::bigint = 0 OR (extract(epoch from newest.inserted_at) * 1000)::bigint < $2::bigint) " <>
+        " AND ($2::bigint = 0 OR #{@bell_at} < $2::bigint) " <>
         "ORDER BY newest.id DESC LIMIT $3",
       [user_id, before_ms, limit]
     ).rows
-    |> Enum.map(fn [id, title, ms, approval, unread] ->
-      %{thread_id: id, title: title, latest_ms: ms, approval: approval, unread: unread}
+    |> Enum.map(fn [id, title, ms, approval, unread, note_by] ->
+      %{
+        thread_id: id,
+        title: title,
+        latest_ms: ms,
+        approval: approval == true,
+        unread: unread,
+        note_by: note_by
+      }
     end)
   end
 

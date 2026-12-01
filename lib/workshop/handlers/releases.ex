@@ -122,8 +122,9 @@ defmodule Workshop.Handlers.Releases do
     end
   end
 
+  # Threads the agent can see: one holding only asides is not there for it.
   defp threads_exist(ids) do
-    if Enum.all?(ids, &@store.thread(&1)),
+    if Enum.all?(ids, &@store.agent_thread(&1)),
       do: :ok,
       else: {:error, invalid("No thread has that id.")}
   end
