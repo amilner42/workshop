@@ -13,7 +13,7 @@ defmodule Workshop.BinWorkshopTest do
   @sha String.duplicate("a1", 20)
 
   defp dir do
-    d = Path.join(System.tmp_dir!(), "wsb-#{System.unique_integer([:positive])}")
+    d = Path.join(System.tmp_dir!(), "wsb-" <> Base.url_encode64(:crypto.strong_rand_bytes(9)))
     File.mkdir_p!(d)
     d
   end

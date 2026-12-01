@@ -19,13 +19,13 @@ defmodule Workshop.Web.ArchiveTest do
   end
 
   test "archived threads leave the open list and are the archived list; un-archiving brings one back" do
-    arie = account("owner")
-    charlie = account("member")
-    owner = signed_in(arie)
-    maker = signed_in(charlie)
+    owner_user = account("owner")
+    maker_user = account("member")
+    owner = signed_in(owner_user)
+    maker = signed_in(maker_user)
     other = signed_in(account("member"))
-    open = Workshop.Store.create_thread("Open", arie.id)
-    old = Workshop.Store.create_thread("Old", charlie.id)
+    open = Workshop.Store.create_thread("Open", owner_user.id)
+    old = Workshop.Store.create_thread("Old", maker_user.id)
 
     Phoenix.PubSub.subscribe(Workshop.TestPubSub, "workshop:lobby")
     assert maker |> post("/papi/workshop/threads/#{old.id}/archive") |> response(200)
@@ -75,11 +75,11 @@ defmodule Workshop.Web.ArchiveTest do
   end
 
   test "a card waiting in an archived thread still pins on the owner's open list" do
-    arie = account("owner")
-    thread = Workshop.Store.create_thread("Ship it", arie.id)
+    owner_user = account("owner")
+    thread = Workshop.Store.create_thread("Ship it", owner_user.id)
     card(thread.id, "deploy-archived")
     :ok = Workshop.Store.archive_thread(thread.id)
-    listed = arie |> signed_in() |> get("/papi/workshop") |> json_response(200)
+    listed = owner_user |> signed_in() |> get("/papi/workshop") |> json_response(200)
 
     assert [%{"needs_you" => true, "archived" => true}] =
              Enum.filter(listed["threads"], &(&1["id"] == thread.id))
@@ -93,13 +93,13 @@ defmodule Workshop.Web.ArchiveTest do
   end
 
   test "?archived=all: the open and the archived threads in one list by activity, pins first, paged" do
-    arie = account("owner")
-    owner = signed_in(arie)
+    owner_user = account("owner")
+    owner = signed_in(owner_user)
     member = signed_in(account("member"))
 
     threads =
       for n <- 1..34 do
-        thread = Workshop.Store.create_thread("T#{n}", arie.id)
+        thread = Workshop.Store.create_thread("T#{n}", owner_user.id)
         at(thread, 1000 - n)
         if rem(n, 3) == 0, do: :ok = Workshop.Store.archive_thread(thread.id)
         thread
@@ -153,8 +153,8 @@ defmodule Workshop.Web.ArchiveTest do
   end
 
   test "for anyone without a role, both doors are the unknown answer" do
-    arie = account("owner")
-    thread = Workshop.Store.create_thread("Old", arie.id)
+    owner_user = account("owner")
+    thread = Workshop.Store.create_thread("Old", owner_user.id)
     :ok = Workshop.Store.archive_thread(thread.id)
 
     for conn <- [guest(), signed_in(account(nil))] do
