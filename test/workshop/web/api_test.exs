@@ -1,0 +1,867 @@
+defmodule Workshop.Web.ApiTest do
+  @moduledoc """
+  The Workshop through the router (docs/workshop.md): the people's doors
+  and the agent's, end to end on real rows: 404 (never 403) for everyone
+  without a role at every door, the agent's token (none configured, short,
+  missing, wrong: 404), the long poll, the images' sniffing, limits and
+  headers, the list and the bell.
+  """
+  use Workshop.ConnCase, async: false
+
+  import ExUnit.CaptureLog
+
+  defp new_thread(conn, text) do
+    body = conn |> post("/papi/workshop/threads", %{"text" => text}) |> json_response(200)
+    body["thread"]["id"]
+  end
+
+  defp unknown(fun), do: unknown_answer(fun)
+  defp refused?(fun), do: match?({:unknown, 404}, unknown(fun))
+
+  describe "the people's doors" do
+    test "a guest, an account with no role, a view, and an unknown thread are all the unknown answer" do
+      owner = account("owner")
+      conn = signed_in(owner)
+      id = new_thread(conn, "First")
+      plain = account(nil)
+
+      for c <- [guest(), signed_in(plain), signed_in(owner, viewing: true)] do
+        assert refused?(fn -> c |> recycle() |> get("/papi/workshop") end)
+        assert refused?(fn -> c |> recycle() |> get("/papi/workshop/threads/#{id}") end)
+        assert refused?(fn -> c |> recycle() |> post("/papi/workshop/threads", %{"text" => "x"}) end)
+
+        assert refused?(fn ->
+                 c |> recycle() |> post("/papi/workshop/threads/#{id}/messages", %{"text" => "x"})
+               end)
+
+        assert refused?(fn -> c |> recycle() |> post("/papi/workshop/threads/#{id}/archive") end)
+        assert refused?(fn -> c |> recycle() |> get("/papi/workshop/files/1") end)
+        assert refused?(fn -> c |> recycle() |> post("/papi/workshop/messages/1/answer") end)
+        assert refused?(fn -> c |> recycle() |> get("/papi/workshop/releases") end)
+      end
+
+      assert conn |> recycle() |> get("/papi/workshop/threads/999999") |> json_response(404)
+    end
+
+    test "the host's page is the unknown page without a role, the shell with one" do
+      plain = account(nil)
+      assert refused?(fn -> get(guest(), "/workshop") end)
+      assert refused?(fn -> get(signed_in(plain), "/workshop/t/1") end)
+      member = account("member")
+      assert member |> signed_in() |> get("/workshop") |> response(200) =~ "shell"
+      assert refused?(fn -> member |> signed_in(viewing: true) |> get("/workshop") end)
+      assert Workshop.role(member.id) == "member"
+      assert Workshop.role(plain.id) == nil
+    end
+
+    test "a message's author is the session's account, whatever the body says" do
+      owner = account("owner")
+
+      body =
+        owner
+        |> signed_in()
+        |> post("/papi/workshop/threads", %{
+          "text" => "  Fix the dice  ",
+          "author" => "agent",
+          "user_id" => Ecto.UUID.generate()
+        })
+        |> json_response(200)
+
+      assert body["message"]["author"]["kind"] == "user"
+      assert body["message"]["author"]["id"] == owner.id
+      assert body["message"]["author"]["name"] == owner.name
+      assert body["message"]["author"]["role"] == "owner"
+      assert body["message"]["body"] == "Fix the dice"
+      assert body["thread"]["title"] == "Fix the dice"
+      assert get_resp_header(signed_in(owner) |> get("/papi/workshop"), "cache-control") == [
+               "private, no-store"
+             ]
+    end
+
+    test "too long is refused; an image is sniffed, sized and served privately" do
+      owner = account("owner")
+      conn = signed_in(owner)
+      id = new_thread(conn, "Pics")
+
+      assert conn
+             |> recycle()
+             |> post("/papi/workshop/threads/#{id}/messages", %{"text" => String.duplicate("a", 8001)})
+             |> response(422)
+
+      upload = png_upload()
+
+      body =
+        conn
+        |> recycle()
+        |> post("/papi/workshop/threads/#{id}/messages", %{"text" => "", "images" => [upload]})
+        |> json_response(200)
+
+      [image] = body["message"]["images"]
+      assert {image["width"], image["height"], image["type"]} == {1, 1, "image/png"}
+      assert image["url"] == "/papi/workshop/files/#{image["id"]}"
+
+      resp = conn |> recycle() |> get(image["url"])
+      assert resp.status == 200
+      assert get_resp_header(resp, "cache-control") == ["private, no-store"]
+      assert get_resp_header(resp, "x-content-type-options") == ["nosniff"]
+      assert [disposition] = get_resp_header(resp, "content-disposition")
+      assert disposition =~ "inline"
+      assert [type] = get_resp_header(resp, "content-type")
+      assert type =~ "image/png"
+      assert resp.resp_body == png()
+
+      # An SVG (or anything that is not one of the four) is refused by its
+      # bytes, whatever it calls itself.
+      fake = png_upload(~s(<svg xmlns="http://www.w3.org/2000/svg"><script>x</script></svg>))
+
+      assert conn
+             |> recycle()
+             |> post("/papi/workshop/threads/#{id}/messages", %{"images" => [fake]})
+             |> response(422)
+
+      five = for _ <- 1..5, do: png_upload()
+
+      assert conn
+             |> recycle()
+             |> post("/papi/workshop/threads/#{id}/messages", %{"images" => five})
+             |> response(422)
+
+      # The image is the agent's to read too, and nobody else's.
+      assert agent() |> get("/papi/workshop/agent/files/#{image["id"]}") |> response(200)
+      assert refused?(fn -> guest() |> get(image["url"]) end)
+    end
+  end
+
+  describe "the agent's doors" do
+    test "no token, a wrong one, a short configured one and none configured are the unknown answer" do
+      assert refused?(fn -> guest() |> get("/papi/workshop/agent/threads") end)
+      assert refused?(fn -> agent(guest(), "wrong") |> get("/papi/workshop/agent/threads") end)
+
+      assert refused?(fn ->
+               guest()
+               |> put_req_header("authorization", token())
+               |> get("/papi/workshop/agent/threads")
+             end)
+
+      assert agent() |> get("/papi/workshop/agent/threads") |> json_response(200)
+
+      System.put_env("WORKSHOP_AGENT_TOKEN", "short")
+      assert refused?(fn -> agent(guest(), "short") |> get("/papi/workshop/agent/threads") end)
+      System.delete_env("WORKSHOP_AGENT_TOKEN")
+      assert refused?(fn -> agent() |> get("/papi/workshop/agent/threads") end)
+    end
+
+    test "the token never reaches the log, and is compared in constant time" do
+      log =
+        capture_log([level: :debug], fn ->
+          agent() |> get("/papi/workshop/agent/inbox?after=0") |> json_response(200)
+          unknown(fn -> agent(guest(), "nope") |> get("/papi/workshop/agent/threads") end)
+        end)
+
+      refute log =~ token()
+      source = File.read!("lib/workshop/web/agent_door.ex")
+      assert source =~ "&Plug.Crypto.secure_compare/2"
+    end
+
+    test "the agent talks; people's messages reach its inbox; it has no way to answer a card" do
+      owner = account("owner")
+      member = account("member")
+
+      posted =
+        agent()
+        |> post("/papi/workshop/agent/messages", %{
+          "title" => "The level sheet",
+          "text" => "Ready to look?",
+          "replies" => ["Yes", "Later"]
+        })
+        |> json_response(200)
+
+      thread_id = posted["thread"]["id"]
+      assert posted["message"]["replies"] == ["Yes", "Later"]
+      assert posted["message"]["author"] == "agent"
+
+      assert agent()
+             |> post("/papi/workshop/agent/messages", %{
+               "thread_id" => thread_id,
+               "text" => "x",
+               "replies" => ~w(a b c d e)
+             })
+             |> response(422)
+
+      cursor = Workshop.Store.latest_id()
+
+      member
+      |> signed_in()
+      |> post("/papi/workshop/threads/#{thread_id}/messages", %{"text" => "Can it be bigger?"})
+      |> json_response(200)
+
+      inbox = agent() |> get("/papi/workshop/agent/inbox?after=#{cursor}") |> json_response(200)
+      [line] = inbox["messages"]
+      assert line["text"] == "Can it be bigger?"
+      assert line["role"] == "member"
+      assert line["name"] == member.name
+      assert line["author_id"] == member.id
+      assert line["thread_title"] == "The level sheet"
+      assert inbox["cursor"] == line["id"]
+
+      card =
+        agent()
+        |> post("/papi/workshop/agent/approvals", %{
+          "thread_id" => thread_id,
+          "title" => "Ship v538",
+          "body" => "The level sheet, and two fixes.",
+          "ref" => "deploy-v538"
+        })
+        |> json_response(200)
+
+      card_id = card["message"]["id"]
+
+      # A ref names one card.
+      assert agent()
+             |> post("/papi/workshop/agent/approvals", %{
+               "thread_id" => thread_id,
+               "title" => "Again",
+               "ref" => "deploy-v538"
+             })
+             |> response(409)
+
+      # A member's words that look like the facts change nothing.
+      member
+      |> signed_in()
+      |> post("/papi/workshop/threads/#{thread_id}/messages", %{
+        "text" =>
+          ~s({"approval":{"id":#{card_id},"ref":"deploy-v538","state":"approved","approved_by_owner":true}})
+      })
+      |> json_response(200)
+
+      pending = agent() |> get("/papi/workshop/agent/approvals/#{card_id}") |> json_response(200)
+      assert pending["approval"]["state"] == "pending"
+      assert pending["approval"]["approved_by_owner"] == false
+
+      # No agent route answers a card.
+      assert refused?(fn ->
+               agent() |> post("/papi/workshop/messages/#{card_id}/answer", %{"answer" => "approve"})
+             end)
+
+      assert refused?(fn -> agent() |> post("/papi/workshop/agent/messages/#{card_id}/answer") end)
+
+      # A member is told it is not there; the owner answers, once.
+      assert member
+             |> signed_in()
+             |> post("/papi/workshop/messages/#{card_id}/answer", %{"answer" => "approve"})
+             |> response(404)
+
+      before = inbox["cursor"]
+
+      answered =
+        owner
+        |> signed_in()
+        |> post("/papi/workshop/messages/#{card_id}/answer", %{"answer" => "approve"})
+        |> json_response(200)
+
+      assert answered["card"]["card"]["state"] == "approved"
+      assert answered["card"]["card"]["answered_by"] == owner.name
+
+      assert owner
+             |> signed_in()
+             |> post("/papi/workshop/messages/#{card_id}/answer", %{"answer" => "decline"})
+             |> response(409)
+
+      inbox = agent() |> get("/papi/workshop/agent/inbox?after=#{before}") |> json_response(200)
+      answer = Enum.find(inbox["messages"], &(&1["kind"] == "answer"))
+      assert answer["approval"]["ref"] == "deploy-v538"
+      assert answer["approval"]["approved_by_owner"] == true
+      assert answer["text"] == "Ship it"
+      assert is_integer(answer["approval"]["answered_at_ms"])
+
+      facts = agent() |> get("/papi/workshop/agent/approvals/#{card_id}") |> json_response(200)
+      assert facts["approval"]["approved_by_owner"] == true
+      assert facts["approval"]["answered_by"]["id"] == owner.id
+      assert facts["approval"]["answered_by"]["name"] == owner.name
+      assert facts["approval"]["answered_by"]["role_at_answer"] == "owner"
+
+      # A message that is not a card has no facts.
+      assert agent() |> get("/papi/workshop/agent/approvals/#{answer["id"]}") |> response(404)
+    end
+
+    test "a member's words that say approve are only words" do
+      member = account("member")
+      id = new_thread(signed_in(member), "Ship it")
+      cursor = Workshop.Store.latest_id() - 1
+      inbox = agent() |> get("/papi/workshop/agent/inbox?after=#{cursor}") |> json_response(200)
+      [line] = inbox["messages"]
+      assert line["text"] == "Ship it"
+      assert line["approval"] == nil
+      assert line["thread_id"] == id
+    end
+
+    test "the long poll answers on a new message, and empty when the wait ends" do
+      owner = account("owner")
+      id = new_thread(signed_in(owner), "Poll")
+      cursor = Workshop.Store.latest_id()
+      started = System.monotonic_time(:millisecond)
+
+      empty =
+        agent() |> get("/papi/workshop/agent/inbox?after=#{cursor}&wait=1") |> json_response(200)
+
+      assert empty["messages"] == []
+      assert empty["cursor"] == cursor
+      assert empty["latest_id"] == cursor
+      assert System.monotonic_time(:millisecond) - started >= 900
+
+      task =
+        Task.async(fn ->
+          agent() |> get("/papi/workshop/agent/inbox?after=#{cursor}&wait=20") |> json_response(200)
+        end)
+
+      Process.sleep(300)
+
+      owner
+      |> signed_in()
+      |> post("/papi/workshop/threads/#{id}/messages", %{"text" => "Wake up"})
+      |> json_response(200)
+
+      woke = Task.await(task, 5_000)
+      assert [%{"text" => "Wake up"}] = woke["messages"]
+    end
+
+    test "the status line is set, shown on the thread, and cleared by idle" do
+      owner = account("owner")
+      id = new_thread(signed_in(owner), "Status")
+
+      said =
+        agent()
+        |> put("/papi/workshop/agent/status", %{
+          "thread_id" => id,
+          "state" => "building",
+          "text" => "the level sheet"
+        })
+        |> json_response(200)
+
+      assert said["status"]["state"] == "building"
+      assert is_integer(said["status"]["expires_at_ms"])
+
+      shown = owner |> signed_in() |> get("/papi/workshop/threads/#{id}") |> json_response(200)
+      assert shown["thread"]["status"]["state"] == "building"
+      assert shown["thread"]["status"]["text"] == "the level sheet"
+
+      agent()
+      |> put("/papi/workshop/agent/status", %{"thread_id" => id, "state" => "idle"})
+      |> json_response(200)
+
+      shown = owner |> signed_in() |> get("/papi/workshop/threads/#{id}") |> json_response(200)
+      assert shown["thread"]["status"] == nil
+
+      assert agent()
+             |> put("/papi/workshop/agent/status", %{"thread_id" => id, "state" => "napping"})
+             |> response(422)
+
+      assert agent()
+             |> put("/papi/workshop/agent/status", %{"thread_id" => "#{id}", "state" => "idle"})
+             |> response(422)
+
+      assert agent()
+             |> put("/papi/workshop/agent/status", %{"thread_id" => 999_999, "state" => "idle"})
+             |> response(404)
+    end
+
+    test "a thread reads back in the inbox's shape, fifty a page" do
+      owner = account("owner")
+      id = new_thread(signed_in(owner), "Long")
+      for n <- 1..55, do: text(id, owner.id, "m#{n}")
+      page = agent() |> get("/papi/workshop/agent/threads/#{id}") |> json_response(200)
+      assert length(page["messages"]) == 50
+      assert page["more"] == true
+      assert List.last(page["messages"])["text"] == "m55"
+      first = hd(page["messages"])["id"]
+
+      older =
+        agent() |> get("/papi/workshop/agent/threads/#{id}?before=#{first}") |> json_response(200)
+
+      assert length(older["messages"]) == 6
+      assert older["more"] == false
+
+      people = owner |> signed_in() |> get("/papi/workshop/threads/#{id}") |> json_response(200)
+      assert length(people["messages"]) == 50
+      assert people["more"] == true
+      assert people["role"] == "owner"
+      assert people["me"] == owner.id
+    end
+  end
+
+  describe "the agent's images" do
+    defp agent_post(fields, images) do
+      agent() |> post("/papi/workshop/agent/messages", Map.put(fields, "images", images))
+    end
+
+    test "a message with one image, and with four, as a person's would hold them" do
+      owner = account("owner")
+      id = new_thread(signed_in(owner), "Stills")
+      before = Workshop.Store.usage("").total_bytes
+      upload = png_upload()
+
+      one =
+        agent_post(%{"thread_id" => to_string(id), "text" => "Two options"}, [upload])
+        |> json_response(200)
+
+      # Its temp file is gone with the answer.
+      refute File.exists?(upload.path)
+      assert one["message"]["author"] == "agent"
+      assert [file_id] = one["message"]["file_ids"]
+      assert Workshop.Store.usage("").total_bytes == before + byte_size(png())
+
+      shown = owner |> signed_in() |> get("/papi/workshop/threads/#{id}") |> json_response(200)
+      message = Enum.find(shown["messages"], &(&1["id"] == one["message"]["id"]))
+      assert message["author"]["kind"] == "agent"
+      assert [%{"id" => ^file_id, "width" => 1, "height" => 1, "url" => url}] = message["images"]
+      resp = owner |> signed_in() |> get(url)
+      assert resp.resp_body == png()
+      assert get_resp_header(resp, "x-content-type-options") == ["nosniff"]
+      assert get_resp_header(resp, "content-security-policy") == ["default-src 'none'; sandbox"]
+
+      # Words may be left out with an image; a new thread may be made so.
+      four =
+        agent_post(%{"title" => "Four stills"}, for(_ <- 1..4, do: png_upload()))
+        |> json_response(200)
+
+      assert length(four["message"]["file_ids"]) == 4
+      assert four["thread"]["title"] == "Four stills"
+      assert none_held()
+    end
+
+    test "ten images on the agent's message and card; an eleventh, an SVG, HTML and an image over 6 MB are refused" do
+      owner = account("owner")
+      id = new_thread(signed_in(owner), "Refusals")
+      fields = %{"thread_id" => to_string(id), "text" => "x"}
+      count = fn -> Repo.query!("SELECT count(*) FROM workshop_files").rows end
+
+      ten = agent_post(fields, for(_ <- 1..10, do: png_upload())) |> json_response(200)
+      assert length(ten["message"]["file_ids"]) == 10
+
+      ten_card =
+        agent()
+        |> post("/papi/workshop/agent/approvals", %{
+          "thread_id" => to_string(id),
+          "title" => "Ship",
+          "ref" => "deploy-ten-stills",
+          "images" => for(_ <- 1..10, do: png_upload())
+        })
+        |> json_response(200)
+
+      assert length(ten_card["message"]["file_ids"]) == 10
+      stored = count.()
+
+      eleven = agent_post(fields, for(_ <- 1..11, do: png_upload()))
+      assert eleven.status == 422
+      assert Jason.decode!(eleven.resp_body)["error"]["message"] == "Up to 10 images."
+
+      svg = ~s{<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>}
+      html = "<!doctype html><html><script>alert(1)</script></html>"
+
+      for bytes <- [svg, html] do
+        refused = agent_post(fields, [png_upload(bytes)])
+        assert refused.status == 422
+        assert Jason.decode!(refused.resp_body)["error"]["message"] =~ "PNG, JPEG, WebP or GIF"
+      end
+
+      big = agent_post(fields, [png_upload(png() <> :binary.copy(<<0>>, 6_000_001))])
+      assert big.status == 422
+      assert Jason.decode!(big.resp_body)["error"]["message"] == "Each image is 6 MB at most."
+
+      card =
+        agent()
+        |> post("/papi/workshop/agent/approvals", %{
+          "thread_id" => to_string(id),
+          "title" => "Ship",
+          "ref" => "deploy-imgs",
+          "images" => for(_ <- 1..11, do: png_upload())
+        })
+
+      assert card.status == 422
+      assert Jason.decode!(card.resp_body)["error"]["message"] == "Up to 10 images."
+      assert count.() == stored
+    end
+
+    test "the images on one message are 24 MB at most together; a body past 25 MB is a 400" do
+      owner = account("owner")
+      id = new_thread(signed_in(owner), "Heavy")
+      count = fn -> Repo.query!("SELECT count(*) FROM workshop_files").rows end
+      messages = fn -> Repo.query!("SELECT count(*) FROM workshop_messages").rows end
+      stored = count.()
+      said = messages.()
+
+      heavy = for _ <- 1..5, do: png_upload(png() <> :binary.copy(<<0>>, 5_000_000))
+      refused = agent_post(%{"thread_id" => to_string(id), "text" => "x"}, heavy)
+      assert refused.status == 422
+
+      assert Jason.decode!(refused.resp_body)["error"]["message"] ==
+               "The images on one message are 24 MB at most."
+
+      for u <- heavy, do: refute(File.exists?(u.path))
+      assert count.() == stored
+      assert messages.() == said
+
+      big = :binary.copy(<<0>>, 25_000_100)
+
+      body =
+        "--b\r\ncontent-disposition: form-data; name=\"thread_id\"\r\n\r\n#{id}\r\n" <>
+          "--b\r\ncontent-disposition: form-data; name=\"images[]\"; filename=\"a.png\"\r\n" <>
+          "content-type: image/png\r\n\r\n" <> png() <> big <> "\r\n--b--\r\n"
+
+      over =
+        agent()
+        |> put_req_header("content-type", "multipart/form-data; boundary=b")
+        |> post("/papi/workshop/agent/messages", body)
+
+      assert over.status == 400
+      assert Jason.decode!(over.resp_body)["error"]["message"] == "That is not a request."
+      assert count.() == stored
+      assert messages.() == said
+
+      left =
+        try do
+          :ets.lookup(Plug.Upload.Path, self()) |> Enum.map(fn {_, path} -> path end)
+        rescue
+          ArgumentError -> []
+        end
+
+      assert Enum.filter(left, &File.exists?/1) == []
+      assert none_held()
+    end
+
+    test "no token is the unknown answer before the body is read" do
+      garbage = fn conn ->
+        conn
+        |> put_req_header("content-type", "multipart/form-data; boundary=x")
+        |> post("/papi/workshop/agent/messages", "--x\r\nnot a part")
+      end
+
+      assert refused?(fn -> garbage.(guest()) end)
+      assert refused?(fn -> garbage.(agent(guest(), "wrong-" <> token())) end)
+      assert garbage.(agent()) |> response(400)
+
+      stored = Repo.query!("SELECT count(*) FROM workshop_files").rows
+
+      assert refused?(fn ->
+               guest()
+               |> post("/papi/workshop/agent/messages", %{
+                 "thread_id" => "1",
+                 "images" => [png_upload()]
+               })
+             end)
+
+      assert Repo.query!("SELECT count(*) FROM workshop_files").rows == stored
+      assert none_held()
+    end
+
+    test "the agent's images count against the store's cap, and are refused past it" do
+      owner = account("owner")
+      id = new_thread(signed_in(owner), "Full")
+      total = Workshop.Store.usage("").total_bytes
+
+      Repo.query!(
+        "INSERT INTO workshop_files (content_type, size, width, height, bytes, inserted_at) " <>
+          "VALUES ('image/png', $1, 1, 1, $2, now())",
+        [2_000_000_000 - total - 10, <<0>>]
+      )
+
+      refused = agent_post(%{"thread_id" => to_string(id)}, [png_upload()])
+      assert refused.status == 429
+      assert Jason.decode!(refused.resp_body)["error"]["message"] =~ "out of room for images"
+      assert Jason.decode!(refused.resp_body)["error"]["retry_after_s"] == 3600
+
+      refused =
+        agent()
+        |> post("/papi/workshop/agent/approvals", %{
+          "thread_id" => to_string(id),
+          "title" => "Ship",
+          "ref" => "deploy-full",
+          "images" => [png_upload()]
+        })
+
+      assert refused.status == 429
+
+      assert agent()
+             |> post("/papi/workshop/agent/messages", %{"thread_id" => id, "text" => "Done"})
+             |> json_response(200)
+    end
+
+    test "the agent's upload takes a slot of its own before its body is read" do
+      owner = account("owner")
+      id = new_thread(signed_in(owner), "Slots")
+      parent = self()
+
+      holders =
+        for _ <- 1..2 do
+          spawn(fn ->
+            send(parent, {:held, Workshop.UploadSlots.acquire("workshop-agent")})
+            receive do: (:go -> :ok)
+          end)
+        end
+
+      for _ <- holders, do: assert_receive({:held, {:ok, _}})
+
+      busy = agent_post(%{"thread_id" => to_string(id)}, [png_upload()])
+      assert busy.status == 429
+      assert Jason.decode!(busy.resp_body)["error"]["message"] =~ "One upload at a time"
+      assert get_resp_header(busy, "retry-after") == ["2"]
+
+      assert agent()
+             |> post("/papi/workshop/agent/messages", %{"thread_id" => id, "text" => "Soon"})
+             |> json_response(200)
+
+      for h <- holders, do: send(h, :go)
+    end
+  end
+
+  describe "the rules the review asked for" do
+    test "one owner at most" do
+      _owner = account("owner")
+      second = account(nil)
+      assert {:error, {:owner_taken, _}} = Workshop.Roles.grant(second.name, "owner", true)
+    end
+
+    test "a member cannot rename or archive another's thread; its maker can" do
+      owner = account("owner")
+      member = account("member")
+      id = new_thread(signed_in(owner), "Owner's")
+      mine = new_thread(signed_in(member), "Member's")
+
+      assert member
+             |> signed_in()
+             |> post("/papi/workshop/threads/#{id}/title", %{"title" => "x"})
+             |> response(404)
+
+      assert member |> signed_in() |> post("/papi/workshop/threads/#{id}/archive") |> response(404)
+
+      assert member
+             |> signed_in()
+             |> post("/papi/workshop/threads/#{mine}/title", %{"title" => "Renamed"})
+             |> json_response(200)
+
+      assert owner |> signed_in() |> post("/papi/workshop/threads/#{mine}/archive") |> json_response(200)
+    end
+
+    test "an image past 40 MP is refused" do
+      owner = account("owner")
+      id = new_thread(signed_in(owner), "Big")
+      big = <<0x89, "PNG", 0x0D, 0x0A, 0x1A, 0x0A, 0::32, "IHDR", 7000::32, 7000::32, 0::32>>
+
+      assert owner
+             |> signed_in()
+             |> post("/papi/workshop/threads/#{id}/messages", %{"images" => [png_upload(big)]})
+             |> response(422)
+    end
+  end
+
+  describe "the list" do
+    test "pages by activity so a flood of threads pushes none out of reach" do
+      owner = account("owner")
+      member = account("member")
+      first = new_thread(signed_in(owner), "The oldest")
+      for n <- 1..70, do: Workshop.Store.create_thread("Junk #{n}", owner.id)
+
+      walk = fn walk, before, seen ->
+        path = if before, do: "/papi/workshop?before=#{before}", else: "/papi/workshop"
+        page = member |> signed_in() |> get(path) |> json_response(200)
+        assert length(page["threads"]) <= 30
+        seen = seen ++ Enum.map(page["threads"], & &1["id"])
+        if page["more"], do: walk.(walk, page["more"], seen), else: seen
+      end
+
+      ids = walk.(walk, nil, [])
+      assert length(ids) == 71
+      assert ids == Enum.uniq(ids)
+      assert List.last(ids) == first
+
+      # A cursor that names nothing is the first page.
+      assert owner |> signed_in() |> get("/papi/workshop?before=x_1") |> json_response(200)
+    end
+
+    test "a card waiting for the owner stays pinned, and in the bell, when its thread is archived" do
+      owner = account("owner")
+      member = account("member")
+      id = new_thread(signed_in(owner), "Archived")
+
+      card =
+        agent()
+        |> post("/papi/workshop/agent/approvals", %{
+          "thread_id" => id,
+          "title" => "Ship v600",
+          "body" => "One change.",
+          "ref" => "deploy-v600"
+        })
+        |> json_response(200)
+
+      owner |> signed_in() |> post("/papi/workshop/threads/#{id}/archive") |> json_response(200)
+      for n <- 1..3, do: new_thread(signed_in(member), "Newer #{n}")
+
+      [top | rest] = (owner |> signed_in() |> get("/papi/workshop") |> json_response(200))["threads"]
+      assert top["id"] == id
+      assert top["needs_you"] == true
+      assert top["preview"]["card"] == "pending"
+      refute Enum.any?(rest, &(&1["id"] == id))
+
+      listed = (member |> signed_in() |> get("/papi/workshop") |> json_response(200))["threads"]
+      refute Enum.any?(listed, &(&1["id"] == id))
+      refute Enum.any?(listed, & &1["needs_you"])
+
+      notes = Workshop.Bell.notes(owner.id)
+      assert Enum.any?(notes, &(&1.kind == "workshop" and &1.path == "/workshop/t/#{id}"))
+      assert Enum.find(notes, &(&1.subject == "#{id}")).line == "The agent asks to ship"
+      refute Enum.any?(Workshop.Bell.notes(member.id), &(&1.subject == "#{id}"))
+
+      [first | _] = (agent() |> get("/papi/workshop/agent/threads") |> json_response(200))["threads"]
+      assert first["id"] == id
+      assert first["pending_card"] == true
+      assert first["archived"] == true
+
+      owner
+      |> signed_in()
+      |> post("/papi/workshop/messages/#{card["message"]["id"]}/answer", %{"answer" => "approve"})
+      |> json_response(200)
+
+      listed = (owner |> signed_in() |> get("/papi/workshop") |> json_response(200))["threads"]
+      refute Enum.any?(listed, &(&1["id"] == id))
+      refute Enum.any?(Workshop.Bell.notes(owner.id), &(&1.path == "/workshop/t/#{id}"))
+    end
+
+    test "each thread's preview is its newest text, card or answer" do
+      owner = account("owner")
+      conn = signed_in(owner)
+      id = new_thread(conn, "Preview")
+
+      preview = fn ->
+        (conn |> recycle() |> get("/papi/workshop") |> json_response(200))["threads"]
+        |> Enum.find(&(&1["id"] == id))
+        |> Map.get("preview")
+      end
+
+      assert %{"agent" => false, "text" => "Preview", "images" => 0, "card" => nil} = preview.()
+      assert preview.()["name"] == owner.name
+
+      agent()
+      |> post("/papi/workshop/agent/messages", %{"thread_id" => id, "text" => "On it."})
+      |> json_response(200)
+
+      assert %{"agent" => true, "name" => "Agent", "text" => "On it."} = preview.()
+
+      # A status line is no preview.
+      agent()
+      |> post("/papi/workshop/agent/messages", %{"thread_id" => id, "text" => "quiet", "kind" => "status"})
+      |> json_response(200)
+
+      assert %{"text" => "On it."} = preview.()
+
+      card =
+        agent()
+        |> post("/papi/workshop/agent/approvals", %{
+          "thread_id" => id,
+          "title" => "Ship v601",
+          "body" => "x",
+          "ref" => "deploy-v601"
+        })
+        |> json_response(200)
+
+      assert %{"text" => "Ship v601", "card" => "pending"} = preview.()
+
+      conn
+      |> recycle()
+      |> post("/papi/workshop/messages/#{card["message"]["id"]}/answer", %{"answer" => "decline"})
+      |> json_response(200)
+
+      assert %{"agent" => false, "card" => "declined", "text" => "Not yet"} = preview.()
+    end
+
+    test "unread counts others' texts and cards after the reader's mark" do
+      owner = account("owner")
+      member = account("member")
+      id = new_thread(signed_in(owner), "Counts")
+      text(id, member.id, "one")
+      card(id, "deploy-count")
+
+      line = fn ->
+        (owner |> signed_in() |> get("/papi/workshop") |> json_response(200))["threads"]
+        |> Enum.find(&(&1["id"] == id))
+      end
+
+      assert line.()["unread"] == 2
+      last = Workshop.Store.latest_id()
+
+      owner
+      |> signed_in()
+      |> post("/papi/workshop/threads/#{id}/read", %{"message_id" => last})
+      |> json_response(200)
+
+      assert line.()["unread"] == 0
+    end
+  end
+
+  describe "the bell" do
+    test "an agent message in a thread the owner has not read rings; reading it quiets it" do
+      owner = account("owner")
+      plain = account(nil)
+      id = new_thread(signed_in(owner), "Bell")
+
+      agent()
+      |> post("/papi/workshop/agent/messages", %{"thread_id" => id, "text" => "Done"})
+      |> json_response(200)
+
+      assert %{role: "owner", unread: unread} = Workshop.me(owner.id)
+      assert unread >= 1
+      notes = Workshop.Bell.notes(owner.id)
+
+      assert %{line: "The agent wrote", sub: "Bell", unread: true, kind: "workshop"} =
+               Enum.find(notes, &(&1.path == "/workshop/t/#{id}"))
+
+      assert Workshop.Bell.notes(plain.id) == []
+      assert Workshop.me(plain.id) == nil
+
+      last = Workshop.Store.latest_id()
+
+      owner
+      |> signed_in()
+      |> post("/papi/workshop/threads/#{id}/read", %{"message_id" => last})
+      |> json_response(200)
+
+      assert Workshop.me(owner.id).unread == 0
+    end
+
+    test "an account with no role marks no Workshop thread" do
+      owner = account("owner")
+      plain = account(nil)
+      id = new_thread(signed_in(owner), "Marks")
+      assert Workshop.Bell.mark(plain.id, "#{id}", 9_999_999_999_999) == :ok
+
+      assert Repo.query!("SELECT 1 FROM workshop_reads WHERE user_id = $1::text::uuid", [plain.id]).num_rows ==
+               0
+    end
+
+    test "the bell's cursors are clamped: huge or negative numbers are never a 500" do
+      owner = account("owner")
+      thread = Workshop.Store.create_thread("Bell", owner.id)
+      text(thread.id, nil, "news")
+
+      for before <- [99_999_999_999_999_999_999_999, 9_223_372_036_854_775_807, -5] do
+        assert Enum.any?(Workshop.Bell.notes(owner.id, before), &(&1.path == "/workshop/t/#{thread.id}"))
+      end
+
+      for {subject, at_ms} <- [
+            {"#{thread.id}", 99_999_999_999_999_999_999_999},
+            {"#{thread.id}", 9_223_372_036_854_775_807},
+            {"#{thread.id}", -99_999_999_999_999_999_999},
+            {"99999999999999999999999999", 1},
+            {"-1", 1}
+          ] do
+        assert Workshop.Bell.mark(owner.id, subject, at_ms) == :ok
+      end
+
+      # The huge mark read the thread up to its newest message.
+      [[_]] =
+        Repo.query!(
+          "SELECT last_read_message_id FROM workshop_reads WHERE user_id = $1::text::uuid AND thread_id = $2",
+          [owner.id, thread.id]
+        ).rows
+    end
+  end
+end

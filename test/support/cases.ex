@@ -161,6 +161,24 @@ defmodule Workshop.Fixtures do
     })
   end
 
+  @doc """
+  What a request answered, when it is the answer an unknown address gets
+  (the router's `NoRouteError`, however the endpoint delivers it):
+  `{:unknown, 404}`; any other answer as it is.
+  """
+  def unknown_answer(fun) do
+    case fun.() do
+      %Plug.Conn{status: 404, assigns: %{reason: %Phoenix.Router.NoRouteError{}}} -> {:unknown, 404}
+      other -> other
+    end
+  rescue
+    e in Plug.Conn.WrapperError -> unknown_reason(e.reason)
+    e -> unknown_reason(e)
+  end
+
+  defp unknown_reason(%Phoenix.Router.NoRouteError{}), do: {:unknown, 404}
+  defp unknown_reason(e), do: reraise(e, [])
+
   @doc "The slot server has heard every holder go, asked again for up to two seconds."
   def none_held(tries \\ 200) do
     case Workshop.UploadSlots.held() do
