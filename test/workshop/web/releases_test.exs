@@ -1,0 +1,179 @@
+defmodule Workshop.Web.ReleasesTest do
+  @moduledoc """
+  The Workshop's releases over HTTP (docs/workshop.md, "Releases"): only
+  the agent writes one, its token asked before the body is read; a
+  role-holder's session cannot write one; for anyone without a role the
+  page's door is the unknown answer; the list is newest first with its
+  thread chips; a second write of a version replaces the words; what is
+  live is the newest entry beside this node's build.
+  """
+  use Workshop.ConnCase, async: false
+
+  @sha String.duplicate("a1", 20)
+  @other String.duplicate("b2", 20)
+
+  setup do
+    previous = System.get_env("WORKSHOP_BUILD_SHA")
+    System.delete_env("WORKSHOP_BUILD_SHA")
+
+    on_exit(fn ->
+      if previous,
+        do: System.put_env("WORKSHOP_BUILD_SHA", previous),
+        else: System.delete_env("WORKSHOP_BUILD_SHA")
+    end)
+
+    :ok
+  end
+
+  defp release(fields) do
+    agent()
+    |> post(
+      "/papi/workshop/agent/releases",
+      Map.merge(%{"version" => "v553", "sha" => @sha, "text" => "Point numbers."}, fields)
+    )
+  end
+
+  defp count do
+    [[n]] = Repo.query!("SELECT count(*) FROM workshop_releases", []).rows
+    n
+  end
+
+  test "the agent writes one; a second write of the version replaces its words" do
+    user = account("owner")
+    thread = Workshop.Store.create_thread("Point numbers", user.id)
+
+    first =
+      release(%{"thread_ids" => [thread.id], "shipped_at" => "2026-11-28T07:40:00-05:00"})
+      |> json_response(200)
+
+    assert first["release"]["version"] == "v553"
+    assert first["release"]["threads"] == [%{"id" => thread.id, "title" => "Point numbers"}]
+    assert first["release"]["shipped_at_ms"] == 1_795_869_600_000
+
+    again = release(%{"text" => "Point numbers, corrected."}) |> json_response(200)
+    assert again["release"]["id"] == first["release"]["id"]
+    assert again["release"]["body"] == "Point numbers, corrected."
+    assert again["release"]["threads"] == []
+    assert count() == 1
+  end
+
+  test "a bad version, sha, empty or long text, or a thread that is not there is a 422" do
+    for fields <- [
+          %{"version" => "553"},
+          %{"version" => "v55a"},
+          %{"sha" => "abc123"},
+          %{"sha" => String.duplicate("g", 40)},
+          %{"text" => "   "},
+          %{"text" => String.duplicate("x", 2001)},
+          %{"thread_ids" => [999_999_999]},
+          %{"thread_ids" => [4_611_686_018_427_387_905]},
+          %{"thread_ids" => [99_999_999_999_999_999_999_999]},
+          %{"text" => String.duplicate("👨‍👩‍👧‍👦", 400)},
+          %{"shipped_at" => "yesterday"}
+        ] do
+      assert release(fields) |> response(422), inspect(fields)
+    end
+
+    assert count() == 0
+  end
+
+  test "no token, a wrong one, or a role-holder's session is the unknown answer, before the body is read" do
+    owner = signed_in(account("owner"))
+    path = "/papi/workshop/agent/releases"
+
+    garbage = fn conn ->
+      conn |> put_req_header("content-type", "application/json") |> post(path, "{not json")
+    end
+
+    assert {:unknown, 404} == unknown_answer(fn -> garbage.(guest()) end)
+    assert {:unknown, 404} == unknown_answer(fn -> garbage.(agent(guest(), "x" <> token())) end)
+    assert garbage.(agent()) |> response(400)
+
+    good = %{"version" => "v9", "sha" => @sha, "text" => "x"}
+    assert {:unknown, 404} == unknown_answer(fn -> owner |> post(path, good) end)
+    assert {:unknown, 404} == unknown_answer(fn -> owner |> recycle() |> get(path) end)
+    # No people's door writes one either.
+    assert {:unknown, 404} ==
+             unknown_answer(fn -> owner |> recycle() |> post("/papi/workshop/releases", good) end)
+
+    assert count() == 0
+  end
+
+  test "a role-holder reads them newest first with what is live; anyone else gets the unknown answer" do
+    member = signed_in(account("member"))
+    nobody = signed_in(account(nil))
+
+    for v <- 548..553 do
+      sha = if v == 553, do: @sha, else: @other
+
+      assert release(%{"version" => "v#{v}", "sha" => sha, "text" => "Entry #{v}."})
+             |> response(200)
+    end
+
+    page = member |> get("/papi/workshop/releases") |> json_response(200)
+    assert Enum.map(page["releases"], & &1["version"]) == ~w(v553 v552 v551 v550 v549 v548)
+    assert page["more"] == nil
+    assert page["live"]["version"] == "v553"
+    assert page["live"]["build_sha"] == nil
+    assert page["live"]["unrecorded"] == false
+    refute Enum.any?(page["releases"], & &1["live"])
+
+    System.put_env("WORKSHOP_BUILD_SHA", @sha)
+    page = member |> recycle() |> get("/papi/workshop/releases") |> json_response(200)
+    assert page["live"]["matches"] == true
+    assert [%{"live" => true} | rest] = page["releases"]
+    refute Enum.any?(rest, & &1["live"])
+
+    System.put_env("WORKSHOP_BUILD_SHA", @other)
+    page = member |> recycle() |> get("/papi/workshop/releases") |> json_response(200)
+    assert page["live"]["unrecorded"] == true
+    assert page["live"]["build_sha"] == @other
+    refute Enum.any?(page["releases"], & &1["live"])
+
+    assert agent()
+           |> get("/papi/workshop/agent/releases")
+           |> json_response(200)
+           |> Map.get("live")
+
+    assert {:unknown, 404} == unknown_answer(fn -> nobody |> get("/papi/workshop/releases") end)
+    assert {:unknown, 404} == unknown_answer(fn -> guest() |> get("/papi/workshop/releases") end)
+
+    assert {:unknown, 404} ==
+             unknown_answer(fn -> nobody |> recycle() |> get("/workshop/releases") end)
+
+    assert member |> recycle() |> get("/workshop/releases") |> response(200)
+  end
+
+  test "a page is fifty, and older ones are a cursor away" do
+    owner = signed_in(account("owner"))
+
+    for v <- 1..52 do
+      Workshop.Store.put_release(%{
+        version: "v#{v}",
+        number: v,
+        sha: @sha,
+        body: "x",
+        thread_ids: [],
+        shipped_ms: 1_767_225_600_000 + v
+      })
+    end
+
+    first = owner |> get("/papi/workshop/releases") |> json_response(200)
+    assert length(first["releases"]) == 50
+    assert first["more"] == 3
+    older = owner |> recycle() |> get("/papi/workshop/releases?before=3") |> json_response(200)
+    assert Enum.map(older["releases"], & &1["version"]) == ~w(v2 v1)
+    assert older["more"] == nil
+    assert older["live"]["version"] == "v52"
+  end
+
+  test "a new entry is said on the lobby, so open pages update" do
+    Phoenix.PubSub.subscribe(Workshop.TestPubSub, "workshop:lobby")
+    assert release(%{}) |> response(200)
+
+    assert_receive %Phoenix.Socket.Broadcast{
+      event: "activity",
+      payload: %{"kind" => "release", "version" => "v553"}
+    }
+  end
+end

@@ -28,7 +28,10 @@ defmodule Workshop.Web.ApiTest do
       for c <- [guest(), signed_in(plain), signed_in(owner, viewing: true)] do
         assert refused?(fn -> c |> recycle() |> get("/papi/workshop") end)
         assert refused?(fn -> c |> recycle() |> get("/papi/workshop/threads/#{id}") end)
-        assert refused?(fn -> c |> recycle() |> post("/papi/workshop/threads", %{"text" => "x"}) end)
+
+        assert refused?(fn ->
+                 c |> recycle() |> post("/papi/workshop/threads", %{"text" => "x"})
+               end)
 
         assert refused?(fn ->
                  c |> recycle() |> post("/papi/workshop/threads/#{id}/messages", %{"text" => "x"})
@@ -73,6 +76,7 @@ defmodule Workshop.Web.ApiTest do
       assert body["message"]["author"]["role"] == "owner"
       assert body["message"]["body"] == "Fix the dice"
       assert body["thread"]["title"] == "Fix the dice"
+
       assert get_resp_header(signed_in(owner) |> get("/papi/workshop"), "cache-control") == [
                "private, no-store"
              ]
@@ -85,7 +89,9 @@ defmodule Workshop.Web.ApiTest do
 
       assert conn
              |> recycle()
-             |> post("/papi/workshop/threads/#{id}/messages", %{"text" => String.duplicate("a", 8001)})
+             |> post("/papi/workshop/threads/#{id}/messages", %{
+               "text" => String.duplicate("a", 8001)
+             })
              |> response(422)
 
       upload = png_upload()
@@ -240,10 +246,13 @@ defmodule Workshop.Web.ApiTest do
 
       # No agent route answers a card.
       assert refused?(fn ->
-               agent() |> post("/papi/workshop/messages/#{card_id}/answer", %{"answer" => "approve"})
+               agent()
+               |> post("/papi/workshop/messages/#{card_id}/answer", %{"answer" => "approve"})
              end)
 
-      assert refused?(fn -> agent() |> post("/papi/workshop/agent/messages/#{card_id}/answer") end)
+      assert refused?(fn ->
+               agent() |> post("/papi/workshop/agent/messages/#{card_id}/answer")
+             end)
 
       # A member is told it is not there; the owner answers, once.
       assert member
@@ -311,7 +320,9 @@ defmodule Workshop.Web.ApiTest do
 
       task =
         Task.async(fn ->
-          agent() |> get("/papi/workshop/agent/inbox?after=#{cursor}&wait=20") |> json_response(200)
+          agent()
+          |> get("/papi/workshop/agent/inbox?after=#{cursor}&wait=20")
+          |> json_response(200)
         end)
 
       Process.sleep(300)
@@ -632,14 +643,20 @@ defmodule Workshop.Web.ApiTest do
              |> post("/papi/workshop/threads/#{id}/title", %{"title" => "x"})
              |> response(404)
 
-      assert member |> signed_in() |> post("/papi/workshop/threads/#{id}/archive") |> response(404)
+      assert member
+             |> signed_in()
+             |> post("/papi/workshop/threads/#{id}/archive")
+             |> response(404)
 
       assert member
              |> signed_in()
              |> post("/papi/workshop/threads/#{mine}/title", %{"title" => "Renamed"})
              |> json_response(200)
 
-      assert owner |> signed_in() |> post("/papi/workshop/threads/#{mine}/archive") |> json_response(200)
+      assert owner
+             |> signed_in()
+             |> post("/papi/workshop/threads/#{mine}/archive")
+             |> json_response(200)
     end
 
     test "an image past 40 MP is refused" do
@@ -696,7 +713,9 @@ defmodule Workshop.Web.ApiTest do
       owner |> signed_in() |> post("/papi/workshop/threads/#{id}/archive") |> json_response(200)
       for n <- 1..3, do: new_thread(signed_in(member), "Newer #{n}")
 
-      [top | rest] = (owner |> signed_in() |> get("/papi/workshop") |> json_response(200))["threads"]
+      [top | rest] =
+        (owner |> signed_in() |> get("/papi/workshop") |> json_response(200))["threads"]
+
       assert top["id"] == id
       assert top["needs_you"] == true
       assert top["preview"]["card"] == "pending"
@@ -711,7 +730,9 @@ defmodule Workshop.Web.ApiTest do
       assert Enum.find(notes, &(&1.subject == "#{id}")).line == "The agent asks to ship"
       refute Enum.any?(Workshop.Bell.notes(member.id), &(&1.subject == "#{id}"))
 
-      [first | _] = (agent() |> get("/papi/workshop/agent/threads") |> json_response(200))["threads"]
+      [first | _] =
+        (agent() |> get("/papi/workshop/agent/threads") |> json_response(200))["threads"]
+
       assert first["id"] == id
       assert first["pending_card"] == true
       assert first["archived"] == true
@@ -748,7 +769,11 @@ defmodule Workshop.Web.ApiTest do
 
       # A status line is no preview.
       agent()
-      |> post("/papi/workshop/agent/messages", %{"thread_id" => id, "text" => "quiet", "kind" => "status"})
+      |> post("/papi/workshop/agent/messages", %{
+        "thread_id" => id,
+        "text" => "quiet",
+        "kind" => "status"
+      })
       |> json_response(200)
 
       assert %{"text" => "On it."} = preview.()
@@ -843,7 +868,10 @@ defmodule Workshop.Web.ApiTest do
       text(thread.id, nil, "news")
 
       for before <- [99_999_999_999_999_999_999_999, 9_223_372_036_854_775_807, -5] do
-        assert Enum.any?(Workshop.Bell.notes(owner.id, before), &(&1.path == "/workshop/t/#{thread.id}"))
+        assert Enum.any?(
+                 Workshop.Bell.notes(owner.id, before),
+                 &(&1.path == "/workshop/t/#{thread.id}")
+               )
       end
 
       for {subject, at_ms} <- [

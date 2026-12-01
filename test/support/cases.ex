@@ -168,8 +168,11 @@ defmodule Workshop.Fixtures do
   """
   def unknown_answer(fun) do
     case fun.() do
-      %Plug.Conn{status: 404, assigns: %{reason: %Phoenix.Router.NoRouteError{}}} -> {:unknown, 404}
-      other -> other
+      %Plug.Conn{status: 404, assigns: %{reason: %Phoenix.Router.NoRouteError{}}} ->
+        {:unknown, 404}
+
+      other ->
+        other
     end
   rescue
     e in Plug.Conn.WrapperError -> unknown_reason(e.reason)

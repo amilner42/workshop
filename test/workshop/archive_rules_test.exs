@@ -46,7 +46,13 @@ defmodule Workshop.ArchiveRulesTest do
 
     all =
       Enum.map(35..1//-1, fn id ->
-        %{thread: %{old(c.maker) | id: id}, unread: 0, pending: id == 3, order_us: id * 10, preview: nil}
+        %{
+          thread: %{old(c.maker) | id: id},
+          unread: 0,
+          pending: id == 3,
+          order_us: id * 10,
+          preview: nil
+        }
       end)
 
     TestStore.stub(:threads, fn reader, before, limit, [archived: true] ->

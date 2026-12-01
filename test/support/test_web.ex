@@ -54,6 +54,7 @@ defmodule Workshop.TestRouter do
 
   pipeline :browser do
     plug :fetch_session
+    plug Plug.CSRFProtection
   end
 
   workshop_routes(before: [:fetch_session], forgery: [Workshop.TestForgery])

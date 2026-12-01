@@ -115,6 +115,7 @@ defmodule Workshop.ReleasesRulesTest do
     end
 
     assert Releases.check_time(nil, @now) == {:ok, @now}
+
     assert {:error, "That time is in the future."} =
              Releases.check_time("2026-11-29T13:40:00Z", @now)
 
@@ -201,7 +202,9 @@ defmodule Workshop.ReleasesRulesTest do
       }
     end)
 
-    TestStore.stub(:announce, fn said -> send(test, {:said, Workshop.Json.plain(elem(said, 1))}) end)
+    TestStore.stub(:announce, fn said ->
+      send(test, {:said, Workshop.Json.plain(elem(said, 1))})
+    end)
   end
 
   test "the agent writes a checked draft" do
