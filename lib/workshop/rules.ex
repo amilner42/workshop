@@ -1,0 +1,305 @@
+defmodule Workshop.Rules do
+  @moduledoc """
+  What the Workshop allows (docs/workshop.md): who may enter, what a
+  message, a title, a quick reply and a status may hold, the budgets, and
+  how long a status lasts. Pure but for `enter/1`, which reads the
+  reader's role; the handlers ask here and `Workshop.Store` does the IO.
+  """
+
+  alias Workshop.Text
+
+  @doc "The longest message, in characters."
+  def max_text, do: 8000
+  @doc "The most bytes a message may take (graphemes can be many bytes)."
+  def max_text_bytes, do: 32_000
+  @doc "The longest title, in characters."
+  def max_title, do: 80
+  @doc "A title made from a first message is cut to this many characters."
+  def auto_title, do: 48
+  def max_replies, do: 4
+  def max_reply, do: 40
+  def max_card_title, do: 120
+  def max_ref, do: 64
+  def max_status, do: 120
+  @doc "A status not said again for this long is gone (fifteen minutes)."
+  def status_ttl_ms, do: 900_000
+  @doc "The states a status may say. `idle` clears it."
+  def states, do: ~w(idle thinking building gate deploying waiting)
+  @doc "Images on a person's message."
+  def max_images, do: 4
+  @doc "Images on one of the agent's messages or cards (under a person's bytes)."
+  def max_agent_images, do: 10
+  def max_image_bytes, do: 6_000_000
+
+  @doc """
+  The most one message's images may weigh together, a person's or the
+  agent's: four at their largest, inside the 25 MB a multipart body may be
+  (`Workshop.Web.Body`).
+  """
+  def max_message_image_bytes, do: 24_000_000
+
+  def empty_message, do: "Say something."
+  def long_message, do: "Keep it under 8,000 characters."
+  def not_found_message, do: "Not found"
+  def withdrawn_message, do: "That card was withdrawn."
+
+  @doc """
+  The one answer for anybody the Workshop does not exist for, and for
+  anything in it that is not there: the same as an unknown address.
+  """
+  def not_found, do: {:not_found, not_found_message()}
+
+  @doc """
+  The largest number a cursor or an id from a request may be (2^62): an id
+  is a bigint and a cursor becomes a timestamp, and a number past either
+  would be a 500, not a "nothing there".
+  """
+  def max_number, do: 4_611_686_018_427_387_904
+
+  @doc """
+  A whole number from a request, at most `max_number/0`; anything else
+  (words, a negative number, a number past the bound) is :error.
+  """
+  def parse_bounded(raw) when is_binary(raw) do
+    case {Text.length(raw) <= 19, Text.parse_int(raw)} do
+      {true, {:ok, n}} when n >= 0 and n <= 4_611_686_018_427_387_904 -> {:ok, n}
+      _ -> :error
+    end
+  end
+
+  def parse_bounded(_), do: :error
+
+  @doc "A role as stored, or nil for anything else."
+  def role_from_string("owner"), do: "owner"
+  def role_from_string("member"), do: "member"
+  def role_from_string(_), do: nil
+
+  @doc """
+  Who is inside: an account with a role. `reader` is the account id the
+  host names for the request (`Workshop.Host`): nil for a guest, and for
+  any session that must not see the Workshop (a read-only view of another
+  account). Everyone else is told nothing exists.
+
+  `{:ok, {user_id, role}}` or `{:error, not_found}`.
+  """
+  def enter(reader) when is_binary(reader) and reader != "" do
+    case Workshop.Store.role(reader) do
+      role when role in ["owner", "member"] -> {:ok, {reader, role}}
+      _ -> {:error, not_found()}
+    end
+  end
+
+  def enter(_reader), do: {:error, not_found()}
+
+  @doc "The role the host's shell and `/me` show, or nil."
+  def shown_role(reader) do
+    case enter(reader) do
+      {:ok, {_, role}} -> role
+      _ -> nil
+    end
+  end
+
+  @doc "Only the owner answers a card; a member is told it is not there."
+  def enter_as_owner(reader) do
+    case enter(reader) do
+      {:ok, {user_id, "owner"}} -> {:ok, user_id}
+      _ -> {:error, not_found()}
+    end
+  end
+
+  @doc """
+  The chips over the composer, by role: `{:send, words}` sends the words
+  as the reader's message, `{:attach, label}` opens the image picker.
+  """
+  def shortcuts("owner") do
+    [
+      {:send, "Status?"},
+      # Words can ask for cards; only a tap on a card approves.
+      {:send, "What's ready?"},
+      {:send, "Show me stills"},
+      {:send, "Mock it first"},
+      {:attach, "New nit"}
+    ]
+  end
+
+  def shortcuts("member"),
+    do: [{:send, "Status?"}, {:send, "Show me stills"}, {:attach, "New nit"}]
+
+  @doc "What one account may send a day: messages, and image bytes."
+  def day_messages, do: 2000
+  def day_bytes, do: 200_000_000
+  @doc "Every image the Workshop stores, together."
+  def total_bytes, do: 2_000_000_000
+
+  def day_full_message, do: "That's a lot for one day. Try again tomorrow."
+
+  def store_full_message,
+    do: "The Workshop is out of room for images. Ask the owner to clear some."
+
+  @doc """
+  The budgets, counted in Postgres (the same on every machine): one more
+  message carrying `bytes` of images fits the account's day and the
+  Workshop's store, or the sentence that says which does not.
+  `usage` is `%{day_messages, day_bytes, total_bytes}`.
+  """
+  def budget(usage, bytes) do
+    day_over =
+      usage.day_messages + 1 > day_messages() or usage.day_bytes + bytes > day_bytes()
+
+    store_over = bytes > 0 and usage.total_bytes + bytes > total_bytes()
+
+    cond do
+      day_over -> {:error, day_full_message()}
+      store_over -> {:error, store_full_message()}
+      true -> :ok
+    end
+  end
+
+  @doc "Who may rename or archive a thread: whoever made it, and the owner."
+  def may_manage?(user_id, role, created_by) do
+    role == "owner" or (created_by != nil and created_by == user_id)
+  end
+
+  @doc """
+  A message's words, trimmed of surrounding blank lines and spaces: may be
+  empty only when `may_be_empty?` (images carry it); never longer than
+  `max_text/0`, never a NUL (Postgres text refuses it). Line breaks are
+  `\\n` whatever the door sent (`newlines/1`: a multipart form's CRLF).
+  """
+  def check_text(text, may_be_empty?) do
+    trimmed = text |> newlines() |> Text.trim()
+    n = Text.length(trimmed)
+
+    cond do
+      n == 0 and not may_be_empty? -> {:error, empty_message()}
+      n > max_text() -> {:error, long_message()}
+      byte_size(trimmed) > max_text_bytes() -> {:error, long_message()}
+      Text.contains?(trimmed, <<0>>) -> {:error, empty_message()}
+      true -> {:ok, trimmed}
+    end
+  end
+
+  @doc """
+  Line breaks as one character: a multipart form (a browser's, curl's)
+  sends CRLF, JSON usually LF. Matched on grapheme clusters, so a lone CR
+  directly before a CRLF stays as written.
+  """
+  def newlines(text), do: text |> Text.replace("\r\n", "\n") |> Text.replace("\r", "\n")
+
+  @doc """
+  One line, trimmed and cut: what a title, a reply or a status holds.
+  Newlines, tabs and NUL become spaces.
+  """
+  def one_line(text, limit) do
+    text
+    |> Text.graphemes()
+    |> Enum.map(fn
+      g when g in ["\n", "\r", "\t", "\r\n", <<0>>] -> " "
+      g -> g
+    end)
+    |> Enum.join()
+    |> Text.trim()
+    |> Text.slice(0, limit)
+    |> Text.trim()
+  end
+
+  @doc "A title as typed: one line of at most `max_title/0`; empty is nil."
+  def check_title(title) do
+    case one_line(title, max_title()) do
+      "" -> nil
+      t -> t
+    end
+  end
+
+  @doc """
+  The title a thread takes from its first message: its first line, cut at
+  a word to `auto_title/0` characters with an ellipsis; "New thread" when
+  it has no words (images only).
+  """
+  def title_from(text) do
+    first =
+      text
+      |> Text.trim()
+      |> Text.split("\n")
+      |> List.first("")
+      |> one_line(max_title())
+
+    n = Text.length(first)
+
+    cond do
+      n == 0 ->
+        "New thread"
+
+      n <= auto_title() ->
+        first
+
+      true ->
+        cut = Text.slice(first, 0, auto_title())
+
+        at_word =
+          case cut |> Text.split(" ") |> Enum.reverse() do
+            [_ | rest] when rest != [] -> rest |> Enum.reverse() |> Enum.join(" ")
+            _ -> cut
+          end
+
+        Text.trim(at_word) <> "…"
+    end
+  end
+
+  @doc """
+  The agent's quick replies: at most four, each one line of 1 to 40
+  characters; any other list is refused whole.
+  """
+  def check_replies(replies) do
+    cleaned = Enum.map(replies, &one_line(&1, max_reply() + 1))
+
+    cond do
+      length(replies) > max_replies() ->
+        {:error, "At most 4 replies."}
+
+      Enum.all?(cleaned, fn r -> Text.length(r) >= 1 and Text.length(r) <= max_reply() end) ->
+        {:ok, cleaned}
+
+      true ->
+        {:error, "A reply is 1 to 40 characters."}
+    end
+  end
+
+  @ref_chars "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:/#@"
+
+  @doc "A card's `ref`: 1 to 64 of letters, digits and `-_.:/#@`."
+  def check_ref(ref) do
+    len = Text.length(ref)
+
+    if len >= 1 and len <= max_ref() and
+         Enum.all?(Text.graphemes(ref), &Text.contains?(@ref_chars, &1)) do
+      {:ok, ref}
+    else
+      {:error, "A ref is 1 to 64 letters, digits or -_.:/#@."}
+    end
+  end
+
+  @doc """
+  A status as the agent sends it: a known state and a line, as
+  `%{state, text, at_ms}`; `idle` is nil (the line goes).
+  """
+  def check_status(state, text, now_ms) do
+    cond do
+      state not in states() ->
+        {:error, "A state is one of idle, thinking, building, gate, deploying, waiting."}
+
+      state == "idle" ->
+        {:ok, nil}
+
+      true ->
+        {:ok, %{state: state, text: one_line(text, max_status()), at_ms: now_ms}}
+    end
+  end
+
+  @doc "The status to show at `now_ms`: nil once older than fifteen minutes."
+  def live_status(%{state: state, at_ms: at_ms} = status, now_ms)
+      when now_ms - at_ms < 900_000 and state != "idle",
+      do: status
+
+  def live_status(_status, _now_ms), do: nil
+end

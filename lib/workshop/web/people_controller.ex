@@ -1,0 +1,79 @@
+defmodule Workshop.Web.PeopleController do
+  @moduledoc """
+  The Workshop's doors for people (docs/workshop.md, "The API"). Every
+  decision is `Workshop.Handlers.People`'s (and `Workshop.Handlers.Releases`'
+  for the page of releases); this hands it the reader the host names, the
+  path, the body and the uploads' bytes, and writes the answer.
+  """
+  use Phoenix.Controller, formats: [:json]
+
+  import Workshop.Web.Reply
+
+  alias Workshop.Handlers.{People, Releases}
+
+  defp reader(conn), do: Workshop.Config.host().reader(conn)
+
+  def index(conn, %{"archived" => "1"} = params) do
+    reply(conn, People.archived_json(reader(conn), opt_string(params["before"]), now()))
+  end
+
+  def index(conn, %{"archived" => "all"} = params) do
+    reply(conn, People.all_json(reader(conn), opt_string(params["before"]), now()))
+  end
+
+  def index(conn, params) do
+    reply(conn, People.threads_json(reader(conn), opt_string(params["before"]), now()))
+  end
+
+  def show(conn, %{"id" => id} = params) do
+    reply(conn, People.thread_json(reader(conn), id, opt_string(params["before"]), now()))
+  end
+
+  def releases(conn, params) do
+    reply(conn, Releases.list_json(reader(conn), opt_string(params["before"])))
+  end
+
+  def create(conn, params), do: post(conn, nil, params)
+
+  def post_message(conn, %{"id" => id} = params), do: post(conn, id, params)
+
+  defp post(conn, thread, params) do
+    files = upload_list(params["images"])
+
+    # The sizes on disk are judged before a byte is read into memory.
+    case People.sizes_json(Enum.map(files, &File.stat!(&1.path).size)) do
+      :ok ->
+        reply(
+          conn,
+          People.post_json(
+            reader(conn),
+            thread,
+            string(params["text"]),
+            opt_string(params["title"]),
+            opt_string(params["client_ref"]),
+            Enum.map(files, &File.read!(&1.path)),
+            now()
+          )
+        )
+
+      {:error, error} ->
+        error(conn, error)
+    end
+  end
+
+  def rename(conn, %{"id" => id}),
+    do: reply(conn, People.rename_json(reader(conn), id, conn.body_params, now()))
+
+  def archive(conn, %{"id" => id}), do: reply(conn, People.archive_json(reader(conn), id))
+
+  def unarchive(conn, %{"id" => id}),
+    do: reply(conn, People.unarchive_json(reader(conn), id, now()))
+
+  def read(conn, %{"id" => id}),
+    do: reply(conn, People.read_json(reader(conn), id, conn.body_params))
+
+  def answer(conn, %{"id" => id}),
+    do: reply(conn, People.answer_json(reader(conn), id, conn.body_params))
+
+  def file(conn, %{"id" => id}), do: send_image(conn, People.file(reader(conn), id))
+end

@@ -1,0 +1,253 @@
+defmodule Workshop.Wire do
+  @moduledoc """
+  The Workshop on the wire (docs/workshop.md, "The API"): a thread and a
+  message as the people's client reads them, and a message as the agent's
+  inbox reads it. One encoder each, used by the answers and the broadcasts
+  alike, so a pushed message and a fetched one are the same.
+  """
+
+  import Workshop.Json, only: [object: 1]
+
+  alias Workshop.Rules
+
+  @doc "The longest preview a list line carries (the client cuts it to fit)."
+  def preview_chars, do: 200
+
+  @doc "`{state, text, expires_at_ms}` while live at `now_ms`, else nil."
+  def status_json(status, now_ms) do
+    case Rules.live_status(status, now_ms) do
+      nil ->
+        nil
+
+      s ->
+        object([
+          {"state", s.state},
+          {"text", s.text},
+          {"expires_at_ms", s.at_ms + Rules.status_ttl_ms()}
+        ])
+    end
+  end
+
+  defp thread_fields(thread, unread, now_ms) do
+    [
+      {"id", thread.id},
+      {"title", thread.title},
+      {"archived", thread.archived},
+      {"last_message_ms", thread.last_message_ms},
+      {"last_message_id", thread.last_message_id},
+      {"unread", unread},
+      {"status", status_json(thread.status, now_ms)}
+    ]
+  end
+
+  def thread_json(thread, unread, now_ms), do: object(thread_fields(thread, unread, now_ms))
+
+  @doc """
+  A thread in a list: the thread, plus `needs_you` (a card in it waits for
+  this reader's answer: only ever true for the owner), `pending_card` and
+  `preview`.
+  """
+  def listed_json(listed, now_ms, needs_you?) do
+    object(
+      thread_fields(listed.thread, listed.unread, now_ms) ++
+        [
+          {"needs_you", needs_you? and listed.pending},
+          {"pending_card", listed.pending},
+          {"preview", listed.preview && preview_json(listed.preview)}
+        ]
+    )
+  end
+
+  @doc "`{agent, author_id, name, text, images, card}`: `card` is the card's state for a card or an answer."
+  def preview_json(p) do
+    object([
+      {"agent", p.agent},
+      {"author_id", p.user_id},
+      {"name", p.name},
+      {"text", p.text},
+      {"images", p.images},
+      {"card", p.card_state}
+    ])
+  end
+
+  @doc """
+  A message's preview, as the list's SQL makes it, for the live line that
+  moves a thread up the list. A status line is no preview.
+  """
+  def preview_of(message) do
+    {agent, user_id, name} =
+      case message.author do
+        :agent -> {true, nil, "Agent"}
+        %{user_id: id, name: name} -> {false, id, name}
+      end
+
+    images = length(message.images)
+    words = Workshop.Text.slice(message.body, 0, preview_chars())
+
+    preview =
+      &%{agent: agent, user_id: user_id, name: name, text: &1, images: images, card_state: &2}
+
+    case {message.kind, message.card, Map.get(message, :answer_of)} do
+      {"status", _, _} -> nil
+      {"approval", %{} = card, _} -> preview.(card.title, card.state)
+      {"answer", _, %{} = of} -> preview.(words, of.card && of.card.state)
+      _ -> preview.(words, nil)
+    end
+  end
+
+  defp author_json(:agent),
+    do: object([{"kind", "agent"}, {"id", nil}, {"name", "Agent"}, {"role", nil}])
+
+  defp author_json(%{user_id: id, name: name, role: role}),
+    do:
+      object([
+        {"kind", "user"},
+        {"id", id},
+        {"name", name},
+        {"role", Rules.role_from_string(role)}
+      ])
+
+  defp card_json(nil), do: nil
+
+  defp card_json(card) do
+    object([
+      {"title", card.title},
+      {"ref", card.ref},
+      {"state", card.state},
+      {"answered_by", card.answered_by_name},
+      {"answered_at_ms", card.answered_ms},
+      {"withdrawn_at_ms", card.withdrawn_ms}
+    ])
+  end
+
+  defp image_json(image, base) do
+    object([
+      {"id", image.id},
+      {"url", base <> Integer.to_string(image.id)},
+      {"type", image.content_type},
+      {"size", image.size},
+      {"width", image.width},
+      {"height", image.height}
+    ])
+  end
+
+  @doc """
+  A message as the people's client reads it. `client_ref` echoes the
+  sender's own optimistic id on the copy that answers its send (and on the
+  broadcast of it), so its tab swaps the pending one for the real.
+  """
+  def message_json(message, client_ref) do
+    base = Workshop.Config.path() <> "/files/"
+    of = Map.get(message, :answer_of)
+
+    object([
+      {"id", message.id},
+      {"thread_id", message.thread_id},
+      {"kind", message.kind},
+      {"author", author_json(message.author)},
+      {"body", message.body},
+      {"replies", message.replies},
+      {"card", card_json(message.card)},
+      {"answer_of", of && of.id},
+      {"images", Enum.map(message.images, &image_json(&1, base))},
+      {"at_ms", message.inserted_ms},
+      {"client_ref", client_ref}
+    ])
+  end
+
+  @doc """
+  Approved, by an account that was the owner when it answered (the role
+  stored on the row then, never who holds it now).
+  """
+  def approved_by_owner?(card),
+    do: card.state == "approved" and Rules.role_from_string(card.answered_role) == "owner"
+
+  @doc """
+  `GET agent/approvals/:id`: the card's facts and nothing else (no words
+  of anyone's). nil for anything that is not a card.
+  """
+  def card_fact_json(%{kind: "approval", card: %{} = card} = message) do
+    answered_by =
+      case card.answered_by_id do
+        nil ->
+          nil
+
+        id ->
+          object([
+            {"id", id},
+            {"name", card.answered_by_name},
+            {"role_at_answer", Rules.role_from_string(card.answered_role)}
+          ])
+      end
+
+    object([
+      {"id", message.id},
+      {"thread_id", message.thread_id},
+      {"ref", card.ref},
+      {"state", card.state},
+      {"approved_by_owner", approved_by_owner?(card)},
+      {"answered_by", answered_by},
+      {"answered_at_ms", card.answered_ms},
+      {"spent", card.spent_ms != nil},
+      {"spent_at_ms", card.spent_ms},
+      {"withdrawn", card.state == "withdrawn"},
+      {"withdrawn_at_ms", card.withdrawn_ms}
+    ])
+  end
+
+  def card_fact_json(_message), do: nil
+
+  @doc """
+  What the agent reads of an approval: the server's facts, never words.
+  `approved_by_owner` is true only for a card the owner approved.
+  """
+  def approval_fact_json(%{card: %{} = card} = card_message) do
+    object([
+      {"message_id", card_message.id},
+      {"ref", card.ref},
+      {"title", card.title},
+      {"state", card.state},
+      {"approved_by_owner", approved_by_owner?(card)},
+      {"answered_by", card.answered_by_name},
+      {"answered_at_ms", card.answered_ms}
+    ])
+  end
+
+  def approval_fact_json(_), do: nil
+
+  @doc """
+  A message as the agent reads it (inbox and threads): who wrote it and in
+  what role, its thread, its words, its file ids, and for an answer the
+  card's verified outcome.
+  """
+  def agent_message_json(message, thread_title) do
+    {author_kind, author_id, name, role} =
+      case message.author do
+        :agent -> {"agent", nil, "Agent", nil}
+        %{user_id: id, name: name, role: role} -> {"user", id, name, Rules.role_from_string(role)}
+      end
+
+    approval =
+      case {message.kind, Map.get(message, :answer_of)} do
+        {"answer", %{} = card} -> approval_fact_json(card)
+        {"approval", _} -> approval_fact_json(message)
+        _ -> nil
+      end
+
+    object([
+      {"id", message.id},
+      {"thread_id", message.thread_id},
+      {"thread_title", thread_title},
+      {"kind", message.kind},
+      {"author", author_kind},
+      {"author_id", author_id},
+      {"name", name},
+      {"role", role},
+      {"text", message.body},
+      {"replies", message.replies},
+      {"file_ids", Enum.map(message.images, & &1.id)},
+      {"approval", approval},
+      {"at_ms", message.inserted_ms}
+    ])
+  end
+end

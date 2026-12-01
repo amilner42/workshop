@@ -1,0 +1,849 @@
+defmodule Workshop.Store do
+  @moduledoc """
+  The Workshop's rows (docs/workshop.md, "The rows"): threads, messages,
+  images, read marks, the agent's status line, roles, releases, the
+  budgets' usage and the broadcasts. IO only: who may see what, what a
+  message may hold and what goes on the wire are `Workshop.Rules`,
+  `Workshop.Wire` and the handlers'.
+
+  Every read is SQL with `::text` on the uuids, so ids leave as strings.
+  Names and roles are read from the host's `users` table (`id`, `name`,
+  `workshop_role`; docs/host.md). Message bodies are never logged.
+  """
+
+  alias Workshop.Config
+
+  @inbox_topic "workshop_inbox"
+
+  defp repo, do: Config.repo()
+  defp query!(sql, params), do: repo().query!(sql, params)
+
+  # ---------- Roles and names (the host's `users`) ----------
+
+  @doc "The account's role, \"owner\" or \"member\", or nil (`users.workshop_role`)."
+  def role(user_id) when is_binary(user_id) do
+    case Ecto.UUID.cast(user_id) do
+      {:ok, uuid} ->
+        case query!("SELECT workshop_role FROM users WHERE id = $1::text::uuid", [uuid]).rows do
+          [[role]] -> role
+          _ -> nil
+        end
+
+      :error ->
+        nil
+    end
+  end
+
+  def role(_), do: nil
+
+  @doc "The name of the account holding the owner role, other than the one called `username`, or nil."
+  def other_owner(username) do
+    case query!(
+           "SELECT name FROM users WHERE workshop_role = 'owner' AND lower(coalesce(name, '')) <> lower($1)",
+           [username]
+         ).rows do
+      [[other] | _] -> other
+      [] -> nil
+    end
+  end
+
+  @doc "The account a username names (any case): `{id, name, role}`, or nil."
+  def find_user(username) do
+    case query!(
+           "SELECT id::text, name, workshop_role FROM users WHERE lower(name) = lower($1)",
+           [username]
+         ).rows do
+      [[id, name, role]] -> {id, name, role}
+      _ -> nil
+    end
+  end
+
+  @doc "Give the account a role, or take it away (`nil`)."
+  def set_role(user_id, role) when role in [nil, "owner", "member"] do
+    query!("UPDATE users SET workshop_role = $2 WHERE id = $1::text::uuid", [user_id, role])
+    :ok
+  end
+
+  defp names([]), do: %{}
+
+  defp names(ids) do
+    query!("SELECT id::text, name FROM users WHERE id = ANY($1::text[]::uuid[])", [Enum.uniq(ids)]).rows
+    |> Map.new(fn [id, name] -> {id, name} end)
+  end
+
+  # ---------- Threads ----------
+
+  @thread_cols """
+  t.id, t.title, t.archived_at IS NOT NULL,
+  (extract(epoch from t.last_message_at) * 1000)::bigint,
+  coalesce((SELECT max(m.id) FROM workshop_messages m WHERE m.thread_id = t.id), 0),
+  t.status_state, t.status_text,
+  (extract(epoch from t.status_at) * 1000)::bigint,
+  (extract(epoch from t.inserted_at) * 1000)::bigint,
+  t.created_by::text
+  """
+
+  # What a list row carries besides the thread: the reader's unread count
+  # (texts and cards by others after the reader's mark; 0 with no reader,
+  # the agent), whether a card in it waits for the owner, its place in the
+  # order (`last_message_at` in microseconds: the page's cursor) and its
+  # newest message as a preview (a text, a card or an answer).
+  defp listed_cols(reader?) do
+    unread =
+      if reader? do
+        """
+        (SELECT count(*) FROM workshop_messages m
+          WHERE m.thread_id = t.id AND m.kind IN ('text', 'approval')
+            AND m.user_id IS DISTINCT FROM $1::text::uuid
+            AND m.id > coalesce((SELECT r.last_read_message_id FROM workshop_reads r
+                                  WHERE r.user_id = $1::text::uuid AND r.thread_id = t.id), 0))
+        """
+      else
+        "0"
+      end
+
+    """
+    #{@thread_cols}, #{unread},
+    EXISTS (SELECT 1 FROM workshop_messages p WHERE p.thread_id = t.id AND p.approval_state = 'pending'),
+    (extract(epoch from t.last_message_at) * 1000000)::bigint,
+    last.author_kind, last.user_id, last.text, last.images, last.card_state
+    """
+  end
+
+  @listed_from """
+  FROM workshop_threads t
+  LEFT JOIN LATERAL (
+    SELECT m.author_kind, m.user_id::text AS user_id,
+           CASE WHEN m.kind = 'approval' THEN coalesce(m.approval_title, '') ELSE left(m.body, 200) END AS text,
+           (SELECT count(*) FROM workshop_files f WHERE f.message_id = m.id) AS images,
+           CASE WHEN m.kind = 'approval' THEN m.approval_state
+                WHEN m.kind = 'answer' THEN (SELECT c.approval_state FROM workshop_messages c WHERE c.id = m.answer_of)
+           END AS card_state
+      FROM workshop_messages m
+     WHERE m.thread_id = t.id AND m.kind IN ('text', 'approval', 'answer')
+     ORDER BY m.id DESC LIMIT 1
+  ) last ON true
+  """
+
+  @doc """
+  A page of the threads not archived (with `archived: true`, the archived
+  ones only; with `archived: :all`, both together), newest activity first,
+  older than the cursor `{last_message_us, id}` (nil: the newest), at most
+  `limit`. Each is `%{thread, unread, pending, order_us, preview}`.
+  `reader` is the account counting unread (nil: the agent, 0 unread).
+  """
+  def threads(reader, before, limit, opts \\ []) do
+    which =
+      case opts[:archived] do
+        :all -> "WHERE true"
+        true -> "WHERE t.archived_at IS NOT NULL"
+        _ -> "WHERE t.archived_at IS NULL"
+      end
+
+    {params, reader?} = if reader, do: {[reader], true}, else: {[], false}
+    n = length(params)
+
+    {keyset, params} =
+      case before do
+        {us, id} ->
+          {" AND (t.last_message_at, t.id) < " <>
+             "((to_timestamp($#{n + 1}::double precision / 1000000) AT TIME ZONE 'UTC'), $#{n + 2})",
+           params ++ [us, id]}
+
+        nil ->
+          {"", params}
+      end
+
+    query!(
+      "SELECT #{listed_cols(reader?)} #{@listed_from} #{which}" <>
+        keyset <>
+        " ORDER BY t.last_message_at DESC, t.id DESC LIMIT $#{length(params) + 1}",
+      params ++ [limit]
+    ).rows
+    |> listed_maps()
+  end
+
+  @doc """
+  Every thread with a card waiting for the owner, archived or not, newest
+  activity first (at most 50): the owner's list pins them.
+  """
+  def pending_threads(reader) do
+    {params, reader?} = if reader, do: {[reader], true}, else: {[], false}
+
+    query!(
+      "SELECT #{listed_cols(reader?)} #{@listed_from} WHERE t.id IN " <>
+        "(SELECT p.thread_id FROM workshop_messages p WHERE p.approval_state = 'pending') " <>
+        "ORDER BY t.last_message_at DESC, t.id DESC LIMIT 50",
+      params
+    ).rows
+    |> listed_maps()
+  end
+
+  defp listed_maps(rows) do
+    split = Enum.map(rows, &Enum.split(&1, 10))
+
+    named =
+      names(for {_, [_, _, _, "user", user_id | _]} <- split, user_id != nil, do: user_id)
+
+    Enum.map(split, fn {cols,
+                        [count, pending, order_us, author_kind, user_id, text, images, card]} ->
+      preview =
+        if author_kind do
+          %{
+            agent: author_kind == "agent",
+            user_id: user_id,
+            name: if(author_kind == "agent", do: "Agent", else: name_or_someone(named, user_id)),
+            text: text || "",
+            images: images,
+            card_state: card
+          }
+        end
+
+      %{
+        thread: thread_map(cols),
+        unread: count,
+        pending: pending,
+        order_us: order_us,
+        preview: preview
+      }
+    end)
+  end
+
+  defp name_or_someone(named, id) do
+    case Map.get(named, id) do
+      name when is_binary(name) -> name
+      _ -> "Someone"
+    end
+  end
+
+  def thread(id) when is_integer(id) do
+    case query!("SELECT #{@thread_cols} FROM workshop_threads t WHERE t.id = $1", [id]).rows do
+      [row] -> thread_map(row)
+      _ -> nil
+    end
+  end
+
+  defp thread_map([
+         id,
+         title,
+         archived,
+         last_ms,
+         last_id,
+         state,
+         text,
+         status_ms,
+         inserted_ms,
+         by
+       ]) do
+    status = if state, do: %{state: state, text: text || "", at_ms: status_ms || 0}
+
+    %{
+      id: id,
+      title: title,
+      archived: archived,
+      last_message_ms: last_ms,
+      last_message_id: last_id,
+      status: status,
+      inserted_ms: inserted_ms,
+      created_by: by
+    }
+  end
+
+  @doc "Make a thread: its title and who made it (nil: the agent)."
+  def create_thread(title, created_by) do
+    [[id]] =
+      query!(
+        "INSERT INTO workshop_threads (title, created_by, last_message_at, inserted_at) " <>
+          "VALUES ($1, $2::text::uuid, (now() AT TIME ZONE 'UTC'), (now() AT TIME ZONE 'UTC')) RETURNING id",
+        [title, created_by]
+      ).rows
+
+    thread(id)
+  end
+
+  def rename_thread(id, title) do
+    query!("UPDATE workshop_threads SET title = $2 WHERE id = $1", [id, title])
+    :ok
+  end
+
+  def archive_thread(id) do
+    query!(
+      "UPDATE workshop_threads SET archived_at = coalesce(archived_at, (now() AT TIME ZONE 'UTC')) WHERE id = $1",
+      [id]
+    )
+
+    :ok
+  end
+
+  def unarchive_thread(id) do
+    query!("UPDATE workshop_threads SET archived_at = NULL WHERE id = $1", [id])
+    :ok
+  end
+
+  @doc "Replace the thread's status (nil clears it)."
+  def set_status(id, nil) do
+    query!(
+      "UPDATE workshop_threads SET status_state = NULL, status_text = NULL, status_at = NULL WHERE id = $1",
+      [id]
+    )
+
+    :ok
+  end
+
+  def set_status(id, %{state: state, text: text, at_ms: at_ms}) do
+    query!(
+      "UPDATE workshop_threads SET status_state = $2, status_text = $3, " <>
+        "status_at = (to_timestamp($4::double precision / 1000) AT TIME ZONE 'UTC') WHERE id = $1",
+      [id, state, text, at_ms]
+    )
+
+    :ok
+  end
+
+  # ---------- Messages ----------
+
+  @message_cols """
+  m.id, m.thread_id, m.author_kind, m.user_id::text, m.author_role,
+  m.kind, m.body, m.replies, m.approval_title, m.approval_ref, m.approval_state,
+  (extract(epoch from m.answered_at) * 1000)::bigint, m.answer_of,
+  (extract(epoch from m.inserted_at) * 1000)::bigint, m.answered_by::text, m.answered_role,
+  (extract(epoch from m.spent_at) * 1000)::bigint,
+  (extract(epoch from m.withdrawn_at) * 1000)::bigint
+  """
+
+  @doc "A thread's messages before `before` (0: the newest), at most `limit`, oldest first."
+  def messages(thread_id, before, limit) do
+    rows =
+      if before > 0 do
+        query!(
+          "SELECT #{@message_cols} FROM workshop_messages m WHERE m.thread_id = $1 AND m.id < $2 " <>
+            "ORDER BY m.id DESC LIMIT $3",
+          [thread_id, before, limit]
+        ).rows
+      else
+        query!(
+          "SELECT #{@message_cols} FROM workshop_messages m WHERE m.thread_id = $1 " <>
+            "ORDER BY m.id DESC LIMIT $2",
+          [thread_id, limit]
+        ).rows
+      end
+
+    rows |> Enum.reverse() |> hydrate()
+  end
+
+  def message(id) when is_integer(id) do
+    case query!("SELECT #{@message_cols} FROM workshop_messages m WHERE m.id = $1", [id]).rows do
+      [row] -> [row] |> hydrate() |> hd()
+      _ -> nil
+    end
+  end
+
+  @doc "People's messages (texts and answers) with an id after the cursor, oldest first."
+  def inbox(cursor, limit) do
+    query!(
+      "SELECT #{@message_cols} FROM workshop_messages m WHERE m.id > $1 AND m.author_kind = 'user' " <>
+        "ORDER BY m.id LIMIT $2",
+      [cursor, limit]
+    ).rows
+    |> hydrate()
+  end
+
+  @doc "The newest message id (0 for none)."
+  def latest_id do
+    [[id]] = query!("SELECT coalesce(max(id), 0) FROM workshop_messages", []).rows
+    id
+  end
+
+  # Rows to maps, each with its images (no bytes), its names and, for an
+  # answer, the card it answers.
+  defp hydrate([]), do: []
+
+  defp hydrate(rows) do
+    raw = Enum.map(rows, &message_raw/1)
+    ids = Enum.map(raw, & &1.id)
+
+    images =
+      query!(
+        "SELECT message_id, id, content_type, size, width, height FROM workshop_files " <>
+          "WHERE message_id = ANY($1) ORDER BY id",
+        [ids]
+      ).rows
+      |> Enum.group_by(&hd/1, fn [_, id, type, size, w, h] ->
+        %{id: id, content_type: type, size: size, width: w, height: h}
+      end)
+
+    cards =
+      case raw |> Enum.map(& &1.answer_of_id) |> Enum.reject(&is_nil/1) do
+        [] ->
+          []
+
+        card_ids ->
+          query!("SELECT #{@message_cols} FROM workshop_messages m WHERE m.id = ANY($1)", [
+            card_ids
+          ]).rows
+          |> Enum.map(&message_raw/1)
+      end
+
+    named = names(Enum.flat_map(raw ++ cards, &people/1))
+
+    cards = Map.new(cards, fn c -> {c.id, c |> named(named) |> Map.put(:images, [])} end)
+
+    Enum.map(raw, fn m ->
+      m
+      |> named(named)
+      |> Map.put(:images, Map.get(images, m.id, []))
+      |> Map.put(:answer_of, m.answer_of_id && Map.get(cards, m.answer_of_id))
+    end)
+  end
+
+  defp people(m), do: Enum.reject([m.user_id, m.answered_by_id], &is_nil/1)
+
+  defp named(m, named) do
+    author =
+      if m.author_kind == "user",
+        do: %{user_id: m.user_id, name: name_or_someone(named, m.user_id), role: m.author_role},
+        else: :agent
+
+    card =
+      m.card &&
+        Map.put(m.card, :answered_by_name, m.answered_by_id && Map.get(named, m.answered_by_id))
+
+    m
+    |> Map.put(:author, author)
+    |> Map.put(:card, card)
+    |> Map.drop([:author_kind, :user_id, :author_role, :answered_by_id])
+  end
+
+  defp message_raw([
+         id,
+         thread_id,
+         author_kind,
+         user_id,
+         author_role,
+         kind,
+         body,
+         replies,
+         card_title,
+         card_ref,
+         card_state,
+         answered_ms,
+         answer_of,
+         inserted_ms,
+         answered_by_id,
+         answered_role,
+         spent_ms,
+         withdrawn_ms
+       ]) do
+    %{
+      id: id,
+      thread_id: thread_id,
+      author_kind: author_kind,
+      user_id: user_id,
+      author_role: author_role,
+      answered_by_id: answered_by_id,
+      kind: kind,
+      body: body,
+      replies: replies || [],
+      card:
+        card_state &&
+          %{
+            title: card_title,
+            ref: card_ref,
+            state: card_state,
+            answered_ms: answered_ms,
+            answered_by_id: answered_by_id,
+            answered_role: answered_role,
+            spent_ms: spent_ms,
+            withdrawn_ms: withdrawn_ms
+          },
+      answer_of_id: answer_of,
+      inserted_ms: inserted_ms
+    }
+  end
+
+  @doc """
+  Write a message and its images in one transaction and move the thread's
+  `last_message_at`; answers the message as read back. `draft` is a map:
+  thread_id, user_id (nil: the agent), kind, body, replies, card
+  (`{title, ref}` or nil), answer_of, uploads (`%{content_type, width,
+  height, bytes}`).
+  """
+  def post(draft) do
+    {:ok, id} =
+      repo().transaction(fn ->
+        {title, ref, state} =
+          case draft.card do
+            {title, ref} -> {title, ref, "pending"}
+            nil -> {nil, nil, nil}
+          end
+
+        [[id]] =
+          query!(
+            "INSERT INTO workshop_messages (thread_id, author_kind, user_id, author_role, kind, body, replies, " <>
+              "approval_title, approval_ref, approval_state, answer_of, inserted_at) " <>
+              "VALUES ($1, $2, $3::text::uuid, (SELECT workshop_role FROM users WHERE id = $3::text::uuid), " <>
+              "$4, $5, $6, $7, $8, $9, $10, (now() AT TIME ZONE 'UTC')) RETURNING id",
+            [
+              draft.thread_id,
+              if(draft.user_id, do: "user", else: "agent"),
+              draft.user_id,
+              draft.kind,
+              draft.body,
+              draft.replies,
+              title,
+              ref,
+              state,
+              draft.answer_of
+            ]
+          ).rows
+
+        for upload <- draft.uploads do
+          query!(
+            "INSERT INTO workshop_files (message_id, content_type, size, width, height, bytes, inserted_at) " <>
+              "VALUES ($1, $2, $3, $4, $5, $6, (now() AT TIME ZONE 'UTC'))",
+            [
+              id,
+              upload.content_type,
+              byte_size(upload.bytes),
+              upload.width,
+              upload.height,
+              upload.bytes
+            ]
+          )
+        end
+
+        query!(
+          "UPDATE workshop_threads SET last_message_at = (now() AT TIME ZONE 'UTC') WHERE id = $1",
+          [draft.thread_id]
+        )
+
+        id
+      end)
+
+    message(id)
+  end
+
+  # The advisory lock every post with images takes for the store's total.
+  @store_lock 7_302_118_042_001
+
+  @doc """
+  `post/1` under the budget, atomically: in one transaction, holding a
+  lock for the account (and one for the store when it carries images),
+  read its usage, ask `check` (`fn usage -> :ok | {:error, sentence}`) and
+  only then write. Two posts at once cannot both pass a cap one of them
+  would fill. `{:ok, message}` or `{:error, sentence}`.
+  """
+  def post_budgeted(draft, check) do
+    repo().transaction(fn ->
+      query!("SELECT pg_advisory_xact_lock($1)", [:erlang.phash2({:workshop, draft.user_id})])
+      if draft.uploads != [], do: query!("SELECT pg_advisory_xact_lock($1)", [@store_lock])
+
+      case check.(usage(draft.user_id)) do
+        :ok -> post(draft)
+        {:error, sentence} -> repo().rollback(sentence)
+      end
+    end)
+  end
+
+  @doc """
+  Answer a pending card, once: the update only matches while the state is
+  `pending`, so a second answer (a double tap, a race with a withdrawal)
+  writes nothing. True when this call wrote it. The answerer's role is
+  stored as it is now.
+  """
+  def answer(id, state, user_id) when state in ["approved", "declined"] do
+    query!(
+      "UPDATE workshop_messages SET approval_state = $2, answered_by = $3::text::uuid, " <>
+        "answered_role = (SELECT workshop_role FROM users WHERE id = $3::text::uuid), " <>
+        "answered_at = (now() AT TIME ZONE 'UTC') " <>
+        "WHERE id = $1 AND kind = 'approval' AND approval_state = 'pending'",
+      [id, state, user_id]
+    ).num_rows == 1
+  end
+
+  @doc "Spend an approved card: `spent_at` set once (a second call keeps the first time)."
+  def spend(id) do
+    query!(
+      "UPDATE workshop_messages SET spent_at = coalesce(spent_at, (now() AT TIME ZONE 'UTC')) " <>
+        "WHERE id = $1 AND kind = 'approval' AND approval_state = 'approved'",
+      [id]
+    )
+
+    :ok
+  end
+
+  @doc """
+  Withdraw a pending card, once: the update only matches while the state
+  is `pending` (as `answer/3`'s does), so of a withdrawal and an answer at
+  once only one writes. True when this call wrote it.
+  """
+  def withdraw(id) when is_integer(id) do
+    query!(
+      "UPDATE workshop_messages SET approval_state = 'withdrawn', " <>
+        "withdrawn_at = (now() AT TIME ZONE 'UTC') " <>
+        "WHERE id = $1 AND kind = 'approval' AND approval_state = 'pending'",
+      [id]
+    ).num_rows == 1
+  end
+
+  @doc "Move the reader's mark in a thread forward to a message id (never back)."
+  def mark_read(user_id, thread_id, message_id) do
+    query!(
+      "INSERT INTO workshop_reads (user_id, thread_id, last_read_message_id) VALUES ($1::text::uuid, $2, $3) " <>
+        "ON CONFLICT (user_id, thread_id) DO UPDATE SET last_read_message_id = " <>
+        "GREATEST(workshop_reads.last_read_message_id, EXCLUDED.last_read_message_id)",
+      [user_id, thread_id, message_id]
+    )
+
+    :ok
+  end
+
+  @doc "An image held by a message, with its bytes."
+  def image(id) when is_integer(id) do
+    case query!(
+           "SELECT id, content_type, size, width, height, bytes FROM workshop_files " <>
+             "WHERE id = $1 AND message_id IS NOT NULL",
+           [id]
+         ).rows do
+      [[id, type, size, w, h, bytes]] ->
+        %{id: id, content_type: type, size: size, width: w, height: h, bytes: bytes}
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc "Whether an approval card already carries `ref`."
+  def card_ref_taken?(ref) do
+    query!("SELECT 1 FROM workshop_messages WHERE kind = 'approval' AND approval_ref = $1", [ref]).num_rows >
+      0
+  end
+
+  @doc """
+  An account's messages and image bytes in the last day, and every stored
+  image's bytes (`""` or nil: no account, only the store). Counted in
+  Postgres, so every machine sees the same budget.
+  """
+  def usage(user_id) do
+    [[total]] = query!("SELECT coalesce(sum(size), 0)::bigint FROM workshop_files", []).rows
+
+    {messages, bytes} =
+      if user_id in [nil, ""] do
+        {0, 0}
+      else
+        [[m, b]] =
+          query!(
+            "SELECT count(DISTINCT m.id), coalesce(sum(f.size), 0)::bigint FROM workshop_messages m " <>
+              "LEFT JOIN workshop_files f ON f.message_id = m.id " <>
+              "WHERE m.user_id = $1::text::uuid AND m.inserted_at > (now() AT TIME ZONE 'UTC') - interval '1 day'",
+            [user_id]
+          ).rows
+
+        {m, b}
+      end
+
+    %{day_messages: messages, day_bytes: bytes, total_bytes: total}
+  end
+
+  # ---------- Broadcasts ----------
+
+  @doc """
+  Say something across the cluster: `{:thread, id, event, payload}` on a
+  thread's channel, `{:lobby, payload}` on every role-holder's lobby, or
+  `:inbox` to wake the agent's waiting inbox reads. Payloads are terms
+  that encode to JSON objects; they travel as plain maps.
+  """
+  def announce({:thread, thread_id, event, payload}) do
+    Phoenix.Channel.Server.broadcast(
+      Config.pubsub(),
+      "workshop:#{thread_id}",
+      event,
+      Workshop.Json.plain(payload)
+    )
+
+    :ok
+  end
+
+  def announce({:lobby, payload}) do
+    Phoenix.Channel.Server.broadcast(
+      Config.pubsub(),
+      "workshop:lobby",
+      "activity",
+      Workshop.Json.plain(payload)
+    )
+
+    :ok
+  end
+
+  def announce(:inbox) do
+    Phoenix.PubSub.broadcast(Config.pubsub(), @inbox_topic, :workshop_inbox)
+    :ok
+  end
+
+  def subscribe_inbox do
+    Phoenix.PubSub.subscribe(Config.pubsub(), @inbox_topic)
+    :ok
+  end
+
+  @doc "Stop listening and drop any wake-up already heard."
+  def unsubscribe_inbox do
+    Phoenix.PubSub.unsubscribe(Config.pubsub(), @inbox_topic)
+    drain()
+  end
+
+  @doc "Wait for a wake-up, up to `ms`; any queued ones are drained."
+  def await_inbox(ms) do
+    receive do
+      :workshop_inbox -> drain()
+    after
+      ms -> :ok
+    end
+  end
+
+  defp drain do
+    receive do
+      :workshop_inbox -> drain()
+    after
+      0 -> :ok
+    end
+  end
+
+  # ---------- The bell ----------
+
+  @bell_news """
+  FROM workshop_threads t
+  JOIN users u ON u.id = $1::text::uuid AND u.workshop_role IS NOT NULL
+  LEFT JOIN workshop_reads r ON r.user_id = u.id AND r.thread_id = t.id
+  JOIN LATERAL (
+    SELECT m.id, m.kind, m.inserted_at, m.approval_state FROM workshop_messages m
+     WHERE m.thread_id = t.id AND m.author_kind = 'agent' AND m.kind IN ('text', 'approval')
+     ORDER BY m.id DESC LIMIT 1
+  ) newest ON true
+  WHERE (t.archived_at IS NULL
+         OR (u.workshop_role = 'owner' AND newest.approval_state = 'pending'))
+  """
+
+  @doc """
+  The bell's entries: threads whose newest agent message (text or card) is
+  after the reader's mark, newest first, older than `before_ms` (0: now;
+  clamped by `Workshop.Bell`), at most `limit`. Nothing for an account with
+  no role. `approval` is true only for a card still waiting.
+  """
+  def bell_notes(user_id, before_ms, limit) do
+    query!(
+      "SELECT t.id, t.title, (extract(epoch from newest.inserted_at) * 1000)::bigint, " <>
+        "newest.kind = 'approval' AND newest.approval_state IS NOT DISTINCT FROM 'pending', " <>
+        "newest.id > coalesce(r.last_read_message_id, 0) " <>
+        @bell_news <>
+        " AND ($2::bigint = 0 OR newest.inserted_at < (to_timestamp($2::bigint::double precision / 1000) AT TIME ZONE 'UTC')) " <>
+        "ORDER BY newest.id DESC LIMIT $3",
+      [user_id, before_ms, limit]
+    ).rows
+    |> Enum.map(fn [id, title, ms, approval, unread] ->
+      %{thread_id: id, title: title, latest_ms: ms, approval: approval, unread: unread}
+    end)
+  end
+
+  @doc "How many threads have such news (0 for no role)."
+  def bell_unread(user_id) do
+    [[n]] =
+      query!(
+        "SELECT count(*) " <> @bell_news <> " AND newest.id > coalesce(r.last_read_message_id, 0)",
+        [user_id]
+      ).rows
+
+    n
+  end
+
+  @doc "Mark a thread read up to its newest message at or before `at_ms`."
+  def bell_mark(user_id, thread_id, at_ms) do
+    case query!(
+           "SELECT max(id) FROM workshop_messages WHERE thread_id = $1 " <>
+             "AND inserted_at < (to_timestamp(($2::bigint + 1)::double precision / 1000) AT TIME ZONE 'UTC')",
+           [thread_id, at_ms]
+         ).rows do
+      [[id]] when is_integer(id) -> mark_read(user_id, thread_id, id)
+      _ -> :ok
+    end
+  end
+
+  # ---------- Releases ----------
+
+  @release_cols """
+  id, version, number, sha, body, thread_ids,
+  (extract(epoch from shipped_at) * 1000)::bigint,
+  (extract(epoch from inserted_at) * 1000)::bigint
+  """
+
+  @doc """
+  The releases, newest first (by number), each numbered below `before`
+  (nil: the newest), at most `limit`. Each carries the threads it names as
+  `%{id, title}` (titles as they are now; a thread gone is left out).
+  """
+  def releases(before, limit) do
+    {where, params} =
+      case before do
+        nil -> {"", [limit]}
+        n -> {" WHERE number < $2", [limit, n]}
+      end
+
+    rows =
+      query!(
+        "SELECT #{@release_cols} FROM workshop_releases#{where} ORDER BY number DESC LIMIT $1",
+        params
+      ).rows
+
+    ids = rows |> Enum.flat_map(fn [_, _, _, _, _, ids, _, _] -> ids end) |> Enum.uniq()
+    titles = thread_titles(ids)
+    Enum.map(rows, &release_map(&1, titles))
+  end
+
+  defp thread_titles([]), do: %{}
+
+  defp thread_titles(ids) do
+    query!("SELECT id, title FROM workshop_threads WHERE id = ANY($1)", [ids]).rows
+    |> Map.new(fn [id, title] -> {id, title} end)
+  end
+
+  defp release_map([id, version, number, sha, body, thread_ids, shipped_ms, inserted_ms], titles) do
+    %{
+      id: id,
+      version: version,
+      number: number,
+      sha: sha,
+      body: body,
+      threads:
+        for(t <- thread_ids, Map.has_key?(titles, t), do: %{id: t, title: Map.fetch!(titles, t)}),
+      shipped_ms: shipped_ms,
+      inserted_ms: inserted_ms
+    }
+  end
+
+  @doc """
+  Write a release, or replace the one with its version (its words, commit,
+  threads and time; `inserted_at` is kept). Answers it as read back.
+  """
+  def put_release(%{version: version} = draft) do
+    [[_, _, _, _, _, ids, _, _] = row] =
+      query!(
+        "INSERT INTO workshop_releases " <>
+          "(version, number, sha, body, thread_ids, shipped_at, inserted_at, updated_at) " <>
+          "VALUES ($1, $2, $3, $4, $5, (to_timestamp($6::bigint::double precision / 1000) AT TIME ZONE 'UTC'), " <>
+          "(now() AT TIME ZONE 'UTC'), (now() AT TIME ZONE 'UTC')) " <>
+          "ON CONFLICT (version) DO UPDATE SET sha = EXCLUDED.sha, body = EXCLUDED.body, " <>
+          "thread_ids = EXCLUDED.thread_ids, shipped_at = EXCLUDED.shipped_at, " <>
+          "updated_at = EXCLUDED.updated_at " <>
+          "RETURNING #{@release_cols}",
+        [version, draft.number, draft.sha, draft.body, draft.thread_ids, draft.shipped_ms]
+      ).rows
+
+    release_map(row, thread_titles(ids))
+  end
+
+  @doc """
+  The commit this node's build was made from (the environment variable
+  `Workshop.Config.build_sha_env/0` names), or "" when unset. Per node:
+  mid-roll, two machines may run two builds.
+  """
+  def build_sha, do: System.get_env(Config.build_sha_env()) || ""
+end

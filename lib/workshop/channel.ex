@@ -1,0 +1,92 @@
+defmodule Workshop.Channel do
+  @moduledoc """
+  The Workshop live (docs/workshop.md, "Live"): `workshop:<thread id>`
+  pushes a thread's new messages (`message`), its cards' answers and
+  withdrawals (`card`), the agent's status (`status`) and a rename
+  (`thread`); `workshop:lobby` pushes `activity`, one line per message
+  anywhere (and per archive, unarchive, status, withdrawal and release),
+  for the list's unread counts and order. Everything is broadcast through
+  the PubSub, so every machine's subscribers hear it; the channel keeps no
+  state of its own.
+
+  The host adds one line to its socket:
+
+      channel "workshop:*", Workshop.Channel
+
+  Joining asks the Workshop's one rule (`Workshop.Handlers.People.join/2`,
+  with the reader `c:Workshop.Host.socket_reader/1` names): a role-holder
+  only, and only a thread that exists. Anybody else is answered what a
+  topic with no channel is answered (`unmatched topic`), so the socket
+  does not say the Workshop exists.
+
+  The rule is asked again, and the channel leaves when it no longer holds:
+  every minute, before every push, and at once when the account's role
+  changes (`workshop_role:<user id>`, `Workshop.Roles.tell_role_changed/2`).
+  Each time the socket's reader is asked again, so a sign-out or another
+  sign-in on that browser ends the joins too. Nothing is sent up this
+  channel: people write through the HTTP doors.
+  """
+  use Phoenix.Channel
+
+  alias Workshop.Handlers.People
+
+  @recheck_ms 60_000
+
+  intercept ["message", "card", "status", "thread", "activity"]
+
+  @impl true
+  def join("workshop:" <> topic, _params, socket) do
+    reader = Workshop.Config.host().socket_reader(socket)
+
+    case People.join(reader, topic) do
+      {:ok, _role} ->
+        Phoenix.PubSub.subscribe(Workshop.Config.pubsub(), "workshop_role:" <> reader)
+        Process.send_after(self(), :recheck, @recheck_ms)
+
+        {:ok,
+         socket
+         |> assign(:workshop_topic, topic)
+         |> assign(:workshop_reader, reader)}
+
+      {:error, _} ->
+        {:error, %{reason: "unmatched topic"}}
+    end
+  end
+
+  @impl true
+  def handle_in(_event, _payload, socket), do: {:noreply, socket}
+
+  @impl true
+  def handle_out(event, payload, socket) do
+    if still_in?(socket) do
+      push(socket, event, payload)
+      {:noreply, socket}
+    else
+      {:stop, :normal, socket}
+    end
+  end
+
+  @impl true
+  def handle_info(:recheck, socket) do
+    if still_in?(socket) do
+      Process.send_after(self(), :recheck, @recheck_ms)
+      {:noreply, socket}
+    else
+      {:stop, :normal, socket}
+    end
+  end
+
+  def handle_info(:workshop_role_changed, socket) do
+    if still_in?(socket), do: {:noreply, socket}, else: {:stop, :normal, socket}
+  end
+
+  def handle_info(_other, socket), do: {:noreply, socket}
+
+  @doc false
+  def still_in?(socket) do
+    reader = Workshop.Config.host().socket_reader(socket)
+
+    reader != nil and reader == socket.assigns[:workshop_reader] and
+      match?({:ok, _}, People.join(reader, socket.assigns.workshop_topic))
+  end
+end

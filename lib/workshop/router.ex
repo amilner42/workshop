@@ -1,0 +1,107 @@
+defmodule Workshop.Router do
+  @moduledoc """
+  The Workshop's routes in the host's router (docs/host.md, "The router"):
+
+      import Workshop.Router
+
+      workshop_routes(
+        before: [:fetch_session, MyAppWeb.Plugs.CurrentUser],
+        forgery: [:protect_from_forgery]
+      )
+
+  Call it at the top level of the router, not inside another `scope`. It
+  defines two pipelines (`:workshop_agent`, `:workshop_people`) and two
+  scopes under `config :workshop, :path` (default `/papi/workshop`):
+
+    * `<path>/agent/*`: the agent's token door (`Workshop.Web.AgentDoor`),
+      the upload slot, then the body. No session, no cookie, so no
+      forgery protection.
+    * `<path>/*`: the host's `before` plugs (whatever `c:Workshop.Host.reader/1`
+      needs: a fetched session, the host's auth), then the Workshop's door
+      (`Workshop.Web.Door`), then the host's `forgery` plugs, then the
+      upload's minute and slot, then the body. The door asks before
+      forgery protection, so a stranger gets the unknown answer, never a
+      403 that would say the route exists.
+
+  Each plug in `before` and `forgery` is an atom (a function plug in the
+  router), a module, or `{plug, opts}`.
+  """
+
+  defmacro workshop_routes(opts \\ []) do
+    before = Keyword.get(opts, :before, [])
+    forgery = Keyword.get(opts, :forgery, [])
+
+    quote do
+      @workshop_path Application.compile_env(:workshop, :path, "/papi/workshop")
+
+      pipeline :workshop_agent do
+        plug Workshop.Web.AgentDoor
+        plug Workshop.Web.Accepts
+        # An upload's slot is taken after the token's door, before its body is read.
+        plug Workshop.Web.Uploads, agent: true
+        plug Workshop.Web.Body
+      end
+
+      pipeline :workshop_people do
+        unquote_splicing(plugs(before))
+        plug Workshop.Web.Door
+        plug Workshop.Web.Accepts
+        unquote_splicing(plugs(forgery))
+        # An upload's minute and slot are spent before its body is read.
+        plug Workshop.Web.Uploads
+        plug Workshop.Web.Body
+      end
+
+      scope @workshop_path <> "/agent", alias: false do
+        pipe_through :workshop_agent
+
+        get "/inbox", Workshop.Web.AgentController, :inbox
+
+        post "/messages", Workshop.Web.AgentController, :post_message,
+          private: %{workshop_files: true}
+
+        post "/approvals", Workshop.Web.AgentController, :approval,
+          private: %{workshop_files: true}
+
+        put "/status", Workshop.Web.AgentController, :status
+        get "/threads", Workshop.Web.AgentController, :threads
+        get "/threads/:id", Workshop.Web.AgentController, :thread
+        get "/files/:id", Workshop.Web.AgentController, :file
+        get "/approvals/:id", Workshop.Web.AgentController, :card
+        post "/approvals/:id/spend", Workshop.Web.AgentController, :spend
+        post "/approvals/:id/withdraw", Workshop.Web.AgentController, :withdraw
+        get "/releases", Workshop.Web.AgentController, :releases
+        post "/releases", Workshop.Web.AgentController, :post_release
+      end
+
+      scope @workshop_path, alias: false do
+        pipe_through :workshop_people
+
+        get "/", Workshop.Web.PeopleController, :index
+
+        post "/threads", Workshop.Web.PeopleController, :create, private: %{workshop_files: true}
+
+        get "/threads/:id", Workshop.Web.PeopleController, :show
+
+        post "/threads/:id/messages", Workshop.Web.PeopleController, :post_message,
+          private: %{workshop_files: true}
+
+        post "/threads/:id/title", Workshop.Web.PeopleController, :rename
+        post "/threads/:id/archive", Workshop.Web.PeopleController, :archive
+        post "/threads/:id/unarchive", Workshop.Web.PeopleController, :unarchive
+        post "/threads/:id/read", Workshop.Web.PeopleController, :read
+        post "/messages/:id/answer", Workshop.Web.PeopleController, :answer
+        get "/files/:id", Workshop.Web.PeopleController, :file
+        get "/releases", Workshop.Web.PeopleController, :releases
+      end
+    end
+  end
+
+  @doc false
+  def plugs(specs) do
+    Enum.map(specs, fn
+      {plug, plug_opts} -> quote(do: plug(unquote(plug), unquote(plug_opts)))
+      plug -> quote(do: plug(unquote(plug)))
+    end)
+  end
+end

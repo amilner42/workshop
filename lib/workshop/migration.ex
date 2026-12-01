@@ -1,0 +1,109 @@
+defmodule Workshop.Migration do
+  @moduledoc """
+  The Workshop's tables, by version, run from a migration of the host's
+  (docs/host.md, "The migration"):
+
+      defmodule MyApp.Repo.Migrations.AddWorkshop do
+        use Ecto.Migration
+
+        def up, do: Workshop.Migration.up(version: 1)
+        def down, do: Workshop.Migration.down(version: 1)
+      end
+
+  A later release of the library that adds a version is adopted with a new
+  host migration: `up(version: 2)` / `down(version: 2)`.
+
+    * **v1**: `users.workshop_role` (with its check and the one-owner
+      index), `workshop_threads`, `workshop_messages`, `workshop_files`,
+      `workshop_reads`, `workshop_releases`.
+
+  The version reached is recorded as the comment on `workshop_threads`, so
+  `up/1` runs only the versions not yet there and `down/1` only those that
+  are. Expand-only: a version adds tables, columns and indexes; it never
+  rewrites or drops what an earlier one made.
+
+  **Tables made before this library.** v1 makes each piece only where it
+  is missing (`create_if_not_exists`, `add_if_not_exists`, constraints
+  guarded by name), so an app whose database already holds the Workshop's
+  tables in exactly v1's shape runs `up(version: 1)` as a no-op that only
+  records the version. `stamp/1` records a version without touching
+  anything else.
+
+  The tables are in the `public` schema.
+  """
+
+  use Ecto.Migration
+
+  @current 1
+
+  @doc "The newest version this release of the library knows."
+  def current_version, do: @current
+
+  @doc "Bring the tables up to `version` (default: the newest)."
+  def up(opts \\ []) do
+    to = Keyword.get(opts, :version, @current)
+    from = migrated_version()
+
+    if from < to do
+      for v <- (from + 1)..to//1, do: module(v).up()
+      record(to)
+    end
+
+    :ok
+  end
+
+  @doc """
+  Take the tables down to before `version` (default 1: everything), newest
+  first.
+  """
+  def down(opts \\ []) do
+    to = Keyword.get(opts, :version, 1)
+    from = migrated_version()
+
+    if from >= to do
+      for v <- from..to//-1, do: module(v).down()
+      if to > 1, do: record(to - 1)
+    end
+
+    :ok
+  end
+
+  @doc "Record that the database already holds `version`, touching nothing else."
+  def stamp(opts) do
+    record(Keyword.fetch!(opts, :version))
+    :ok
+  end
+
+  @doc """
+  The version the database holds: 0 when the tables are not there, or are
+  there with no version recorded (made before the library; v1 is
+  idempotent over them).
+  """
+  def migrated_version do
+    case repo().query!("SELECT to_regclass('public.workshop_threads') IS NOT NULL", []).rows do
+      [[false]] ->
+        0
+
+      [[true]] ->
+        case repo().query!(
+               "SELECT obj_description('public.workshop_threads'::regclass, 'pg_class')",
+               []
+             ).rows do
+          [[comment]] when is_binary(comment) ->
+            case Integer.parse(comment) do
+              {n, ""} -> n
+              _ -> raise "workshop_threads carries the comment #{inspect(comment)}, not a version"
+            end
+
+          _ ->
+            0
+        end
+    end
+  end
+
+  defp record(version) do
+    execute("COMMENT ON TABLE public.workshop_threads IS '#{Integer.to_string(version)}'")
+  end
+
+  defp module(1), do: Workshop.Migrations.V1
+end

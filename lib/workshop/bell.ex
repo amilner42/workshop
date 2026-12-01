@@ -1,0 +1,83 @@
+defmodule Workshop.Bell do
+  @moduledoc """
+  The Workshop's entries for the host's notification bell
+  (docs/workshop.md, "The bell"): a thread where the agent wrote (a
+  message or an approval card) since the reader last read it, its subject
+  the thread id, opening the thread. Only a role-holder has any, and only
+  a reader the host names (never through a read-only view). Read by
+  opening the thread, or by the bell's own mark (up to the moment it
+  showed). Plain data: the host renders its own bell.
+  """
+
+  alias Workshop.{Config, Rules}
+
+  @store Application.compile_env(:workshop, :store, Workshop.Store)
+
+  @doc "The kind the host's bell files these under."
+  def kind, do: "workshop"
+
+  @doc """
+  The latest moment a cursor may name: the last millisecond of the year
+  9999. A number past it (or below zero) is clamped, so the statement's
+  bigint and its `to_timestamp` never see one Postgres refuses.
+  """
+  def max_ms, do: 253_402_300_799_999
+
+  def clamp_ms(ms) when is_integer(ms), do: ms |> max(0) |> min(max_ms())
+  def clamp_ms(_), do: 0
+
+  @doc """
+  The words: "The agent asks to ship" for a card still waiting, else "The
+  agent wrote"; the thread's title beneath.
+  """
+  def note(bell) do
+    id = Integer.to_string(bell.thread_id)
+
+    %{
+      kind: kind(),
+      subject: id,
+      line: if(bell.approval, do: "The agent asks to ship", else: "The agent wrote"),
+      sub: bell.title,
+      path: Config.page_path() <> "/t/" <> id,
+      latest_ms: bell.latest_ms,
+      unread: bell.unread
+    }
+  end
+
+  @doc """
+  The reader's entries, newest first, each older than `before_ms` (0:
+  now), at most `limit`: `[%{kind, subject, line, sub, path, latest_ms,
+  unread}]`. Nothing for a reader without a role.
+  """
+  def notes(reader, before_ms \\ 0, limit \\ 50) do
+    case Rules.enter(reader) do
+      {:ok, {user_id, _}} ->
+        user_id |> @store.bell_notes(clamp_ms(before_ms), limit) |> Enum.map(&note/1)
+
+      _ ->
+        []
+    end
+  end
+
+  @doc """
+  The bell's mark for one thread, up to `at_ms`: only a role-holder's; a
+  subject that is not a bounded whole number names nothing, and the
+  moment is clamped.
+  """
+  def mark(reader, subject, at_ms) do
+    with {:ok, {user_id, _}} <- Rules.enter(reader),
+         {:ok, thread_id} <- Rules.parse_bounded(subject) do
+      @store.bell_mark(user_id, thread_id, clamp_ms(at_ms))
+    end
+
+    :ok
+  end
+
+  @doc "How many threads have news for the reader (0 without a role)."
+  def unread(reader) do
+    case Rules.enter(reader) do
+      {:ok, {user_id, _}} -> @store.bell_unread(user_id)
+      _ -> 0
+    end
+  end
+end
