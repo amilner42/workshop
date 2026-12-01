@@ -541,7 +541,7 @@ suite =
                             [ Query.has [ class "ws-stamp", text "Approved by Sam" ]
                             , Query.findAll [ tag "button" ] >> Query.count (Expect.equal 0)
                             , Query.hasNot [ text "Shipped" ]
-                            , Query.hasNot [ class "ws-card-progress" ]
+                            , Query.hasNot [ text "Shipping" ]
                             ]
             , test "a deploy's card, approved, is shipping, not shipped" <|
                 \_ ->
@@ -549,9 +549,9 @@ suite =
                         |> Query.fromHtml
                         |> Query.find [ id "ws-card-9" ]
                         |> Expect.all
-                            [ Query.has [ class "ws-stamp", text "Approved by Sam" ]
-                            , Query.find [ class "ws-card-progress" ] >> Query.has [ class "is-shipping", text "Shipping…" ]
+                            [ Query.find [ class "ws-stamp" ] >> Query.has [ class "is-shipping", text "Shipping · approved by Sam" ]
                             , Query.hasNot [ text "Live in" ]
+                            , Query.hasNot [ text "Shipped" ]
                             ]
             , test "a deploy's card whose release is recorded is live in that version, a link to the releases" <|
                 \_ ->
@@ -559,9 +559,8 @@ suite =
                         |> Query.fromHtml
                         |> Query.find [ id "ws-card-9" ]
                         |> Expect.all
-                            [ Query.has [ class "ws-stamp", text "Approved by Sam" ]
-                            , Query.find [ class "ws-card-progress" ] >> Query.has [ class "is-live", text "Live in v553", attribute (Html.Attributes.href "/workshop/releases") ]
-                            , Query.hasNot [ text "Shipping…" ]
+                            [ Query.find [ class "ws-stamp" ] >> Query.has [ class "is-live", text "Live in v553", text " · approved by Sam", attribute (Html.Attributes.href "/workshop/releases") ]
+                            , Query.hasNot [ text "Shipping" ]
                             ]
             , test "a held deploy card is held: never shipping" <|
                 \_ ->
@@ -570,7 +569,8 @@ suite =
                         |> Query.find [ id "ws-card-9" ]
                         |> Expect.all
                             [ Query.has [ class "ws-stamp", text "Held by Sam" ]
-                            , Query.hasNot [ class "ws-card-progress" ]
+                            , Query.hasNot [ class "is-shipping" ]
+                            , Query.hasNot [ class "is-live" ]
                             ]
             , test "the release pushed on the channel turns the open card live at once" <|
                 \_ ->
@@ -593,7 +593,7 @@ suite =
                         |> Page.view
                         |> Query.fromHtml
                         |> Query.find [ id "ws-card-9", class "ws-card" ]
-                        |> Query.find [ class "ws-card-progress" ]
+                        |> Query.find [ class "ws-stamp" ]
                         |> Query.has [ class "is-live", text "Live in v553" ]
             , test "withdrawn, it is greyed with its stamp and has no buttons, for the owner too" <|
                 \_ ->

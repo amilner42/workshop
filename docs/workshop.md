@@ -100,8 +100,9 @@ The page: `docs/client.md`.
   40-character commit in lowercase (`Workshop.Releases.deploy_sha/1`) is a
   deploy's: on the people's wire it is `deploy: true`, and once approved
   its `live_in` is the version of the first release recorded with that
-  commit (null until then). Its foot says who approved it and
-  "Shipping…" until that release lands, then "Live in <version>". Writing
+  commit (null until then). Its stamp reads "Shipping · approved by
+  <name>" until that release lands, then "Live in <version> · approved
+  by <name>", a link to the releases. Writing
   the release pushes the card again to its thread (`card`), so open
   pages turn live without a reload. Any other card, once approved, says
   only who approved it. This is drawn from the cards' and releases' rows;

@@ -89,10 +89,11 @@ for all; the others see the stamp at once, through the channel's `card`
 event); a member sees "Waiting for <ownerName>" or, without one, "Waiting
 for an owner"; an answered card's stamp names who answered ("Approved by
 <name>", "Held by <name>"). Approved is not shipped: a deploy's card
-(`deploy` on the wire) says "Shipping…" beside the stamp until a release
-of its commit is recorded, then "Live in <version>", a link to the
-releases (`live_in`, pushed again on the `card` event). One line in every
-state: the stamp's words give way to an ellipsis before the line wraps,
+(`deploy` on the wire) reads "Shipping · approved by <name>" until a
+release of its commit is recorded, then "Live in <version> · approved by
+<name>", a link to the releases (`live_in`, pushed again on the `card`
+event). The state leads; one line in every state: the stamp's words give
+way to an ellipsis at the end (the name, the time) before the line wraps,
 so the foot keeps its height whatever the words.
 
 The CSRF retry is the reference's: a write answered 403 with error code
