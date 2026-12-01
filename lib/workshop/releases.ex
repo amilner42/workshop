@@ -242,13 +242,13 @@ defmodule Workshop.Releases do
 
   @doc """
   The commit a card's ref names when the card is a deploy's: `deploy-`
-  and the full 40-character commit in lowercase, as git prints it (the
-  ref `bin/workshop approval` is given for a deploy). nil for any other
-  ref. A deploy card reads as shipping once approved, and as live once a
-  release with that commit is recorded.
+  and the full commit id as git prints it: 40 hex characters, or 64 in a
+  SHA-256 repository, lowercase (the ref `bin/workshop approval` is given
+  for a deploy). nil for any other ref. A deploy card reads as shipping
+  once approved, and as live once a release with that commit is recorded.
   """
   def deploy_sha("deploy-" <> sha) do
-    if Text.length(sha) == 40 and all_in?(sha, "0123456789abcdef"), do: sha
+    if Text.length(sha) in [40, 64] and all_in?(sha, "0123456789abcdef"), do: sha
   end
 
   def deploy_sha(_ref), do: nil

@@ -85,8 +85,9 @@ The card's body lists every change it carries and who asked for each (the
 owner's or member's name). Nothing ships that is not on the card. One
 card, one deploy, and the card names the exact commit:
 
-- A deploy card's ref is `deploy-<full 40-character sha>` of the tip that
-  will ship, lowercase as git prints it. The card shows its ref under the
+- A deploy card's ref is `deploy-<full commit id>` of the tip that will
+  ship: the full commit id as git prints it, 40 hex characters, or 64 in
+  a SHA-256 repository. The card shows its ref under the
   title, so every owner sees which commit the tap authorises. Once an
   owner approves it, the card reads "Shipping · approved by <name>"
   until a release with that same sha is recorded (step 5), then "Live in

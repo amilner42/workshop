@@ -254,10 +254,23 @@ defmodule Workshop.Web.ReleasesTest do
       assert card_on_page(owner, thread.id, waiting.id)["live_in"] == nil
     end
 
-    test "a deploy ref is deploy- and the full commit, lowercase" do
+    test "a deploy ref is deploy- and the full commit id, 40 or 64 lowercase hex" do
+      sha256 = String.duplicate("c3", 32)
       assert Workshop.Releases.deploy_sha("deploy-" <> @sha) == @sha
+      assert Workshop.Releases.deploy_sha("deploy-" <> sha256) == sha256
+
+      for n <- [39, 41, 63, 65, 12, 0] do
+        ref = "deploy-" <> String.slice(String.duplicate("ab", 40), 0, n)
+        assert Workshop.Releases.deploy_sha(ref) == nil, "#{n} characters"
+      end
+
       assert Workshop.Releases.deploy_sha("deploy-" <> String.upcase(@sha)) == nil
-      assert Workshop.Releases.deploy_sha("deploy-" <> String.slice(@sha, 0, 12)) == nil
+      assert Workshop.Releases.deploy_sha("deploy-" <> String.upcase(sha256)) == nil
+
+      assert Workshop.Releases.deploy_sha(
+               "deploy-" <> String.replace(@sha, "a", "g", global: false)
+             ) == nil
+
       assert Workshop.Releases.deploy_sha("deploy-v538") == nil
       assert Workshop.Releases.deploy_sha("merge-" <> @sha) == nil
     end

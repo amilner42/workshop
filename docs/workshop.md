@@ -96,9 +96,9 @@ The page: `docs/client.md`.
   hint to go and run it. An approval is used once: the agent spends it
   (`POST agent/approvals/:id/spend`, `spent_at`, set once) and `approved`
   answers 13 for a spent card from then on.
-- **Approved is not shipped.** A card whose ref is `deploy-` and a full
-  40-character commit in lowercase (`Workshop.Releases.deploy_sha/1`) is a
-  deploy's: on the people's wire it is `deploy: true`, and once approved
+- **Approved is not shipped.** A card whose ref is `deploy-` and the full
+  commit id as git prints it, 40 hex characters or 64 in a SHA-256
+  repository (`Workshop.Releases.deploy_sha/1`), is a deploy's: on the people's wire it is `deploy: true`, and once approved
   its `live_in` is the version of the first release recorded with that
   commit (null until then). Its stamp reads "Shipping · approved by
   <name>" until that release lands, then "Live in <version> · approved
