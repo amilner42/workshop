@@ -2239,7 +2239,7 @@ previewWords model preview =
                             "Ship card · waiting"
 
                         Just "approved" ->
-                            "Shipped"
+                            "Approved"
 
                         Just "declined" ->
                             "Held"
@@ -2695,7 +2695,11 @@ buttons (busy while the answer is on its way; a second tap does nothing;
 every owner has them, and the first tap answers for all), a member's
 "Waiting for <the owner's name>" (`Config.ownerName`, given only while
 there is exactly one owner; else "Waiting for an owner"), and once
-answered the stamp: who answered, and when.
+answered the stamp: who answered, and when ("Approved by", "Held by").
+Approved is not shipped: a deploy's card (the server's `deploy`) says
+"Shipping…" beside the stamp until a release of its commit is recorded,
+then "Live in <version>", a link to the releases. One line in every state,
+so the card does not move.
 -}
 cardView : Model -> Message -> Html Msg
 cardView model m =
@@ -2767,32 +2771,54 @@ cardView model m =
                             ]
 
                         state ->
-                            [ Html.p [ class "ws-stamp", classList [ ( "is-held", state == "declined" ) ] ]
+                            let
+                                approved =
+                                    state == "approved"
+                            in
+                            [ Html.p [ class "ws-stamp", classList [ ( "is-held", not approved ) ] ]
                                 [ Icon.icon
-                                    (if state == "approved" then
+                                    (if approved then
                                         "check-circle"
 
                                      else
                                         "pause-circle"
                                     )
                                     Icon.S20
-                                , Html.text
-                                    ((if state == "approved" then
-                                        "Shipped by "
+                                , Html.span [ class "ws-stamp-words" ]
+                                    [ Html.text
+                                        ((if approved then
+                                            "Approved by "
 
-                                      else
-                                        "Held by "
-                                     )
-                                        ++ Maybe.withDefault "an owner" card.answeredBy
-                                        ++ (case card.answeredAt of
-                                                Just at ->
-                                                    " · " ++ clock model.zone at
+                                          else
+                                            "Held by "
+                                         )
+                                            ++ Maybe.withDefault "an owner" card.answeredBy
+                                            ++ (case card.answeredAt of
+                                                    Just at ->
+                                                        " · " ++ clock model.zone at
 
-                                                Nothing ->
-                                                    ""
-                                           )
-                                    )
+                                                    Nothing ->
+                                                        ""
+                                               )
+                                        )
+                                    ]
                                 ]
+                            , if approved && card.deploy then
+                                -- A deploy's card: approved is not shipped. It
+                                -- ships until a release of its commit is
+                                -- recorded (the server's `live_in`, pushed
+                                -- again on the channel's `card` event).
+                                case card.liveIn of
+                                    Just version ->
+                                        Html.a [ class "ws-card-progress is-live", A.href (pathTo model Route.Releases) ]
+                                            [ Icon.icon "rocket-launch" Icon.S16, Html.text ("Live in " ++ version) ]
+
+                                    Nothing ->
+                                        Html.p [ class "ws-card-progress is-shipping" ]
+                                            [ Html.span [ class "ws-card-spin", A.attribute "aria-hidden" "true" ] [], Html.text "Shipping…" ]
+
+                              else
+                                Html.text ""
                             ]
                     )
                 ]

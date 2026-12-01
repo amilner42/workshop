@@ -13,7 +13,7 @@ import Json.Encode as E
 import Test exposing (Test, describe, test)
 import Test.Html.Event as Event
 import Test.Html.Query as Query
-import Test.Html.Selector exposing (class, id, tag, text)
+import Test.Html.Selector exposing (attribute, class, id, tag, text)
 import Time
 import Workshop.Api as W exposing (Author(..), Message)
 import Workshop.Camera as Camera
@@ -79,11 +79,32 @@ card state =
     , author = Agent
     , body = "Two fixes."
     , replies = []
-    , card = Just { title = "Ship v538", ref = "deploy-v538", state = state, answeredBy = Just "Sam", answeredAt = Just 5000, withdrawnAt = Just 6000 }
+    , card = Just { title = "Ship v538", ref = "deploy-v538", state = state, answeredBy = Just "Sam", answeredAt = Just 5000, withdrawnAt = Just 6000, deploy = False, liveIn = Nothing }
     , images = []
     , at = 9000
     , clientRef = Nothing
     }
+
+
+deployRef : String
+deployRef =
+    "deploy-" ++ String.repeat 20 "a1"
+
+
+{-| An approved deploy's card, live in a version or not yet.
+-}
+deployCard : Maybe String -> Message
+deployCard =
+    deployCardIn "approved"
+
+
+deployCardIn : String -> Maybe String -> Message
+deployCardIn state liveIn =
+    let
+        base =
+            card state
+    in
+    { base | card = Maybe.map (\c -> { c | ref = deployRef, deploy = True, liveIn = liveIn }) base.card }
 
 
 opened : String -> List Message -> Page.Model
@@ -517,9 +538,63 @@ suite =
                         |> Query.fromHtml
                         |> Query.find [ id "ws-card-9" ]
                         |> Expect.all
-                            [ Query.has [ class "ws-stamp", text "Shipped by Sam" ]
+                            [ Query.has [ class "ws-stamp", text "Approved by Sam" ]
                             , Query.findAll [ tag "button" ] >> Query.count (Expect.equal 0)
+                            , Query.hasNot [ text "Shipped" ]
+                            , Query.hasNot [ class "ws-card-progress" ]
                             ]
+            , test "a deploy's card, approved, is shipping, not shipped" <|
+                \_ ->
+                    Page.view (opened "member" [ deployCard Nothing ])
+                        |> Query.fromHtml
+                        |> Query.find [ id "ws-card-9" ]
+                        |> Expect.all
+                            [ Query.has [ class "ws-stamp", text "Approved by Sam" ]
+                            , Query.find [ class "ws-card-progress" ] >> Query.has [ class "is-shipping", text "Shipping…" ]
+                            , Query.hasNot [ text "Live in" ]
+                            ]
+            , test "a deploy's card whose release is recorded is live in that version, a link to the releases" <|
+                \_ ->
+                    Page.view (opened "owner" [ deployCard (Just "v553") ])
+                        |> Query.fromHtml
+                        |> Query.find [ id "ws-card-9" ]
+                        |> Expect.all
+                            [ Query.has [ class "ws-stamp", text "Approved by Sam" ]
+                            , Query.find [ class "ws-card-progress" ] >> Query.has [ class "is-live", text "Live in v553", attribute (Html.Attributes.href "/workshop/releases") ]
+                            , Query.hasNot [ text "Shipping…" ]
+                            ]
+            , test "a held deploy card is held: never shipping" <|
+                \_ ->
+                    Page.view (opened "owner" [ deployCardIn "declined" Nothing ])
+                        |> Query.fromHtml
+                        |> Query.find [ id "ws-card-9" ]
+                        |> Expect.all
+                            [ Query.has [ class "ws-stamp", text "Held by Sam" ]
+                            , Query.hasNot [ class "ws-card-progress" ]
+                            ]
+            , test "the release pushed on the channel turns the open card live at once" <|
+                \_ ->
+                    let
+                        wentLive =
+                            E.object
+                                [ ( "id", E.int 9 )
+                                , ( "thread_id", E.int 7 )
+                                , ( "kind", E.string "approval" )
+                                , ( "author", E.object [ ( "kind", E.string "agent" ) ] )
+                                , ( "body", E.string "Two fixes." )
+                                , ( "replies", E.list E.string [] )
+                                , ( "card", E.object [ ( "title", E.string "Ship v553" ), ( "ref", E.string deployRef ), ( "state", E.string "approved" ), ( "answered_by", E.string "Sam" ), ( "answered_at_ms", E.int 5000 ), ( "withdrawn_at_ms", E.null ), ( "deploy", E.bool True ), ( "live_in", E.string "v553" ) ] )
+                                , ( "images", E.list E.string [] )
+                                , ( "at_ms", E.int 9000 )
+                                ]
+                    in
+                    opened "owner" [ deployCard Nothing ]
+                        |> step (incoming "card" wentLive)
+                        |> Page.view
+                        |> Query.fromHtml
+                        |> Query.find [ id "ws-card-9", class "ws-card" ]
+                        |> Query.find [ class "ws-card-progress" ]
+                        |> Query.has [ class "is-live", text "Live in v553" ]
             , test "withdrawn, it is greyed with its stamp and has no buttons, for the owner too" <|
                 \_ ->
                     Page.view (opened "owner" [ card "withdrawn" ])
@@ -728,7 +803,7 @@ suite =
                         , \_ -> words (with { base | agent = True, authorId = Nothing, name = "Agent" }) |> Query.has [ text "Agent: Bigger, please" ]
                         , \_ -> words (with { base | text = "", images = 1 }) |> Query.has [ text "Charlie: Photo" ]
                         , \_ -> words (with { base | card = Just "pending" }) |> Query.has [ text "Ship card · waiting" ]
-                        , \_ -> words (with { base | card = Just "approved" }) |> Query.has [ text "Shipped" ]
+                        , \_ -> words (with { base | card = Just "approved" }) |> Query.has [ text "Approved" ]
                         , \_ -> words (with { base | card = Just "declined" }) |> Query.has [ text "Held" ]
                         , \_ -> words (with { base | card = Just "withdrawn" }) |> Query.has [ text "Ship card · withdrawn" ]
                         ]

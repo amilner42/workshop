@@ -96,6 +96,16 @@ The page: `docs/client.md`.
   hint to go and run it. An approval is used once: the agent spends it
   (`POST agent/approvals/:id/spend`, `spent_at`, set once) and `approved`
   answers 13 for a spent card from then on.
+- **Approved is not shipped.** A card whose ref is `deploy-` and a full
+  40-character commit in lowercase (`Workshop.Releases.deploy_sha/1`) is a
+  deploy's: on the people's wire it is `deploy: true`, and once approved
+  its `live_in` is the version of the first release recorded with that
+  commit (null until then). Its foot says who approved it and
+  "Shipping…" until that release lands, then "Live in <version>". Writing
+  the release pushes the card again to its thread (`card`), so open
+  pages turn live without a reload. Any other card, once approved, says
+  only who approved it. This is drawn from the cards' and releases' rows;
+  it decides nothing (the agent's check is still `approved` by card id).
 - **Withdrawn.** The agent takes back a card it no longer wants answered
   (`POST agent/approvals/:id/withdraw`, `bin/workshop withdraw`): only a
   pending card (409 otherwise), once (a second call keeps the first
@@ -169,8 +179,8 @@ The decisions are `Workshop.Rules`, `Workshop.Image`, `Workshop.Releases`,
 
 ## Live
 
-- `workshop:<thread id>` pushes `message`, `card` (an answer or a
-  withdrawal), `status` and `thread` (a rename). `workshop:lobby` pushes
+- `workshop:<thread id>` pushes `message`, `card` (an answer, a
+  withdrawal, or a deploy's card gone live with its release), `status` and `thread` (a rename). `workshop:lobby` pushes
   `activity`: one line per message anywhere (`{thread_id, title,
   message_id, at_ms, kind, author_id, preview}`), and per rename
   (`kind: "thread"`), archive, unarchive, status, withdrawal and release
@@ -241,7 +251,7 @@ People, under `path` (default `/papi/workshop`); every answer is
 
 A message on the people's wire is `{id, thread_id, kind, author: {kind,
 id, name, role}, body, replies, card: {title, ref, state, answered_by,
-answered_at_ms, withdrawn_at_ms}, answer_of, images: [{id, url, type,
+answered_at_ms, withdrawn_at_ms, deploy, live_in}, answer_of, images: [{id, url, type,
 size, width, height}], at_ms, client_ref}`. A shortcut is `{label,
 action: send|attach}`. Errors are `{ok: false, error: {code, message,
 retry_after_s?}}` with 404, 409, 415, 422, 429 or 400.
@@ -345,4 +355,6 @@ when unknown). The newest entry is `live: true` when they match;
 `unrecorded` says the running build has no entry (a deploy not written up
 yet, or a rollback). Per node: during a rolling deploy two machines can
 answer differently for a minute. A new entry is said on the lobby
-(`{kind: "release", version}`).
+(`{kind: "release", version}`), and the approved card whose ref is
+`deploy-<its sha>` is pushed again to its thread, now `live_in` that
+version (a later release of the same commit keeps the first).

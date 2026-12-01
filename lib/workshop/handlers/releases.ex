@@ -15,7 +15,7 @@ defmodule Workshop.Handlers.Releases do
 
   import Workshop.Json, only: [object: 1, ok: 1, invalid: 1]
 
-  alias Workshop.{Releases, Rules}
+  alias Workshop.{Releases, Rules, Wire}
 
   @store Application.compile_env(:workshop, :store, Workshop.Store)
 
@@ -81,7 +81,8 @@ defmodule Workshop.Handlers.Releases do
   `POST <path>/agent/releases {version, sha, text, thread_ids?,
   shipped_at?}`: write the deploy's entry, or replace the one with that
   version (a correction). Every open Workshop hears it (the lobby's
-  `release`). `{release, live}`.
+  `release`), and the approved card whose ref is `deploy-<sha>` is pushed
+  again to its thread (`card`), now live in this version. `{release, live}`.
   """
   def post_json(body, now_ms) do
     with {:ok, {version, sha, text, thread_ids, shipped_at}} <- decode(body),
@@ -102,6 +103,13 @@ defmodule Workshop.Handlers.Releases do
         })
 
       @store.announce({:lobby, object([{"kind", "release"}, {"version", written.version}])})
+
+      # The deploy's card, approved and shipping until now, reads live in
+      # every open thread at once (the channel's `card` event).
+      for card <- @store.deploy_cards(written.sha) do
+        @store.announce({:thread, card.thread_id, "card", Wire.message_json(card, nil)})
+      end
+
       newest = @store.releases(nil, 1) |> List.first()
       live = Releases.live(newest, Releases.build(@store.build_sha()))
       live? = live.matches and newest != nil and newest.id == written.id

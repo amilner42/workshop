@@ -308,7 +308,11 @@ defmodule Workshop.Store do
   (extract(epoch from m.answered_at) * 1000)::bigint, m.answer_of,
   (extract(epoch from m.inserted_at) * 1000)::bigint, m.answered_by::text, m.answered_role,
   (extract(epoch from m.spent_at) * 1000)::bigint,
-  (extract(epoch from m.withdrawn_at) * 1000)::bigint
+  (extract(epoch from m.withdrawn_at) * 1000)::bigint,
+  (SELECT r.version FROM workshop_releases r
+    WHERE m.approval_state = 'approved' AND m.approval_ref LIKE 'deploy-%'
+      AND r.sha = substr(m.approval_ref, 8)
+    ORDER BY r.number LIMIT 1)
   """
 
   @doc "A thread's messages before `before` (0: the newest), at most `limit`, oldest first."
@@ -344,6 +348,20 @@ defmodule Workshop.Store do
       "SELECT #{@message_cols} FROM workshop_messages m WHERE m.id > $1 AND m.author_kind = 'user' " <>
         "ORDER BY m.id LIMIT $2",
       [cursor, limit]
+    ).rows
+    |> hydrate()
+  end
+
+  @doc """
+  The approved cards whose ref is `deploy-<sha>` (a ref is one card's, so
+  at most one), read as `message/1` reads them: the cards a release of
+  that commit makes live.
+  """
+  def deploy_cards(sha) do
+    query!(
+      "SELECT #{@message_cols} FROM workshop_messages m WHERE m.kind = 'approval' " <>
+        "AND m.approval_state = 'approved' AND m.approval_ref = $1",
+      ["deploy-" <> sha]
     ).rows
     |> hydrate()
   end
@@ -432,7 +450,8 @@ defmodule Workshop.Store do
          answered_by_id,
          answered_role,
          spent_ms,
-         withdrawn_ms
+         withdrawn_ms,
+         live_in
        ]) do
     %{
       id: id,
@@ -454,7 +473,8 @@ defmodule Workshop.Store do
             answered_by_id: answered_by_id,
             answered_role: answered_role,
             spent_ms: spent_ms,
-            withdrawn_ms: withdrawn_ms
+            withdrawn_ms: withdrawn_ms,
+            live_in: live_in
           },
       answer_of_id: answer_of,
       inserted_ms: inserted_ms

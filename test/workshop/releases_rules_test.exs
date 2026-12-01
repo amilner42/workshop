@@ -202,6 +202,12 @@ defmodule Workshop.ReleasesRulesTest do
       }
     end)
 
+    # The deploy's card, if any, is read again to be pushed live.
+    TestStore.stub(:deploy_cards, fn sha ->
+      send(test, {:deploy_cards, sha})
+      []
+    end)
+
     TestStore.stub(:announce, fn said ->
       send(test, {:said, Workshop.Json.plain(elem(said, 1))})
     end)
@@ -233,6 +239,7 @@ defmodule Workshop.ReleasesRulesTest do
 
     assert answer =~ ~s("live":true)
     assert_received {:said, %{"kind" => "release", "version" => "v553"}}
+    assert_received {:deploy_cards, @sha}
   end
 
   test "a refused draft writes nothing" do

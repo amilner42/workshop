@@ -240,6 +240,19 @@ defmodule Workshop.Releases do
 
   def parse_time(_), do: :error
 
+  @doc """
+  The commit a card's ref names when the card is a deploy's: `deploy-`
+  and the full 40-character commit in lowercase, as git prints it (the
+  ref `bin/workshop approval` is given for a deploy). nil for any other
+  ref. A deploy card reads as shipping once approved, and as live once a
+  release with that commit is recorded.
+  """
+  def deploy_sha("deploy-" <> sha) do
+    if Text.length(sha) == 40 and all_in?(sha, "0123456789abcdef"), do: sha
+  end
+
+  def deploy_sha(_ref), do: nil
+
   @doc "The running build's commit as a node reports it: a full sha, else nil."
   def build(raw) do
     case check_sha(raw) do

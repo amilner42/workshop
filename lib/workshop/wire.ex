@@ -116,7 +116,9 @@ defmodule Workshop.Wire do
       {"state", card.state},
       {"answered_by", card.answered_by_name},
       {"answered_at_ms", card.answered_ms},
-      {"withdrawn_at_ms", card.withdrawn_ms}
+      {"withdrawn_at_ms", card.withdrawn_ms},
+      {"deploy", Workshop.Releases.deploy_sha(card.ref) != nil},
+      {"live_in", Map.get(card, :live_in)}
     ])
   end
 
