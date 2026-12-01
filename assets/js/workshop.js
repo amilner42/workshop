@@ -5,6 +5,12 @@
 // port, plus the thread pane's scrolling and the visual viewport (so the
 // composer rides above an iPhone's keyboard).
 //
+// The bell in the host's bar (`Workshop.Bell`) listens to the same lobby
+// on the same socket (`workshopBell` true/false; its lines come back on
+// `workshopBellIn`, with the reader's own `read`), so a host that draws it
+// keeps the lobby joined on every page; the socket closes only when
+// neither the page nor the bell wants it.
+//
 // Joining is the server's decision: a browser without a role is refused
 // as an unknown topic, and nothing here retries a refusal.
 //
@@ -55,12 +61,6 @@ export const installWorkshop = (app, csrfToken, opts = {}) => {
   markPointer();
   coarse?.addEventListener?.("change", markPointer);
 
-  const relay = (channel, events) => {
-    for (const name of events) {
-      channel.on(name, (payload) => send({ type: name, payload }));
-    }
-  };
-
   let warned = false;
   const ensureSocket = () => {
     if (socket) return true;
@@ -76,9 +76,9 @@ export const installWorkshop = (app, csrfToken, opts = {}) => {
     return true;
   };
 
-  const joinOnce = (topic, events, onJoined) => {
+  const joinOnce = (topic, events, onJoined, to = send) => {
     const channel = socket.channel(topic, {});
-    relay(channel, events);
+    for (const name of events) channel.on(name, (payload) => to({ type: name, payload }));
     channel
       .join()
       .receive("ok", () => onJoined && onJoined())
@@ -86,9 +86,45 @@ export const installWorkshop = (app, csrfToken, opts = {}) => {
     return channel;
   };
 
+  // The lobby, one join for the page and the bell: the page hears
+  // `activity` while it is up, the bell `activity`, `read` and every
+  // (re)join while it is drawn.
+  let pageUp = false;
+  let bellUp = false;
+  const sendBell = (message) => app.ports.workshopBellIn?.send(message);
+  const ensureLobby = () => {
+    if (lobby) return;
+    lobby = joinOnce(
+      "workshop:lobby",
+      ["activity", "read"],
+      () => bellUp && sendBell({ type: "joined", payload: {} }),
+      (message) => {
+        if (pageUp && message.type === "activity") send(message);
+        if (bellUp) sendBell(message);
+      },
+    );
+  };
+  const closeIfIdle = () => {
+    if (pageUp || bellUp) return;
+    if (lobby) lobby.leave();
+    lobby = null;
+    if (socket) socket.disconnect();
+    socket = null;
+  };
+
+  app.ports.workshopBell?.subscribe((on) => {
+    bellUp = !!on;
+    if (bellUp) {
+      if (ensureSocket()) ensureLobby();
+    } else {
+      closeIfIdle();
+    }
+  });
+
   app.ports.workshopOpen.subscribe(({ thread: id }) => {
     if (!ensureSocket()) return;
-    if (!lobby) lobby = joinOnce("workshop:lobby", ["activity"]);
+    pageUp = true;
+    ensureLobby();
     if (id === threadId && thread) return;
     if (thread) thread.leave();
     thread = null;
@@ -104,12 +140,10 @@ export const installWorkshop = (app, csrfToken, opts = {}) => {
 
   app.ports.workshopClose?.subscribe(() => {
     if (thread) thread.leave();
-    if (lobby) lobby.leave();
     thread = null;
-    lobby = null;
     threadId = 0;
-    if (socket) socket.disconnect();
-    socket = null;
+    pageUp = false;
+    closeIfIdle();
   });
 
   // ---- The thread pane's scroll ----

@@ -5,7 +5,9 @@ defmodule Workshop.Channel do
   withdrawals (`card`), the agent's status (`status`) and a rename
   (`thread`); `workshop:lobby` pushes `activity`, one line per message
   anywhere (and per archive, unarchive, status, withdrawal and release),
-  for the list's unread counts and order. Everything is broadcast through
+  for the list's unread counts and order, and to the reader's own lobby
+  channels alone `read` (`{thread_ids}`: their read marks moved, in any
+  tab; `workshop_reader:<user id>` on the PubSub), for the bell. Everything is broadcast through
   the PubSub, so every machine's subscribers hear it; the channel keeps no
   state of its own.
 
@@ -41,6 +43,12 @@ defmodule Workshop.Channel do
     case People.join(reader, topic) do
       {:ok, _role} ->
         Phoenix.PubSub.subscribe(Workshop.Config.pubsub(), "workshop_role:" <> reader)
+
+        # The lobby also carries what is this reader's alone (`read`: their
+        # marks moved, in any tab), for the bell.
+        if topic == "lobby",
+          do: Phoenix.PubSub.subscribe(Workshop.Config.pubsub(), "workshop_reader:" <> reader)
+
         Process.send_after(self(), :recheck, @recheck_ms)
 
         {:ok,
@@ -70,6 +78,15 @@ defmodule Workshop.Channel do
   def handle_info(:recheck, socket) do
     if still_in?(socket) do
       Process.send_after(self(), :recheck, @recheck_ms)
+      {:noreply, socket}
+    else
+      {:stop, :normal, socket}
+    end
+  end
+
+  def handle_info({:workshop_reader, event, payload}, socket) do
+    if still_in?(socket) do
+      push(socket, event, payload)
       {:noreply, socket}
     else
       {:stop, :normal, socket}

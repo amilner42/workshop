@@ -185,8 +185,12 @@ The decisions are `Workshop.Rules`, `Workshop.Image`, `Workshop.Releases`,
   `activity`: one line per message anywhere (`{thread_id, title,
   message_id, at_ms, kind, author_id, preview}`), and per rename
   (`kind: "thread"`), archive, unarchive, status, withdrawal and release
-  (`{kind: "release", version}`). All through the PubSub, so every machine
-  hears them. There is no per-node state.
+  (`{kind: "release", version}`). A reader's own lobby channels (every
+  tab of theirs, and nobody else's) also hear `read` (`{thread_ids}`)
+  when their read marks move (`POST threads/:id/read`, `POST bell/read`;
+  `workshop_reader:<user id>` on the PubSub), so each bell asks its count
+  again. All through the PubSub, so every machine hears them. There is
+  no per-node state.
 - The channel asks the rule again every minute, before every push, and at
   once when the account's role changes (`workshop_role:<id>` on the
   PubSub); one that no longer holds leaves.
@@ -226,8 +230,15 @@ title under it, the path `<page_path>/t/<id>`. For every owner a thread
 whose newest agent message is a waiting card stays even once archived.
 Unread counts and read marks are each reader's own: one owner reading a
 thread does not quiet it for another.
-`Workshop.me/1` returns `%{role, unread}` for the host's `/me`. The host
-renders its own bell.
+`Workshop.me/1` returns `%{role, unread}` for the host's `/me`.
+
+The library draws the bell too (`Workshop.Bell` in the client half,
+docs/client.md "The bell"), on two people's doors: `GET bell` (the
+entries, twenty a page, and the count) and `POST bell/read` (what the
+panel showed, each thread read up to its `at_ms`, so news landing after it
+still rings). It is live through the lobby: any message, card, archive or
+rename, and the reader's own `read`, make it ask the count again. A host
+may still draw its own from `Workshop.Bell.notes/3`.
 
 ## The API
 
@@ -249,6 +260,8 @@ People, under `path` (default `/papi/workshop`); every answer is
 | `POST /messages/:id/answer` | `{answer: approve\|decline}`: an owner only (any owner); once, whoever answers (409 after, for every owner); a withdrawn card is 409 "That card was withdrawn." `{card}` |
 | `GET /files/:id` | an image |
 | `GET /releases?before=` | `{live, releases, more}` |
+| `GET /bell?before=` | `{unread, items, more}`: the bell's entries, newest first, twenty a page, each older than `before` (epoch ms, compared as each entry's `latest_ms`; a `before` that is not a bounded whole number: no items). An item is `{kind: "workshop", subject, line, sub, path, latest_ms, unread, card}` (`subject` the thread id; `card`: a card still waiting, "The agent asks to ship") |
+| `POST /bell/read` | `{items: [{subject, at_ms}]}` (at most 50; `kind` may ride along): each thread read up to its newest message at or before `at_ms`; one act. `{unread}` |
 
 A message on the people's wire is `{id, thread_id, kind, author: {kind,
 id, name, role}, body, replies, card: {title, ref, state, answered_by,

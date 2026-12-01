@@ -24,10 +24,11 @@ tooltips. The library never imports a host module.
 | `elm/src/Workshop/Viewer.elm` | the image viewer's view and its rules |
 | `elm/src/Workshop/Camera.elm` | the optional camera for the host's bar (a port module) |
 | `elm/src/Workshop/Menu.elm` | what the host's menu row needs: the membership decoder and the unread dot |
+| `elm/src/Workshop/Bell.elm` | the bell for the host's bar: the count, the panel, live (a port module) |
 | `elm/src/Workshop/Icon.elm`, `Time.elm` | icons (drawn by the CSS) and time words |
 | `elm/harness/Main.elm` | a minimal host: typechecks the library and is the embedding example |
 | `elm/tests/` | the Elm tests |
-| `assets/js/workshop.js` | `installWorkshop`: the socket, the scroll, the keyboard; re-exports `installWorkshopCamera` |
+| `assets/js/workshop.js` | `installWorkshop`: the socket (the page's and the bell's), the scroll, the keyboard; re-exports `installWorkshopCamera` |
 | `assets/js/workshop_viewer.js` | the `<workshop-zoom>` element (zoom, pan, swipe) and the viewer's history entry |
 | `assets/js/workshop_camera.js`, `workshop_camera_size.js` | the composer's paste and the camera's clipboard read |
 | `assets/css/workshop.css` | every rule the page draws with, on semantic tokens |
@@ -166,15 +167,59 @@ into `NotFound`. A 404 from the releases is not one: it is drawn as
 **Height.** The page fills the visual viewport under the host's chrome:
 set `--workshop-offset` to the height of what the host draws above it.
 
-### The menu row and the bell
+### The menu row
 
-The host draws its own menu row into the Workshop and its own bell.
-`Workshop.Menu` has what they need: `Menu.decoder` reads
-`{"role": "owner" | "member", "unread": N}` (the server half's shape, which
-the host adds to its own "who am I" answer for a role-holder only), and
-`Menu.dot membership` is the row's unread dot (it keeps its room; lit
-while `unread > 0`). A bell entry for the Workshop links to
-`Route.toPath base (Route.Thread id)`.
+The host draws its own menu row into the Workshop. `Workshop.Menu` has
+what it needs: `Menu.decoder` reads `{"role": "owner" | "member",
+"unread": N}` (the server half's shape, which the host adds to its own
+"who am I" answer for a role-holder only), and `Menu.dot membership` is
+the row's unread dot (it keeps its room; lit while `unread > 0`). With the
+bell up, give the dot the bell's live count:
+`Menu.dot { membership | unread = Bell.unread bell }`.
+
+### The bell
+
+A bell for the host's bar, a role-holder's alone, so the reader sees at
+once that the agent answered, wherever they are. A bare bell in one 44px
+slot; a red count over its top right while threads have news from the
+agent they have not read ("9+" past nine); pressed, a panel floating under
+the bar: the threads where the agent wrote, newest first, the unread ones
+under NEW (tinted, bold, a red dot), the rest under EARLIER, twenty at a
+time ("Older"), "No new activity" when there are none. A row says "The
+agent wrote" or, for a card still waiting, "The agent asks to ship", then
+when and the thread's title, and is a plain link to
+`<pageBase>/t/<id>`. A tap beside the panel or Escape closes it.
+
+What the panel shows is read as it arrives, each thread up to its own
+newest moment (`POST bell/read`), which clears the count; news landing
+while it is open still rings. Opening a thread on the page reads it too.
+It is live without polling: it shares the page's lobby on the host's
+socket and asks the count again (`GET bell`) on any message, card,
+archive or rename, on the reader's own `read` (any tab), after a
+reconnect, and when the tab comes back on screen.
+
+```elm
+-- only for a role-holder (and never while an operator views another account)
+( bell, cmd ) = Bell.init config membership.unread   -- the count the host's "who am I" gave
+Bell.view bell              -- in the bar; nothing in the bar moves
+Bell.subscriptions bell     -- the lobby's lines, Escape, the tab coming back
+Bell.update msg bell        -- ( Bell.Model, Cmd Bell.Msg )
+Bell.close bell             -- on every address change (an entry was followed)
+Bell.withConfig config bell -- a newer CSRF token
+Bell.leave                  -- the reader no longer holds a role (signed out): stop listening
+Bell.unread bell            -- the live count, for the menu row's dot
+```
+
+It never navigates: its rows are links the host's `onUrlRequest` pushes.
+For anybody without a role the server answers its doors 404 and refuses
+its lobby join, so draw nothing for them.
+
+The panel and the clear layer under it are fixed (`.ws-bell-panel`,
+`.ws-bell-scrim`, z-index 60 and 59), so the bar's own stacking must let
+them float over the page (no `transform` or `filter` on an ancestor).
+Set `--ws-bell-ground` to the bar's ground (the count's ring) and
+`--ws-bell-top` to where the panel starts (by default
+`--workshop-offset` plus 8px).
 
 ### The camera (optional)
 
@@ -205,6 +250,8 @@ must not declare ports with these names.**
 | `workshopViewer : String -> Cmd msg` | Elm to JS: the viewer's history entry, `open`, `close`, `forget` | `Workshop.Page` |
 | `workshopIn : (Value -> msg) -> Sub msg` | JS to Elm: `{type, payload}` for channel events, `joined`, `scrolled`, `pasted`, `viewer-back`, `connection` | `Workshop.Page` |
 | `workshopCameraAnswer : (Value -> msg) -> Sub msg` | JS to Elm: the clipboard read's answer | `Workshop.Camera` |
+| `workshopBell : Bool -> Cmd msg` | Elm to JS: the bell listens to the lobby (`True`) or stops | `Workshop.Bell` |
+| `workshopBellIn : (Value -> msg) -> Sub msg` | JS to Elm: the lobby's `activity` and `read`, and `joined` after each (re)join | `Workshop.Bell` |
 
 ## JavaScript
 
@@ -287,15 +334,16 @@ tokens must honour `[data-scheme="dark"]` (`color-scheme: dark`, and
 | `--fg-on-inverse` | text on `--surface-inverse` | `#ffffff` | `#141a2c` |
 | `--fg-on-primary` | text on `--surface-primary` | `#ffffff` | `#23243a` |
 | `--fg-on-notice` | text on `--notice` | `#23243a` | `#23243a` |
+| `--fg-on-danger` | the bell's count's figures, on `--danger` | `#ffffff` | `#ffffff` |
 | `--fg-error` | a failed send's words, the composer's notice | `#e3453b` | `#ff8f84` |
 | `--border` | hairlines | `rgba(24,32,64,.14)` | `rgba(255,255,255,.08)` |
 | `--border-strong` | a focused field, an owner's chip, the live release | `rgba(24,32,64,.25)` | `rgba(255,255,255,.16)` |
 | `--border-bold` | the Ship it button's and the Needs you tag's edge | `#23243a` | `#9aa0b9` |
 | `--focus-ring` | keyboard focus | `#2f5fd0` | `#8fb0ff` |
 | `--accent` | the agent: its avatar and chip, Ship it, Send when ready, Needs you | `#ffd93d` | `#ffd93d` |
-| `--link` | links, others' names | `#2a56c2` | `#8fb0ff` |
+| `--link` | links, others' names; an unread bell row's faint tint (6%) | `#2a56c2` | `#8fb0ff` |
 | `--notice` | the menu row's unread dot | `#dcaa52` | `#dcaa52` |
-| `--danger` | a failed send's ring | `#e3453b` | `#e3453b` |
+| `--danger` | a failed send's ring; the bell's count and its rows' unread dot | `#e3453b` | `#e3453b` |
 | `--warning` | the status dot while gating or deploying | `#d9a100` | `#d9a100` |
 | `--success-fg` | an approved card's stamp, its "Live in", the LIVE chip (text) | `#1f7a45` | `#7ad9a2` |
 | `--success-soft` | the same, their ground | `#e4f4e9` | `rgba(122,217,162,.12)` |
@@ -306,7 +354,7 @@ tokens must honour `[data-scheme="dark"]` (`color-scheme: dark`, and
 | `--elev-card` | a ship card, the live release | soft drop shadow | darker |
 | `--elev-pop` | the new-messages pill, the viewer's arrows | | |
 | `--elev-raised` | the Ship it button | | |
-| `--elev-float` | the camera's hint | | |
+| `--elev-float` | the camera's hint, the bell's panel | | |
 | `--family-text` | the text face | system sans | |
 | `--family-pixel` | the AGENT, SHIP and LIVE chips (8 to 9px capitals) | a pixel face, or monospace | |
 | `--fs-xs`, `--fs-sm`, `--fs-body`, `--fs-md`, `--fs-xl` | type sizes | 11, 12, 13, 14, 17px | |
@@ -317,14 +365,17 @@ tokens must honour `[data-scheme="dark"]` (`color-scheme: dark`, and
 Two more are set for you: `--ws-vh` (the visual viewport's height, by
 `workshop.js`) and the `--ws-*` aliases at the top of `workshop.css`
 (override one there to retint a single part, e.g. `--ws-mine` for your own
-bubbles).
+bubbles), among them the bell's `--ws-bell-ground` (the count's ring: the
+bar's ground, `--surface-page` by default) and `--ws-bell-top` (the
+panel's top).
 
 ### Phone first
 
 Carried over unchanged from the reference: fixed heights for the head, the
 status line, the chip row and the composer; badges and the menu dot keep
 their room; every image box is reserved from its stored size before a byte
-loads; the pill, the viewer, the camera's hint and the drop veil float.
+loads; the pill, the viewer, the camera's hint, the drop veil and the
+bell's panel float; the bell's count sits over its icon.
 Nothing moves when a control changes. Check a host's integration at 390
 and 320 wide in portrait and 844x390 in landscape.
 
@@ -340,7 +391,8 @@ library ships none, and works without one (every control is labelled).
 The JS finds the page by these ids and classes, which the Elm draws:
 `#ws-log` (the thread's scroller), `#ws-input` (the composer), `.ws`
 (the page), `#nav-camera` (the camera), `ws-thumb-<id>` (a thumbnail, for
-focus), and `<workshop-zoom>` (the viewer's stage). Keep them out of the
+focus), and `<workshop-zoom>` (the viewer's stage). The bell draws
+`#ws-bell`, `#ws-bell-count`, `#ws-bell-panel` and `#ws-bell-*` inside it. Keep them out of the
 host's own markup.
 
 ## What the client asks the server
@@ -356,9 +408,11 @@ request with `x-csrf-token`:
 | `POST threads/:id/read`, `/title`, `/archive`, `/unarchive` | |
 | `POST messages/:id/answer` | `{answer: approve \| decline}` (any owner; the first answer stands) |
 | `GET releases?before=` | the releases |
+| `GET bell?before=` | the bell's entries and count |
+| `POST bell/read` | `{items: [{kind, subject, at_ms}]}`: what the bell's panel showed, read |
 
-The socket joins `workshop:lobby` (`activity`) and `workshop:<id>`
-(`message`, `card`, `status`, `thread`). Images are fetched by the `url`
+The socket joins `workshop:lobby` (`activity`, and the reader's own
+`read`) and `workshop:<id>` (`message`, `card`, `status`, `thread`). Images are fetched by the `url`
 each message carries.
 
 ## Checks

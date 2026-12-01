@@ -703,6 +703,18 @@ defmodule Workshop.Store do
     :ok
   end
 
+  # One reader's own lobby channels only (`workshop_reader:<user id>`):
+  # what is that reader's alone, such as their read marks moving.
+  def announce({:reader, user_id, event, payload}) do
+    Phoenix.PubSub.broadcast(
+      Config.pubsub(),
+      "workshop_reader:" <> user_id,
+      {:workshop_reader, event, Workshop.Json.plain(payload)}
+    )
+
+    :ok
+  end
+
   def subscribe_inbox do
     Phoenix.PubSub.subscribe(Config.pubsub(), @inbox_topic)
     :ok
@@ -749,7 +761,8 @@ defmodule Workshop.Store do
   @doc """
   The bell's entries: threads whose newest agent message (text or card) is
   after the reader's mark, newest first, older than `before_ms` (0: now;
-  clamped by `Workshop.Bell`), at most `limit`. Nothing for an account with
+  clamped by `Workshop.Bell`; compared as the `latest_ms` each entry
+  carries, so a page's last entry is never on the next), at most `limit`. Nothing for an account with
   no role. `approval` is true only for a card still waiting.
   """
   def bell_notes(user_id, before_ms, limit) do
@@ -758,7 +771,7 @@ defmodule Workshop.Store do
         "newest.kind = 'approval' AND newest.approval_state IS NOT DISTINCT FROM 'pending', " <>
         "newest.id > coalesce(r.last_read_message_id, 0) " <>
         @bell_news <>
-        " AND ($2::bigint = 0 OR newest.inserted_at < (to_timestamp($2::bigint::double precision / 1000) AT TIME ZONE 'UTC')) " <>
+        " AND ($2::bigint = 0 OR (extract(epoch from newest.inserted_at) * 1000)::bigint < $2::bigint) " <>
         "ORDER BY newest.id DESC LIMIT $3",
       [user_id, before_ms, limit]
     ).rows

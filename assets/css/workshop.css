@@ -649,6 +649,80 @@ html.ws-viewer-open, html.ws-viewer-open body { overflow: hidden; }
 @keyframes ws-camera-hint { from { opacity: 0; translate: 0 -3px; } }
 @media (prefers-reduced-motion: reduce) { .ws-camera-hint { animation: none; } }
 
+/* ---- The bell in the host's bar (Workshop.Bell) ----
+   A role-holder's alone: a bare bell, no box, in one 44px slot of its own
+   with a faint round tint on hover and press only. Its red count sits over
+   the icon's top right ("9+" past nine), so its coming and going moves
+   nothing. Open, a panel floats under the bar (fixed, so it never pushes
+   anything) and a clear layer under it over the page takes a tap beside
+   it. The panel stops well short of the screen's foot and scrolls inside
+   itself; every entry is one height, read or not. The count's ring is the
+   bar's ground: a host whose bar is not `--surface-page` sets
+   `--ws-bell-ground` (and `--ws-bell-top`, the panel's distance from the
+   top of the viewport, to its bar's height and a little). */
+:root {
+  --ws-bell-ground: var(--surface-page);
+  --ws-bell-top: calc(var(--workshop-offset, 60px) + 8px);
+  --ws-bell-count: var(--danger);
+  --ws-bell-count-fg: var(--fg-on-danger);
+  --ws-bell-new: color-mix(in oklab, var(--link) 6%, transparent);
+  --ws-bell-new-hover: color-mix(in oklab, var(--link) 11%, transparent);
+}
+.ws-bell { position: relative; flex: none; width: 44px; height: 44px; margin: 0 -3px; }
+.ws-bell-btn {
+  position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0;
+  border: 0; border-radius: 999px; background: transparent; color: var(--fg); cursor: pointer;
+  transition: background-color 0.15s;
+}
+.ws-bell-btn:hover, .ws-bell-btn:focus-visible, .ws-bell-btn[aria-expanded="true"] { background: color-mix(in oklab, var(--fg) 7%, transparent); outline: none; }
+.ws-bell-btn:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+.ws-bell-btn:active { background: color-mix(in oklab, var(--fg) 12%, transparent); }
+.ws-bell-count {
+  position: absolute; top: 5px; left: 24px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box;
+  border-radius: 8px; background: var(--ws-bell-count); color: var(--ws-bell-count-fg); box-shadow: 0 0 0 2px var(--ws-bell-ground);
+  font-family: var(--family-text); font-size: 10px; font-weight: 800; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.ws-bell-scrim { position: fixed; inset: 0; z-index: 59; background: transparent; }
+.ws-bell-panel {
+  position: fixed; z-index: 60; top: var(--ws-bell-top); right: 12px; width: min(380px, calc(100vw - 24px));
+  max-height: min(70dvh, 560px, calc(100dvh - var(--ws-bell-top) - 16px)); overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box;
+  background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--round-xl, 14px);
+  box-shadow: var(--elev-float); color: var(--fg); font-family: var(--family-text); text-align: left;
+}
+.ws-bell-group + .ws-bell-group { margin-top: 4px; }
+.ws-bell-eyebrow { margin: 10px 16px 2px; font-size: 10px; font-weight: 800; letter-spacing: 0.08em; color: var(--fg-muted); }
+/* The entries run edge to edge, the header's 16px inset, hairlines
+   between them inside each row's height. */
+.ws-bell-item {
+  box-sizing: border-box; display: flex; align-items: center; gap: 12px; height: 66px; padding: 6px 16px;
+  color: var(--fg); text-decoration: none;
+}
+.ws-bell-item + .ws-bell-item { border-top: 1px solid var(--border); }
+.ws-bell-item:hover, .ws-bell-item:focus-visible { background: var(--surface-hover); outline: none; }
+.ws-bell-item:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }
+/* Unread: a faint tint behind the row as well as the bold line and the
+   dot, so new reads as new at a glance; a background only. */
+.ws-bell-item.is-unread { background: var(--ws-bell-new); }
+.ws-bell-item.is-unread:hover, .ws-bell-item.is-unread:focus-visible { background: var(--ws-bell-new-hover); }
+.ws-bell-av {
+  flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+  background: var(--ws-agent); color: var(--ws-agent-fg);
+}
+.ws-bell-words { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ws-bell-line { font-size: 13.5px; line-height: 18px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-bell-item.is-unread .ws-bell-line { font-weight: 800; }
+.ws-bell-sub { font-size: var(--fs-sm, 12px); line-height: 16px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-bell-unread { flex: none; display: inline-grid; place-items: center; width: 10px; height: 10px; }
+.ws-bell-unread-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ws-bell-count); }
+.ws-bell-quiet { margin: 0; padding: 16px 12px; font-size: 14px; color: var(--fg-muted); text-align: center; min-height: 20px; }
+.ws-bell-older {
+  display: block; margin: 4px auto 6px; height: 32px; padding: 0 14px; border: 0; background: none; color: var(--link);
+  font-family: inherit; font-size: 12px; font-weight: 800; letter-spacing: 0.04em; cursor: pointer;
+}
+.ws-bell-older:disabled { opacity: 0.5; cursor: default; }
+.ws-bell-older:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
 /* ---- Words for a screen reader alone ---- */
 .ws-sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
@@ -672,6 +746,7 @@ html.ws-viewer-open, html.ws-viewer-open body { overflow: hidden; }
 .ws-ico-arrow-top-right-on-square { --ws-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M13.5%206H5.25A2.25%202.25%200%200%200%203%208.25v10.5A2.25%202.25%200%200%200%205.25%2021h10.5A2.25%202.25%200%200%200%2018%2018.75V10.5m-10.5%206L21%203m0%200h-5.25M21%203v5.25%22%2F%3E%3C%2Fsvg%3E"); }
 .ws-ico-arrow-up { --ws-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M4.5%2010.5%2012%203m0%200%207.5%207.5M12%203v18%22%2F%3E%3C%2Fsvg%3E"); }
 .ws-ico-arrow-uturn-left { --ws-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M9%2015%203%209m0%200%206-6M3%209h12a6%206%200%200%201%200%2012h-3%22%2F%3E%3C%2Fsvg%3E"); }
+.ws-ico-bell { --ws-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M14.857%2017.082a23.848%2023.848%200%200%200%205.454-1.31A8.967%208.967%200%200%201%2018%209.75V9A6%206%200%200%200%206%209v.75a8.967%208.967%200%200%201-2.312%206.022c1.733.64%203.56%201.085%205.455%201.31m5.714%200a24.255%2024.255%200%200%201-5.714%200m5.714%200a3%203%200%201%201-5.714%200%22%2F%3E%3C%2Fsvg%3E"); }
 .ws-ico-camera { --ws-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M6.827%206.175A2.31%202.31%200%200%201%205.186%207.23c-.38.054-.757.112-1.134.175C2.999%207.58%202.25%208.507%202.25%209.574V18a2.25%202.25%200%200%200%202.25%202.25h15A2.25%202.25%200%200%200%2021.75%2018V9.574c0-1.067-.75-1.994-1.802-2.169a47.865%2047.865%200%200%200-1.134-.175%202.31%202.31%200%200%201-1.64-1.055l-.822-1.316a2.192%202.192%200%200%200-1.736-1.039%2048.774%2048.774%200%200%200-5.232%200%202.192%202.192%200%200%200-1.736%201.039l-.821%201.316Z%22%2F%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M16.5%2012.75a4.5%204.5%200%201%201-9%200%204.5%204.5%200%200%201%209%200ZM18.75%2010.5h.008v.008h-.008V10.5Z%22%2F%3E%3C%2Fsvg%3E"); }
 .ws-ico-chat-bubble-left-right { --ws-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M20.25%208.511c.884.284%201.5%201.128%201.5%202.097v4.286c0%201.136-.847%202.1-1.98%202.193-.34.027-.68.052-1.02.072v3.091l-3-3c-1.354%200-2.694-.055-4.02-.163a2.115%202.115%200%200%201-.825-.242m9.345-8.334a2.126%202.126%200%200%200-.476-.095%2048.64%2048.64%200%200%200-8.048%200c-1.131.094-1.976%201.057-1.976%202.192v4.286c0%20.837.46%201.58%201.155%201.951m9.345-8.334V6.637c0-1.621-1.152-3.026-2.76-3.235A48.455%2048.455%200%200%200%2011.25%203c-2.115%200-4.198.137-6.24.402-1.608.209-2.76%201.614-2.76%203.235v6.226c0%201.621%201.152%203.026%202.76%203.235.577.075%201.157.14%201.74.194V21l4.155-4.155%22%2F%3E%3C%2Fsvg%3E"); }
 .ws-ico-check-circle { --ws-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M9%2012.75%2011.25%2015%2015%209.75M21%2012a9%209%200%201%201-18%200%209%209%200%200%201%2018%200Z%22%2F%3E%3C%2Fsvg%3E"); }

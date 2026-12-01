@@ -44,6 +44,28 @@ defmodule Workshop.ChannelTest do
     assert tid == thread.id
   end
 
+  test "a reader's own lobby hears their marks move (read), and nobody else's does" do
+    member = account("member")
+    other = account("member")
+    thread = Workshop.Store.create_thread("Marks", member.id)
+    m = text(thread.id, nil, "Built.")
+    assert {:ok, _, _} = join_as(member.id, "workshop:lobby")
+    assert {:ok, _, _} = join_as(member.id, "workshop:#{thread.id}")
+
+    {:ok, _} =
+      Workshop.Handlers.People.read_json(member.id, "#{thread.id}", %{"message_id" => m.id})
+
+    assert_push "read", %{"thread_ids" => [tid]}
+    assert tid == thread.id
+    # Only once: the thread's own channel does not carry it.
+    refute_push "read", _
+
+    {:ok, _} =
+      Workshop.Handlers.People.read_json(other.id, "#{thread.id}", %{"message_id" => m.id})
+
+    refute_push "read", _
+  end
+
   test "a guest, an account with no role, a view and a thread that is not there are unmatched" do
     plain = account(nil)
     member = account("member")

@@ -17,6 +17,8 @@ defmodule Workshop.Web.DoorTest do
   for {method, path} <- [
         {:get, "/papi/workshop"},
         {:post, "/papi/workshop/threads"},
+        {:get, "/papi/workshop/bell"},
+        {:post, "/papi/workshop/bell/read"},
         {:get, "/papi/workshop/agent/inbox"},
         {:post, "/papi/workshop/agent/messages"}
       ] do

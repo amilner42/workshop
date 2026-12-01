@@ -13,6 +13,8 @@ defmodule Workshop.Handlers.People do
       POST   /threads/:id/read       {message_id}
       POST   /messages/:id/answer    {answer: approve|decline}, an owner only
       GET    /files/:id              an image
+      GET    /bell?before=           the bell's entries and its count
+      POST   /bell/read              {items: [{subject, at_ms}]}
 
   Everybody without a role -- a guest, an account with none, and any
   session the host names no reader for -- is answered 404 at every door,
@@ -486,8 +488,10 @@ defmodule Workshop.Handlers.People do
          :ok <- acting(user_id),
          {:ok, thread} <- find_thread(raw_id),
          {:ok, message_id} <- field(body, "message_id", &is_integer/1) do
-      if message_id > 0 and message_id <= thread.last_message_id,
-        do: @store.mark_read(user_id, thread.id, message_id)
+      if message_id > 0 and message_id <= thread.last_message_id do
+        @store.mark_read(user_id, thread.id, message_id)
+        tell_read(user_id, [thread.id])
+      end
 
       {:ok, ok([])}
     end
@@ -588,6 +592,93 @@ defmodule Workshop.Handlers.People do
   def field(_body, _key, _ok?), do: not_a_request()
 
   defp not_a_request, do: {:error, invalid("That is not a request.")}
+
+  # ---------- The bell ----------
+
+  @doc "Entries a page of the bell holds."
+  def bell_page_size, do: 20
+
+  @doc "Entries one `POST /bell/read` may name."
+  def bell_read_most, do: 50
+
+  @doc """
+  `GET /bell?before=`: the bell's entries for the reader (`Workshop.Bell`),
+  newest first, twenty a page, each older than `before` (epoch ms; none:
+  the newest), and how many threads have news: `{unread, items, more}`.
+  An item is `{kind, subject, line, sub, path, latest_ms, unread, card}`.
+  A `before` that is not a bounded whole number names nothing: no items.
+  """
+  def bell_json(reader, before) do
+    with {:ok, _} <- Rules.enter(reader) do
+      items =
+        case before_ms(before) do
+          {:ok, ms} -> Workshop.Bell.notes(reader, ms, bell_page_size() + 1)
+          :error -> []
+        end
+
+      {:ok,
+       ok([
+         {"unread", Workshop.Bell.unread(reader)},
+         {"items", items |> Enum.take(bell_page_size()) |> Enum.map(&bell_item_json/1)},
+         {"more", length(items) > bell_page_size()}
+       ])}
+    end
+  end
+
+  defp before_ms(nil), do: {:ok, 0}
+  defp before_ms(raw), do: Rules.parse_bounded(raw)
+
+  defp bell_item_json(note) do
+    object([
+      {"kind", note.kind},
+      {"subject", note.subject},
+      {"line", note.line},
+      {"sub", note.sub},
+      {"path", note.path},
+      {"latest_ms", note.latest_ms},
+      {"unread", note.unread},
+      {"card", note.card}
+    ])
+  end
+
+  @doc """
+  `POST /bell/read {items: [{subject, at_ms}]}`: each thread read up to
+  its `at_ms` (the bell's own mark, `Workshop.Bell.mark/3`: what the
+  panel showed, so news landing after it still rings). At most fifty; one
+  act. The reader's other tabs hear `read` on the lobby. `{unread}`.
+  """
+  def bell_read_json(reader, body) do
+    with {:ok, {user_id, _}} <- Rules.enter(reader),
+         :ok <- acting(user_id),
+         {:ok, items} <- field(body, "items", &(is_list(&1) and length(&1) <= bell_read_most())),
+         {:ok, marks} <- bell_marks(items) do
+      Enum.each(marks, fn {subject, at_ms} -> Workshop.Bell.mark(reader, subject, at_ms) end)
+
+      ids =
+        for {subject, _} <- marks, {:ok, id} <- [Rules.parse_bounded(subject)], uniq: true, do: id
+
+      if ids != [], do: tell_read(user_id, ids)
+      {:ok, ok([{"unread", Workshop.Bell.unread(reader)}])}
+    end
+  end
+
+  defp bell_marks(items) do
+    marks =
+      Enum.map(items, fn
+        %{"subject" => subject, "at_ms" => at_ms} when is_binary(subject) and is_integer(at_ms) ->
+          {subject, at_ms}
+
+        _ ->
+          nil
+      end)
+
+    if Enum.member?(marks, nil), do: not_a_request(), else: {:ok, marks}
+  end
+
+  # The reader's own lobby channels (every tab, every machine) hear that
+  # these threads were read, so each bell asks its count again.
+  defp tell_read(user_id, thread_ids),
+    do: @store.announce({:reader, user_id, "read", object([{"thread_ids", thread_ids}])})
 
   # ---------- Files and uploads ----------
 

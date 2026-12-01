@@ -20,6 +20,7 @@ import Html exposing (Html)
 import Html.Attributes exposing (class, href)
 import Json.Decode as D
 import Url exposing (Url)
+import Workshop.Bell as Bell
 import Workshop.Camera as Camera
 import Workshop.Config as Config exposing (Config)
 import Workshop.Menu as Menu
@@ -39,6 +40,7 @@ type alias Model =
     , membership : Maybe Menu.Membership
     , page : Page
     , camera : Camera.State
+    , bell : Maybe Bell.Model -- a role-holder's
 
     -- the camera's screenshot, carried to the Workshop's Inbox, once
     , shot : Maybe Camera.Shot
@@ -50,6 +52,7 @@ type Msg
     | UrlChanged Url
     | WorkshopMsg Page.Msg
     | CameraMsg Camera.Msg
+    | BellMsg Bell.Msg
 
 
 main : Program D.Value Model Msg
@@ -82,10 +85,24 @@ init flags url key =
             , membership = membership
             , page = Home
             , camera = Camera.init
+            , bell = Nothing
             , shot = Nothing
             }
+
+        -- The bell, a role-holder's alone: started with the count the
+        -- host's "who am I" gave.
+        ( bell, bellCmd ) =
+            case membership of
+                Just m ->
+                    Bell.init model.config m.unread |> Tuple.mapFirst Just
+
+                Nothing ->
+                    ( Nothing, Cmd.none )
+
+        ( routed, routeCmd ) =
+            route url { model | bell = bell }
     in
-    route url model
+    ( routed, Cmd.batch [ routeCmd, Cmd.map BellMsg bellCmd ] )
 
 
 {-| A new address: the Workshop keeps its page between its own addresses
@@ -155,7 +172,17 @@ update msg model =
             ( model, Nav.load url )
 
         ( UrlChanged url, _ ) ->
-            route url model
+            -- any move closes the bell's panel (an entry is a plain link)
+            route url { model | bell = Maybe.map Bell.close model.bell }
+
+        ( BellMsg bellMsg, _ ) ->
+            case model.bell of
+                Just bell ->
+                    Bell.update bellMsg bell
+                        |> Tuple.mapBoth (\b -> { model | bell = Just b }) (Cmd.map BellMsg)
+
+                Nothing ->
+                    ( model, Cmd.none )
 
         ( WorkshopMsg pageMsg, Workshop pageModel ) ->
             let
@@ -211,6 +238,12 @@ subscriptions model =
 
           else
             Sub.none
+        , case model.bell of
+            Just bell ->
+                Sub.map BellMsg (Bell.subscriptions bell)
+
+            Nothing ->
+                Sub.none
         ]
 
 
@@ -241,9 +274,9 @@ view model =
     }
 
 
-{-| The host's bar: its own menu row into the Workshop with the unread dot,
-and the camera on every page but the Workshop's own (a new thread is one
-tap there), both for a role-holder only.
+{-| The host's bar: its own menu row into the Workshop with the unread dot
+(the bell's live count), the camera on every page but the Workshop's own
+(a new thread is one tap there), and the bell, all for a role-holder only.
 -}
 bar : Model -> Html Msg
 bar model =
@@ -252,13 +285,21 @@ bar model =
             :: (case model.membership of
                     Just membership ->
                         [ Html.a [ href (Route.toPath model.config.pageBase Route.Inbox) ]
-                            [ Html.text "Workshop", Menu.dot membership ]
+                            [ Html.text "Workshop"
+                            , Menu.dot { membership | unread = Maybe.map Bell.unread model.bell |> Maybe.withDefault membership.unread }
+                            ]
                         , case model.page of
                             Workshop _ ->
                                 Html.text ""
 
                             _ ->
                                 Html.map CameraMsg (Camera.view model.camera)
+                        , case model.bell of
+                            Just bell ->
+                                Html.map BellMsg (Bell.view bell)
+
+                            Nothing ->
+                                Html.text ""
                         ]
 
                     Nothing ->

@@ -211,13 +211,18 @@ Workshop.enter?(reader)   # the page route, and whether to draw a Workshop row
 Workshop.role(reader)     # "owner" | "member" | nil, for the shell's first frame
 Workshop.me(reader)       # %{role: "owner", unread: 2} | nil, for the host's /me (unchanged by v2)
 Workshop.Bell.notes(reader, before_ms, limit)
-                          # [%{kind: "workshop", subject, line, sub, path, latest_ms, unread}]
+                          # [%{kind: "workshop", subject, line, sub, path, latest_ms, unread, card}]
 Workshop.Bell.unread(reader)
 Workshop.Bell.mark(reader, subject, at_ms)   # the bell's own "read up to here"
 ```
 
 For anybody without a role each is false, nil, `[]` or 0. The host should
 put no `workshop` key at all in `/me` for them (`me/1` is nil).
+
+The library's own bell (`Workshop.Bell` in the client half) needs nothing
+more of the host's server: its doors (`GET <path>/bell`, `POST
+<path>/bell/read`) are among `workshop_routes/1`'s, behind the same door,
+and it listens on the same socket and lobby as the page.
 
 **What the client half needs from the host:**
 
