@@ -21,6 +21,11 @@ mix test
 echo "== server: bin/workshop parses"
 bash -n bin/workshop
 
-# ---- client (Elm, JS, CSS): the client half adds its checks below ----
+# ---- client (Elm, JS, CSS) ----
+
+echo "== client: npm ci"
+npm ci --silent >/dev/null
+
+bin/check-client
 
 echo "== all checks passed"

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# The client half's checks: the harness compiles (and with it every
+# Workshop module), the Elm tests pass, the Elm is formatted, and the
+# JavaScript parses. Run `npm ci` once first.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+bin="$root/node_modules/.bin"
+
+if [ ! -x "$bin/elm" ] || [ ! -x "$bin/elm-test" ] || [ ! -x "$bin/elm-format" ]; then
+  echo "check-client: run npm ci first" >&2
+  exit 2
+fi
+
+echo "== elm make (the harness)"
+(cd "$root/elm" && "$bin/elm" make harness/Main.elm --output=/dev/null)
+
+echo "== elm-test"
+(cd "$root/elm" && "$bin/elm-test" --compiler "$bin/elm")
+
+echo "== elm-format --validate"
+"$bin/elm-format" --validate "$root/elm/src" "$root/elm/tests" "$root/elm/harness"
+echo "formatted"
+
+echo "== node --check (assets/js)"
+for f in "$root"/assets/js/*.js; do
+  node --check "$f"
+done
+echo "parsed"
