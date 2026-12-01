@@ -7,11 +7,13 @@ port module Workshop.Page exposing
     , compose
     , init
     , leave
+    , mentionChoices
     , open
     , outgoing
     , rows
     , subscriptions
     , title
+    , typingWords
     , update
     , view
     , withConfig
@@ -25,6 +27,13 @@ reserved boxes that open in the viewer (`Workshop.Viewer`: every image of
 the thread, left and right, zoom and pan), the agent's status pinned under
 the title, its quick replies (or the role's shortcuts) as chips over the
 composer, and approval cards only an owner answers (any of them, once).
+
+People talk to people too: a message that tags a role-holder (`@name`) is
+an aside, drawn with its tags as chips and quietly marked as not sent to
+the agent (the composer says so before it is sent, and offers the
+Workshop's people as `@` is typed); anyone may react to a message with one
+of the server's set; and while someone types in the open thread the
+others see their name and three dots over the composer.
 
 Live through `assets/js/workshop.js` (one socket, the lobby and the open
 thread), sending through `Config.apiBase`. Every door is the server's to
@@ -79,6 +88,12 @@ port workshopFocus : String -> Cmd msg
 port workshopIn : (D.Value -> msg) -> Sub msg
 
 
+{-| Elm to JS: the reader is typing in the open thread (`typing` up its
+channel; sent at most once every 2.5 s while they type).
+-}
+port workshopTyping : () -> Cmd msg
+
+
 {-| The viewer's history entry (`workshop_viewer.js`): "open" pushes one at the
 same address, so the browser's Back closes the viewer ("viewer-back" on
 `workshopIn`); "close" goes back over it; "forget" leaves it (the page
@@ -122,6 +137,16 @@ type alias Open =
     , messages : List Message
     , more : Bool
     , loadingOlder : Bool
+    }
+
+
+{-| Someone typing in the open thread, until when (the receiver's clock:
+five seconds after the last word that they are).
+-}
+type alias Typist =
+    { id : String
+    , name : String
+    , until : Int
     }
 
 
@@ -171,6 +196,18 @@ type alias Model =
     -- 390×844 · dark"): a chip over the new thread's
     -- composer, sent under the words (`compose`)
     , context : Maybe String
+
+    -- The Workshop's people (whom `@` tags), the reactions there are, who
+    -- is typing in the open thread, when the reader last said they were,
+    -- the message whose reactions are open, and the `@` picker's choice
+    -- (and whether Escape put it away until the words change)
+    , people : List W.Named
+    , reactionKinds : List W.ReactionKind
+    , typing : List Typist
+    , typedAt : Int
+    , reacting : Maybe Int
+    , mentionAt : Int
+    , mentionShut : Bool
     }
 
 
@@ -248,6 +285,13 @@ init config at =
             , dragging = False
             , notice = Nothing
             , context = Nothing
+            , people = []
+            , reactionKinds = []
+            , typing = []
+            , typedAt = 0
+            , reacting = Nothing
+            , mentionAt = 0
+            , mentionShut = False
             }
     in
     ( model
@@ -311,6 +355,8 @@ open at model =
                     , arrived = Set.empty
                     , renaming = Nothing
                     , viewer = Nothing
+                    , typing = []
+                    , reacting = Nothing
                     , pending = List.filter .failed model.pending
 
                     -- a camera's new thread left for another one is thrown
@@ -453,6 +499,16 @@ type Msg
     | RetryReleases
     | GotOlderReleases (Result Api.Error R.Page)
     | Escape
+    | TypedAt Time.Posix
+    | TypingSeen W.Typing Time.Posix
+    | TypingTick Time.Posix
+    | OpenReactions Int
+    | CloseReactions
+    | React Int String
+    | Reacted (Result Api.Error W.Reactions)
+    | Mention W.Named
+    | MentionMove Int
+    | MentionShut
     | Ignore
 
 
@@ -628,6 +684,8 @@ updatePage msg model =
                             , role = page.role
                             , me = page.me
                             , shortcuts = page.shortcuts
+                            , people = page.people
+                            , reactionKinds = page.reactionKinds
                             , current = Just { thread = page.thread, messages = page.messages, more = page.more, loadingOlder = False }
                             , threads =
                                 List.map
@@ -671,7 +729,100 @@ updatePage msg model =
             ( { model | zone = zone }, Cmd.none, NoOut )
 
         DraftChanged text ->
-            ( { model | draft = text }, Cmd.none, NoOut )
+            ( { model | draft = text, mentionAt = 0, mentionShut = False }
+            , if model.selected /= Nothing && String.trim text /= "" then
+                Task.perform TypedAt Time.now
+
+              else
+                Cmd.none
+            , NoOut
+            )
+
+        -- Typing in a thread: its others hear it, at most once every 2.5 s.
+        TypedAt posix ->
+            let
+                ms =
+                    Time.posixToMillis posix
+            in
+            -- (A time asked for words since sent is stale: nothing.)
+            if String.trim model.draft /= "" && ms - model.typedAt >= 2500 then
+                ( { model | typedAt = ms }, workshopTyping (), NoOut )
+
+            else
+                ( model, Cmd.none, NoOut )
+
+        TypingSeen typist posix ->
+            let
+                ms =
+                    Time.posixToMillis posix
+            in
+            ( { model
+                | now = ms
+                , typing =
+                    List.filter (\t -> t.id /= typist.userId) model.typing
+                        ++ [ { id = typist.userId, name = typist.name, until = ms + 5000 } ]
+              }
+            , Cmd.none
+            , NoOut
+            )
+
+        -- A lost "stopped" never sticks: each name goes five seconds after
+        -- its last word.
+        TypingTick posix ->
+            let
+                ms =
+                    Time.posixToMillis posix
+            in
+            ( { model | now = ms, typing = List.filter (\t -> t.until > ms) model.typing }, Cmd.none, NoOut )
+
+        OpenReactions messageId ->
+            ( { model
+                | reacting =
+                    if model.reacting == Just messageId then
+                        Nothing
+
+                    else
+                        Just messageId
+              }
+            , Cmd.none
+            , NoOut
+            )
+
+        CloseReactions ->
+            ( { model | reacting = Nothing }, Cmd.none, NoOut )
+
+        React messageId reaction ->
+            ( { model | reacting = Nothing }, W.react model.config messageId reaction Reacted, NoOut )
+
+        Reacted (Ok r) ->
+            reactionsLanded r model
+
+        Reacted (Err _) ->
+            ( model, Cmd.none, NoOut )
+
+        Mention person ->
+            case Text.mentionQuery model.draft of
+                Just query ->
+                    ( { model
+                        | draft = String.dropRight (String.length query + 1) model.draft ++ "@" ++ person.name ++ " "
+                        , mentionAt = 0
+                      }
+                    , workshopFocus "ws-input"
+                    , NoOut
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        MentionMove by ->
+            let
+                n =
+                    List.length (mentionChoices model)
+            in
+            ( { model | mentionAt = modBy (max 1 n) (model.mentionAt + by) }, Cmd.none, NoOut )
+
+        MentionShut ->
+            ( { model | mentionShut = True }, Cmd.none, NoOut )
 
         Composed _ ->
             send model.draft model
@@ -895,7 +1046,7 @@ updatePage msg model =
                 closeViewer True model
 
             else
-                ( { model | renaming = Nothing }, Cmd.none, NoOut )
+                ( { model | renaming = Nothing, reacting = Nothing }, Cmd.none, NoOut )
 
         Jump ->
             ( { model | below = 0, atBottom = True }, Cmd.batch [ workshopScroll "smooth", markNewest model ], NoOut )
@@ -1179,6 +1330,12 @@ landList listing model =
         , role = listing.role
         , me = listing.me
         , shortcuts = listing.shortcuts
+        , people =
+            if listing.people == [] then
+                model.people
+
+            else
+                listing.people
         , threads =
             if model.listPaged then
                 -- Pins all come on the first page (either list): one not
@@ -1288,6 +1445,8 @@ send words model =
             , notice = Nothing
             , context = Nothing
             , below = 0
+            , typedAt = 0
+            , mentionShut = False
           }
         , Cmd.batch
             [ W.post model.config model.selected { text = text, ref = ref, files = files } (Sent ref)
@@ -1501,8 +1660,18 @@ incoming value model =
                                 Agent ->
                                     False
 
+                        -- Their words landed: their dots go at once.
                         added =
-                            addMessage message model
+                            addMessage message
+                                { model
+                                    | typing =
+                                        case message.author of
+                                            Person p ->
+                                                List.filter (\t -> t.id /= p.id) model.typing
+
+                                            Agent ->
+                                                model.typing
+                                }
                     in
                     if mine || model.atBottom then
                         ( { added | below = 0 }
@@ -1538,6 +1707,29 @@ incoming value model =
             case D.decodeValue W.statusEventDecoder payload of
                 Ok { threadId, status } ->
                     ( setStatus threadId status model, Cmd.none, NoOut )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Ok ( "reactions", payload ) ->
+            case D.decodeValue W.reactionsDecoder payload of
+                Ok r ->
+                    reactionsLanded r model
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Ok ( "typing", payload ) ->
+            case D.decodeValue W.typingDecoder payload of
+                Ok typist ->
+                    if typist.userId == model.me then
+                        ( model, Cmd.none, NoOut )
+
+                    else if typist.typing then
+                        ( model, Task.perform (TypingSeen typist) Time.now, NoOut )
+
+                    else
+                        ( { model | typing = List.filter (\t -> t.id /= typist.userId) model.typing }, Cmd.none, NoOut )
 
                 Err _ ->
                     ( model, Cmd.none, NoOut )
@@ -1602,6 +1794,80 @@ incoming value model =
 
         _ ->
             ( model, Cmd.none, NoOut )
+
+
+{-| A message's reactions now: in place on it. A reader at the bottom
+stays there as its chips come and go; anywhere else the browser keeps
+what is on screen where it is (`overflow-anchor`).
+-}
+reactionsLanded : W.Reactions -> Model -> ( Model, Cmd Msg, Out )
+reactionsLanded r model =
+    let
+        set m =
+            if m.id == r.messageId then
+                { m | reactions = r.reactions }
+
+            else
+                m
+    in
+    ( { model | current = Maybe.map (\o -> { o | messages = List.map set o.messages }) model.current }
+    , if model.atBottom then
+        workshopScroll "bottom"
+
+      else
+        Cmd.none
+    , NoOut
+    )
+
+
+{-| The `@` picker's people: while a tag is being typed at the end of the
+words (and Escape has not put the picker away), the Workshop's people but
+the reader whose names start with what follows the `@`, five at most; a
+name typed in full is not offered again.
+-}
+mentionChoices : Model -> List W.Named
+mentionChoices model =
+    if model.mentionShut then
+        []
+
+    else
+        case Text.mentionQuery model.draft of
+            Just query ->
+                let
+                    q =
+                        String.toLower query
+                in
+                model.people
+                    |> List.filter
+                        (\p ->
+                            p.id
+                                /= model.me
+                                && String.startsWith q (String.toLower p.name)
+                                && q
+                                /= String.toLower p.name
+                        )
+                    |> List.take 5
+
+            Nothing ->
+                []
+
+
+{-| Who is typing, in words: one name, two, or several.
+-}
+typingWords : List String -> String
+typingWords names =
+    case names of
+        [] ->
+            ""
+
+        [ one ] ->
+            one ++ " is typing"
+
+        [ one, two ] ->
+            one ++ " and " ++ two ++ " are typing"
+
+        _ ->
+            "Several people are typing"
 
 
 {-| A lobby line about a thread: a status, or a message anywhere.
@@ -1894,6 +2160,11 @@ subscriptions model =
     Sub.batch
         [ workshopIn Incoming
         , Time.every 30000 Tick
+        , if model.typing /= [] then
+            Time.every 1000 TypingTick
+
+          else
+            Sub.none
         , if viewerShown model then
             -- The viewer's keys: Escape closes, the arrows move (and stop
             -- at the ends); the arrow that had the focus says so.
@@ -1918,7 +2189,7 @@ subscriptions model =
                         )
                 )
 
-          else if model.renaming /= Nothing then
+          else if model.renaming /= Nothing || model.reacting /= Nothing then
             Browser.Events.onKeyDown
                 (D.field "key" D.string
                     |> D.andThen
@@ -2571,17 +2842,121 @@ roleChip role =
             Html.text ""
 
 
+{-| A message: its bubble (an aside quietly marked as one, its tags as
+chips; its reactions under its words) and, beside it, the control that
+opens the reactions (shown on hover with a mouse, always there but quiet
+on a touch screen; its room is kept either way, so nothing moves).
+-}
 messageView : Model -> Message -> Html Msg
 messageView model m =
-    Html.div [ class "ws-msg", classList [ ( "is-new", Set.member m.id model.arrived ) ], id ("ws-m-" ++ String.fromInt m.id) ]
-        ((if String.isEmpty m.body then
-            []
+    Html.div [ class "ws-msg-row", classList [ ( "is-picked", model.reacting == Just m.id ) ] ]
+        [ Html.div
+            [ class "ws-msg"
+            , classList [ ( "is-new", Set.member m.id model.arrived ), ( "is-aside", m.aside ) ]
+            , id ("ws-m-" ++ String.fromInt m.id)
+            ]
+            ((if m.aside then
+                [ Html.p [ class "ws-aside" ] [ Html.text "Aside · not sent to the agent" ] ]
 
-          else
-            [ Html.p [ class "ws-text" ] (Text.view m.body) ]
-         )
-            ++ imagesView 240 m.images
-        )
+              else
+                []
+             )
+                ++ (if String.isEmpty m.body then
+                        []
+
+                    else
+                        [ Html.p [ class "ws-text" ] (Text.viewWith (List.map (\t -> ( t.written, t.name )) m.tags) m.body) ]
+                   )
+                ++ imagesView 240 m.images
+                ++ reactionsView model m
+            )
+        , reactButton model m
+        ]
+
+
+{-| A message's reactions: a chip per kind used, its count, the reader's
+own lit; pressing one is the reader's own on or off. Who reacted is the
+chip's tip.
+-}
+reactionsView : Model -> Message -> List (Html Msg)
+reactionsView model m =
+    if m.reactions == [] then
+        []
+
+    else
+        [ Html.div [ class "ws-reacts" ]
+            (List.map
+                (\r ->
+                    let
+                        mine =
+                            List.any (\p -> p.id == model.me) r.by
+
+                        who =
+                            r.by
+                                |> List.map
+                                    (\p ->
+                                        if p.id == model.me then
+                                            "You"
+
+                                        else
+                                            p.name
+                                    )
+                                |> String.join ", "
+
+                        kind =
+                            model.reactionKinds
+                                |> List.filter (\k -> k.reaction == r.reaction)
+                                |> List.head
+                                |> Maybe.withDefault { reaction = r.reaction, glyph = r.reaction, label = r.reaction }
+                    in
+                    Html.button
+                        [ A.type_ "button"
+                        , class "ws-react"
+                        , classList [ ( "is-mine", mine ) ]
+                        , A.attribute "data-reaction" r.reaction
+                        , A.attribute "aria-pressed"
+                            (if mine then
+                                "true"
+
+                             else
+                                "false"
+                            )
+                        , A.attribute "aria-label" (kind.label ++ " " ++ String.fromInt r.count ++ ": " ++ who)
+                        , A.attribute "data-tip" (kind.label ++ ": " ++ who)
+                        , E.onClick (React m.id r.reaction)
+                        ]
+                        [ Html.span [ class "ws-react-glyph", A.attribute "aria-hidden" "true" ] [ Html.text kind.glyph ]
+                        , Html.span [ class "ws-react-n" ] [ Html.text (String.fromInt r.count) ]
+                        ]
+                )
+                m.reactions
+            )
+        ]
+
+
+reactButton : Model -> Message -> Html Msg
+reactButton model m =
+    if model.reactionKinds == [] then
+        Html.text ""
+
+    else
+        Html.button
+            [ A.type_ "button"
+            , class "ws-react-add"
+            , id ("ws-react-" ++ String.fromInt m.id)
+            , classList [ ( "is-on", model.reacting == Just m.id ) ]
+            , A.attribute "aria-label" "React"
+            , A.attribute "data-tip" "React"
+            , A.attribute "aria-expanded"
+                (if model.reacting == Just m.id then
+                    "true"
+
+                 else
+                    "false"
+                )
+            , E.onClick (OpenReactions m.id)
+            ]
+            [ Icon.icon "face-smile" Icon.S16 ]
 
 
 {-| A message's (or a card's) images. One is a box of its own shape
@@ -2718,28 +3093,31 @@ cardView model m =
             in
             Html.article
                 [ class "ws-card"
-                , classList [ ( "is-new", Set.member m.id model.arrived ), ( "is-" ++ card.state, True ) ]
+                , classList [ ( "is-new", Set.member m.id model.arrived ), ( "is-" ++ card.state, True ), ( "is-picked", model.reacting == Just m.id ) ]
                 , id ("ws-card-" ++ String.fromInt m.id)
                 ]
-                [ Html.div [ class "ws-card-top" ]
+                ([ Html.div [ class "ws-card-top" ]
                     [ Html.span [ class "ws-card-eyebrow" ] [ Icon.icon "rocket-launch" Icon.S16, Html.text "SHIP" ]
-                    , Html.span [ class "ws-time" ] [ Html.text (clock model.zone m.at) ]
+                    , Html.span [ class "ws-card-top-end" ]
+                        [ reactButton model m
+                        , Html.span [ class "ws-time" ] [ Html.text (clock model.zone m.at) ]
+                        ]
                     ]
-                , Html.h3 [ class "ws-card-title" ] [ Html.text card.title ]
-                , -- What the tap authorises: the ref names the exact
-                  -- commit. Whole where it fits (and selectable), cut in
-                  -- the middle where it does not; whole in the tip.
-                  Html.p [ class "ws-card-ref", A.attribute "data-tip" card.ref ]
+                 , Html.h3 [ class "ws-card-title" ] [ Html.text card.title ]
+                 , -- What the tap authorises: the ref names the exact
+                   -- commit. Whole where it fits (and selectable), cut in
+                   -- the middle where it does not; whole in the tip.
+                   Html.p [ class "ws-card-ref", A.attribute "data-tip" card.ref ]
                     [ Html.span [ class "ws-ref-full" ] [ Html.text card.ref ]
                     , Html.span [ class "ws-ref-short", A.attribute "aria-hidden" "true" ] [ Html.text (middleCut 26 card.ref) ]
                     ]
-                , if m.body == "" then
+                 , if m.body == "" then
                     Html.text ""
 
-                  else
+                   else
                     Html.p [ class "ws-card-body" ] (Text.view m.body)
-                , Html.div [ class "ws-card-images" ] (imagesView 200 m.images)
-                , Html.div [ class "ws-card-foot" ]
+                 , Html.div [ class "ws-card-images" ] (imagesView 200 m.images)
+                 , Html.div [ class "ws-card-foot" ]
                     (case card.state of
                         "pending" ->
                             if owner then
@@ -2818,7 +3196,9 @@ cardView model m =
                                         [ Icon.icon "pause-circle" Icon.S20, words [ Html.text ("Held by " ++ who) ] ]
                                     ]
                     )
-                ]
+                 ]
+                    ++ reactionsView model m
+                )
 
 
 {-| A long value cut in its middle, its start and end kept: "deploy-1a2b3c…7d8e9f".
@@ -2884,6 +3264,9 @@ footView model =
     Html.footer [ class "ws-foot", id "ws-foot" ]
         [ -- The pill floats just over the foot, whatever its height.
           jumpView model
+        , mentionView model
+        , reactPicker model
+        , footLine model
         , Html.div
             [ class "ws-chips"
             , classList [ ( "is-replies", fromAgent ) ]
@@ -2969,7 +3352,7 @@ footView model =
                 , A.attribute "enterkeyhint" "send"
                 , A.attribute "aria-label" "Message"
                 , E.onInput DraftChanged
-                , E.preventDefaultOn "keydown" enterSends
+                , E.preventDefaultOn "keydown" (composerKeys model)
                 , E.preventDefaultOn "paste" pastedImages
                 ]
                 []
@@ -2978,6 +3361,166 @@ footView model =
                 [ Icon.icon "arrow-up" Icon.S20 ]
             ]
         ]
+
+
+{-| One line over the chips, always there so nothing moves: who else is
+typing in the thread (their names and three dots), and, once the words tag
+someone, that the message is an aside the agent will not see.
+-}
+footLine : Model -> Html Msg
+footLine model =
+    let
+        aside =
+            Text.tagged model.people model.draft /= []
+    in
+    Html.div [ class "ws-foot-line" ]
+        [ Html.span [ class "ws-typing", id "ws-typing", classList [ ( "is-on", model.typing /= [] ) ], A.attribute "aria-live" "polite" ]
+            (if model.typing == [] then
+                []
+
+             else
+                [ Html.span [ class "ws-typing-dots", A.attribute "aria-hidden" "true" ] [ Html.i [] [], Html.i [] [], Html.i [] [] ]
+                , Html.span [ class "ws-typing-words" ] [ Html.text (typingWords (List.map .name model.typing)) ]
+                ]
+            )
+        , Html.span [ class "ws-aside-warn", id "ws-aside-warn", classList [ ( "is-on", aside ) ] ]
+            (if aside then
+                [ Html.text "Aside · the agent won't see this" ]
+
+             else
+                []
+            )
+        ]
+
+
+{-| The `@` picker, floating over the composer while a tag is typed at the
+end of the words: a tap (or Enter or Tab on the chosen one; the arrows
+choose) puts the name in. The words' box keeps the focus.
+-}
+mentionView : Model -> Html Msg
+mentionView model =
+    case mentionChoices model of
+        [] ->
+            Html.text ""
+
+        choices ->
+            Html.ul [ class "ws-mentions", id "ws-mentions", A.attribute "role" "listbox", A.attribute "aria-label" "People to tag" ]
+                (List.indexedMap
+                    (\i p ->
+                        Html.li [ A.attribute "role" "presentation" ]
+                            [ Html.button
+                                [ A.type_ "button"
+                                , class "ws-mention"
+                                , classList [ ( "is-at", i == model.mentionAt ) ]
+                                , A.attribute "role" "option"
+                                , A.attribute "aria-selected"
+                                    (if i == model.mentionAt then
+                                        "true"
+
+                                     else
+                                        "false"
+                                    )
+                                , E.preventDefaultOn "mousedown" (D.succeed ( Ignore, True ))
+                                , E.onClick (Mention p)
+                                ]
+                                [ Html.span [ class "ws-av", A.attribute "aria-hidden" "true" ] [ Html.text (String.left 1 p.name |> String.toUpper) ]
+                                , Html.span [ class "ws-mention-name" ] [ Html.text p.name ]
+                                ]
+                            ]
+                    )
+                    choices
+                )
+
+
+{-| The reactions, floating over the composer for the message whose control
+was pressed (that message is outlined): the server's set, the reader's own
+lit; a tap is the reader's own on or off. A clear layer under it, a tap
+beside it or Escape closes it.
+-}
+reactPicker : Model -> Html Msg
+reactPicker model =
+    case model.reacting of
+        Just messageId ->
+            let
+                mine reaction =
+                    model.current
+                        |> Maybe.map .messages
+                        |> Maybe.withDefault []
+                        |> List.filter (\m -> m.id == messageId)
+                        |> List.concatMap .reactions
+                        |> List.any (\r -> r.reaction == reaction && List.any (\p -> p.id == model.me) r.by)
+            in
+            Html.div [ class "ws-react-layer" ]
+                [ Html.div [ class "ws-react-scrim", E.onClick CloseReactions ] []
+                , Html.div [ class "ws-react-pick", id "ws-react-pick", A.attribute "role" "group", A.attribute "aria-label" "React" ]
+                    (List.map
+                        (\k ->
+                            Html.button
+                                [ A.type_ "button"
+                                , class "ws-react-choice"
+                                , classList [ ( "is-mine", mine k.reaction ) ]
+                                , A.attribute "data-reaction" k.reaction
+                                , A.attribute "aria-label" k.label
+                                , A.attribute "data-tip" k.label
+                                , E.onClick (React messageId k.reaction)
+                                ]
+                                [ Html.text k.glyph ]
+                        )
+                        model.reactionKinds
+                    )
+                ]
+
+        Nothing ->
+            Html.text ""
+
+
+{-| The composer's keys: while the `@` picker is up, the arrows choose,
+Enter or Tab puts the name in and Escape puts the picker away; otherwise
+as `enterSends`.
+-}
+composerKeys : Model -> D.Decoder ( Msg, Bool )
+composerKeys model =
+    case mentionChoices model of
+        [] ->
+            enterSends
+
+        choices ->
+            let
+                chosen =
+                    case List.drop model.mentionAt choices of
+                        p :: _ ->
+                            ( Mention p, True )
+
+                        [] ->
+                            ( Ignore, False )
+            in
+            D.map2
+                (\key composing ->
+                    if composing then
+                        ( Ignore, False )
+
+                    else
+                        case key of
+                            "ArrowDown" ->
+                                ( MentionMove 1, True )
+
+                            "ArrowUp" ->
+                                ( MentionMove -1, True )
+
+                            "Enter" ->
+                                chosen
+
+                            "Tab" ->
+                                chosen
+
+                            "Escape" ->
+                                ( MentionShut, True )
+
+                            _ ->
+                                ( Ignore, False )
+                )
+                (D.field "key" D.string)
+                (D.oneOf [ D.field "isComposing" D.bool, D.succeed False ])
 
 
 {-| Enter sends on a desktop (Shift+Enter is a new line); on a touch

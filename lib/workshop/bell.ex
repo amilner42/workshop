@@ -2,7 +2,8 @@ defmodule Workshop.Bell do
   @moduledoc """
   The Workshop's entries for the host's notification bell
   (docs/workshop.md, "The bell"): a thread where the agent wrote (a
-  message or an approval card) since the reader last read it, its subject
+  message or an approval card), or where someone left the reader a note
+  (an aside that tags them), since the reader last read it, its subject
   the thread id, opening the thread. Only a role-holder has any, and only
   a reader the host names (never through a read-only view). Read by
   opening the thread, or by the bell's own mark (up to the moment it
@@ -30,16 +31,27 @@ defmodule Workshop.Bell do
   def clamp_ms(_), do: 0
 
   @doc """
-  The words: "The agent asks to ship" for a card still waiting, else "The
-  agent wrote"; the thread's title beneath.
+  The words: "<name> left you a note" for a note (an aside tagging the
+  reader, newer than the agent's news there), "The agent asks to ship" for
+  a card still waiting, else "The agent wrote"; the thread's title
+  beneath. `note` is true for a note.
   """
   def note(bell) do
     id = Integer.to_string(bell.thread_id)
+    by = Map.get(bell, :note_by)
+
+    line =
+      cond do
+        is_binary(by) -> by <> " left you a note"
+        bell.approval -> "The agent asks to ship"
+        true -> "The agent wrote"
+      end
 
     %{
       kind: kind(),
       subject: id,
-      line: if(bell.approval, do: "The agent asks to ship", else: "The agent wrote"),
+      note: is_binary(by),
+      line: line,
       sub: bell.title,
       path: Config.page_path() <> "/t/" <> id,
       latest_ms: bell.latest_ms,
@@ -50,8 +62,10 @@ defmodule Workshop.Bell do
 
   @doc """
   The reader's entries, newest first, each older than `before_ms` (0:
-  now), at most `limit`: `[%{kind, subject, line, sub, path, latest_ms,
-  unread, card}]` (`card`: the line is a card still waiting). Nothing for a reader without a role.
+  now), at most `limit`: `[%{kind, subject, note, line, sub, path,
+  latest_ms, unread, card}]` (`card`: the line is a card still waiting;
+  `note`: someone left the reader a note). Nothing for a reader without a
+  role.
   """
   def notes(reader, before_ms \\ 0, limit \\ 50) do
     case Rules.enter(reader) do

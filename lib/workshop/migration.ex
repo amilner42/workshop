@@ -11,7 +11,7 @@ defmodule Workshop.Migration do
       end
 
   A later release of the library that adds a version is adopted with a new
-  host migration: `up(version: 2)` / `down(version: 2)`.
+  host migration: `up(version: N)` / `down(version: N)`.
 
     * **v1**: `users.workshop_role` (with its check and the one-owner
       index), `workshop_threads`, `workshop_messages`, `workshop_files`,
@@ -19,6 +19,8 @@ defmodule Workshop.Migration do
     * **v2**: any number of owners: v1's one-owner index dropped
       (`Workshop.Migrations.V2`; `down` makes it again only while at most
       one account is an owner, and raises otherwise).
+    * **v3**: asides, tags and reactions (`Workshop.Migrations.V3`):
+      `workshop_messages.aside`, `workshop_tags`, `workshop_reactions`.
 
   The version reached is recorded as the comment on `workshop_threads`, so
   `up/1` runs only the versions not yet there and `down/1` only those that
@@ -38,7 +40,7 @@ defmodule Workshop.Migration do
 
   use Ecto.Migration
 
-  @current 2
+  @current 3
 
   @doc "The newest version this release of the library knows."
   def current_version, do: @current
@@ -117,4 +119,5 @@ defmodule Workshop.Migration do
 
   defp module(1), do: Workshop.Migrations.V1
   defp module(2), do: Workshop.Migrations.V2
+  defp module(3), do: Workshop.Migrations.V3
 end

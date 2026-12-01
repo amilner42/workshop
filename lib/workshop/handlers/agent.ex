@@ -18,6 +18,12 @@ defmodule Workshop.Handlers.Agent do
   There is no door that answers a card: only an owner's tap does
   (`Workshop.Handlers.People.answer_json/3`), and the inbox carries the
   card's state as the server's fact (`approved_by_owner`), never as words.
+
+  An aside (a person's message that tags someone) is never the agent's:
+  no door here returns one, its files, its words in a preview or a title,
+  its id as a cursor, or its moment as a thread's activity; a thread
+  holding nothing but asides is not there (404, as an unknown id). Tags,
+  reactions and typing are people's alone and reach no door here.
   """
 
   import Workshop.Json, only: [object: 1, ok: 1, invalid: 1]
@@ -130,8 +136,9 @@ defmodule Workshop.Handlers.Agent do
      ])}
   end
 
+  # The agent's view of a thread: nil (404) while it holds only asides.
   defp find_thread(id) when is_integer(id) and id > 0 do
-    case @store.thread(id) do
+    case @store.agent_thread(id) do
       nil -> {:error, Rules.not_found()}
       thread -> {:ok, thread}
     end
@@ -227,7 +234,7 @@ defmodule Workshop.Handlers.Agent do
              uploads: uploads
            }) do
       People.announce_message(thread, message, nil)
-      thread = @store.thread(thread.id) || thread
+      thread = @store.agent_thread(thread.id) || thread
 
       {:ok,
        ok([
@@ -428,7 +435,7 @@ defmodule Workshop.Handlers.Agent do
   def thread_json(raw_id, before, now_ms) do
     with {:ok, thread} <- find_thread(parse_int(raw_id, 0)) do
       before = max(parse_int(before, 0), 0)
-      page = @store.messages(thread.id, before, People.page_size() + 1)
+      page = @store.messages(thread.id, before, People.page_size() + 1, agent: true)
       more? = length(page) > People.page_size()
       page = if more?, do: Enum.drop(page, 1), else: page
 
@@ -503,11 +510,11 @@ defmodule Workshop.Handlers.Agent do
   defp not_pending,
     do: {:error, {:conflict, "not_pending", "Only a card still waiting is withdrawn."}}
 
-  @doc "`GET files/:id`: an image."
+  @doc "`GET files/:id`: an image; never one an aside holds (404, as one not there)."
   def file(raw_id) do
     case Rules.parse_bounded(raw_id) do
       {:ok, id} when id > 0 ->
-        case @store.image(id) do
+        case @store.image(id, agent: true) do
           nil -> {:error, Rules.not_found()}
           stored -> {:ok, stored}
         end

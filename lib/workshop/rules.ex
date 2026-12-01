@@ -296,6 +296,78 @@ defmodule Workshop.Rules do
     end
   end
 
+  @doc """
+  Whom a message tags (docs/workshop.md, "Asides"): `@` followed by the
+  name of one of `people` (`[{user_id, name}]`, the current role-holders),
+  matched without regard to case, the longest name first (a name may hold
+  spaces: "@Ann Lee" is Ann Lee before Ann). The `@` starts the text or
+  follows a character that is not a letter, digit or `_` (so `a@b.c` tags
+  nobody), and the name ends the text or is followed by one that is not
+  (so `@Annie` is not Ann). Anything else after an `@` is plain text.
+
+  `[{user_id, written}]`, each person once, in the order first tagged;
+  `written` is the tag as it stands in the text (`"@ann"`). Tagging
+  yourself is a tag (the message is an aside); it notifies nobody.
+  """
+  def tags(text, people) when is_binary(text) do
+    names =
+      people
+      |> Enum.reject(fn {id, name} -> id in [nil, ""] or name in [nil, ""] end)
+      |> Enum.map(fn {id, name} -> {id, Text.lowercase(name), Text.length(name)} end)
+      |> Enum.sort_by(fn {_, _, n} -> -n end)
+
+    if names == [] do
+      []
+    else
+      ~r/(?<![\p{L}\p{N}_])@/u
+      |> Regex.scan(text, return: :index)
+      |> Enum.flat_map(fn [{at, 1}] ->
+        rest = binary_part(text, at + 1, byte_size(text) - at - 1)
+        tag_at(rest, names)
+      end)
+      |> Enum.uniq_by(fn {id, _} -> id end)
+    end
+  end
+
+  defp tag_at(rest, names) do
+    Enum.find_value(names, [], fn {id, lower, n} ->
+      said = Text.slice(rest, 0, n)
+
+      if Text.lowercase(said) == lower and not word_char?(Text.slice(rest, n, 1)),
+        do: [{id, "@" <> said}]
+    end)
+  end
+
+  defp word_char?(""), do: false
+  defp word_char?(g), do: Regex.match?(~r/^[\p{L}\p{N}_]/u, g)
+
+  @reactions [
+    {"up", "\u{1F44D}", "Thumbs up"},
+    {"down", "\u{1F44E}", "Thumbs down"},
+    {"laugh", "\u{1F602}", "Laughing"},
+    {"heart", "\u{2764}\u{FE0F}", "Heart"},
+    {"fire", "\u{1F525}", "Fire"},
+    {"eyes", "\u{1F440}", "Eyes"},
+    {"skull", "\u{1F480}", "Skull"}
+  ]
+
+  @doc """
+  The reactions a person may leave on a message, in the order they are
+  shown: `[{key, glyph, label}]`. The one definition of the set (stored by
+  `key`; the glyphs travel to the client on the thread's answer). The
+  glyphs are written as escapes, so no source file carries a pictograph.
+  """
+  def reactions, do: @reactions
+
+  @doc "Whether `key` names one of `reactions/0`."
+  def reaction?(key), do: Enum.any?(@reactions, fn {k, _, _} -> k == key end)
+
+  @doc "The kinds of message a reaction may go on: a text (a person's or the agent's) and a card."
+  def reactable?(kind), do: kind in ["text", "approval"]
+
+  @doc "The title a thread takes when its first message is an aside: never its words (the agent may later read the title)."
+  def aside_title, do: "Aside"
+
   @doc "The status to show at `now_ms`: nil once older than fifteen minutes."
   def live_status(%{state: state, at_ms: at_ms} = status, now_ms)
       when now_ms - at_ms < 900_000 and state != "idle",

@@ -341,6 +341,61 @@ defmodule Workshop.BinWorkshopTest do
       )
     end
 
+    test "an aside is never the agent's: wait, thread, threads and file pass over it", c do
+      owner = account("owner")
+      member = account("member")
+      cursor = Workshop.Store.latest_id()
+
+      # A thread started by an aside: not there for the agent at all.
+      hidden =
+        owner
+        |> signed_in()
+        |> post("/papi/workshop/threads", %{
+          "text" => "@#{member.name} psst",
+          "images" => [png_upload()]
+        })
+        |> json_response(200)
+
+      [%{"id" => hidden_file}] = hidden["message"]["images"]
+      hidden_thread = hidden["thread"]["id"]
+
+      {out, 0} = live(c, ["send", "--new", "Plans", "--text", "Ready?"])
+      thread = Jason.decode!(out)["thread"]["id"]
+
+      aside =
+        owner
+        |> signed_in()
+        |> post("/papi/workshop/threads/#{thread}/messages", %{"text" => "@#{member.name} roast"})
+        |> json_response(200)
+
+      assert aside["message"]["aside"]
+
+      plain =
+        member
+        |> signed_in()
+        |> post("/papi/workshop/threads/#{thread}/messages", %{"text" => "Yes"})
+        |> json_response(200)
+
+      {out, 0} = live(c, ["wait", "--after", "#{cursor}"])
+      [line, said] = String.split(out, "\n", trim: true)
+      assert %{"text" => "Yes", "id" => id} = Jason.decode!(line)
+      assert id == plain["message"]["id"]
+      assert Jason.decode!(said) == %{"cursor" => id}
+      refute out =~ "roast"
+      refute out =~ "psst"
+
+      {out, 0} = live(c, ["thread", "#{thread}"])
+      assert Enum.map(Jason.decode!(out)["messages"], & &1["text"]) == ["Ready?", "Yes"]
+
+      {out, 0} = live(c, ["threads"])
+      ids = Enum.map(Jason.decode!(out)["threads"], & &1["id"])
+      assert thread in ids
+      refute hidden_thread in ids
+
+      assert {_, 4} = live(c, ["thread", "#{hidden_thread}"])
+      assert {_, 4} = live(c, ["file", "#{hidden_file}", "--out", Path.join(dir(), "x.png")])
+    end
+
     test "the loop: send, wait, a card, its answer, approved, spend, withdraw, a release", c do
       owner = account("owner")
       member = account("member")

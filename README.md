@@ -67,13 +67,13 @@ end
 ```elixir
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
-  def up, do: Workshop.Migration.up(version: 2)
+  def up, do: Workshop.Migration.up(version: 3)
   def down, do: Workshop.Migration.down(version: 1)
 end
 ```
 
-An app that ran `up(version: 1)` before adopts v2 with a new migration of
-its own: `up(version: 2)` / `down(version: 2)` (docs/host.md).
+An app on an earlier version adopts a later one with a new migration of
+its own: `up(version: N)` / `down(version: N)` (docs/host.md).
 
 **5. The router**, at the top level:
 

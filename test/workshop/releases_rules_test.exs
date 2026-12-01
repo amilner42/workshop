@@ -191,6 +191,11 @@ defmodule Workshop.ReleasesRulesTest do
       _ -> nil
     end)
 
+    TestStore.stub(:agent_thread, fn
+      7 -> %{id: 7, title: "Point numbers"}
+      _ -> nil
+    end)
+
     TestStore.stub(:put_release, fn draft ->
       wrote.(draft)
 

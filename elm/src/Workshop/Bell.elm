@@ -88,6 +88,7 @@ type alias Item =
     , latestMs : Int
     , unread : Bool
     , card : Bool
+    , note : Bool
     }
 
 
@@ -394,6 +395,7 @@ itemDecoder =
         (D.field "latest_ms" D.int)
         (D.field "unread" D.bool)
         (D.oneOf [ D.field "card" D.bool, D.succeed False ])
+        |> D.andThen (\item -> D.map item (D.oneOf [ D.field "note" D.bool, D.succeed False ]))
 
 
 subscriptions : Model -> Sub Msg
@@ -547,7 +549,8 @@ groups entries =
     ( fresh, read ++ List.drop entries.first entries.items )
 
 
-{-| One entry: the agent's disc (a rocket for a card waiting), the line,
+{-| One entry: the agent's disc (a rocket for a card waiting; speech
+bubbles for a note someone left the reader), the line,
 then when and the thread's title; while unread the row is tinted, its line
 bold and a red dot at its end. Every row is one height, read or not.
 -}
@@ -555,14 +558,17 @@ itemView : Int -> Item -> Html Msg
 itemView now item =
     Html.a
         [ class "ws-bell-item"
-        , classList [ ( "is-unread", item.unread ), ( "is-card", item.card ) ]
+        , classList [ ( "is-unread", item.unread ), ( "is-card", item.card ), ( "is-note", item.note ) ]
         , href item.path
         , attribute "data-kind" item.kind
         , attribute "data-subject" item.subject
         ]
         [ Html.span [ class "ws-bell-av", attribute "aria-hidden" "true" ]
             [ Icon.icon
-                (if item.card then
+                (if item.note then
+                    "chat-bubble-left-right"
+
+                 else if item.card then
                     "rocket-launch"
 
                  else

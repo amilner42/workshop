@@ -50,7 +50,30 @@ subjects =
 suite : Test
 suite =
     describe "Workshop.Bell"
-        [ test "a page reads the server's shape; an entry it cannot read is left out" <|
+        [ test "a note someone left the reader is read as one (an older server's entry is not)" <|
+            \_ ->
+                let
+                    note =
+                        E.object
+                            [ ( "kind", E.string "workshop" )
+                            , ( "subject", E.string "5" )
+                            , ( "note", E.bool True )
+                            , ( "line", E.string "Alex left you a note" )
+                            , ( "sub", E.string "Prompts" )
+                            , ( "path", E.string "/workshop/t/5" )
+                            , ( "latest_ms", E.int 1000 )
+                            , ( "unread", E.bool True )
+                            , ( "card", E.bool False )
+                            ]
+                in
+                case page [ note, item "2" False ] of
+                    Ok p ->
+                        Expect.equal (List.map (\i -> ( i.line, i.note )) p.items)
+                            [ ( "Alex left you a note", True ), ( "The agent wrote", False ) ]
+
+                    Err e ->
+                        Expect.fail (D.errorToString e)
+        , test "a page reads the server's shape; an entry it cannot read is left out" <|
             \_ ->
                 case page [ item "1" True, E.object [ ( "kind", E.string "x" ) ], item "2" False ] of
                     Ok p ->

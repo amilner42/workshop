@@ -134,9 +134,37 @@ defmodule Workshop.Wire do
   end
 
   @doc """
+  A message's reactions, as people read them: `[{reaction, count, by}]`,
+  in the set's order (`Workshop.Rules.reactions/0`), only the kinds left
+  at least once; `by` is `[{id, name}]`, oldest first. Never on the
+  agent's wire.
+  """
+  def reactions_json(reactions) do
+    grouped = Enum.group_by(reactions, & &1.reaction)
+
+    for {key, _, _} <- Rules.reactions(), people = Map.get(grouped, key), people != nil do
+      object([
+        {"reaction", key},
+        {"count", length(people)},
+        {"by", Enum.map(people, &object([{"id", &1.user_id}, {"name", &1.name}]))}
+      ])
+    end
+  end
+
+  @doc "The reaction set for the client: `[{reaction, glyph, label}]`."
+  def reaction_kinds_json do
+    Enum.map(Rules.reactions(), fn {key, glyph, label} ->
+      object([{"reaction", key}, {"glyph", glyph}, {"label", label}])
+    end)
+  end
+
+  @doc """
   A message as the people's client reads it. `client_ref` echoes the
   sender's own optimistic id on the copy that answers its send (and on the
   broadcast of it), so its tab swaps the pending one for the real.
+  `aside` (it tags someone: never the agent's), `tags` (`[{id, name,
+  written}]`: whom, their name now, and the tag as written) and
+  `reactions` are people's alone.
   """
   def message_json(message, client_ref) do
     base = Workshop.Config.path() <> "/files/"
@@ -153,7 +181,14 @@ defmodule Workshop.Wire do
       {"answer_of", of && of.id},
       {"images", Enum.map(message.images, &image_json(&1, base))},
       {"at_ms", message.inserted_ms},
-      {"client_ref", client_ref}
+      {"client_ref", client_ref},
+      {"aside", Map.get(message, :aside, false)},
+      {"tags",
+       Enum.map(
+         Map.get(message, :tags, []),
+         &object([{"id", &1.user_id}, {"name", &1.name}, {"written", &1.written}])
+       )},
+      {"reactions", reactions_json(Map.get(message, :reactions, []))}
     ])
   end
 
@@ -221,7 +256,8 @@ defmodule Workshop.Wire do
   @doc """
   A message as the agent reads it (inbox and threads): who wrote it and in
   what role, its thread, its words, its file ids, and for an answer the
-  card's verified outcome.
+  card's verified outcome. Never an aside (the store's agent reads leave
+  them out), and nothing of tags or reactions.
   """
   def agent_message_json(message, thread_title) do
     {author_kind, author_id, name, role} =

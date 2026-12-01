@@ -1,8 +1,9 @@
 // The Workshop live (`Workshop.Page`; docs/client.md): its own socket and
 // two channels -- `workshop:lobby` (a line per message anywhere, for the
 // list's unread counts) and `workshop:<thread>` (the open thread's
-// messages, card answers, status and renames) -- relayed to Elm on one
-// port, plus the thread pane's scrolling and the visual viewport (so the
+// messages, card answers, status, renames, reactions and who is typing) --
+// relayed to Elm on one port, the reader's own typing sent up the thread's
+// channel (`workshopTyping`), plus the thread pane's scrolling and the visual viewport (so the
 // composer rides above an iPhone's keyboard).
 //
 // The bell in the host's bar (`Workshop.Bell`) listens to the same lobby
@@ -132,10 +133,19 @@ export const installWorkshop = (app, csrfToken, opts = {}) => {
     if (threadId > 0) {
       // A rejoin after a drop asks the thread again (anything missed while
       // away), so the page hears "joined" every time.
-      thread = joinOnce(`workshop:${threadId}`, ["message", "card", "status", "thread"], () =>
-        send({ type: "joined", payload: { thread: threadId } }),
+      thread = joinOnce(
+        `workshop:${threadId}`,
+        ["message", "card", "status", "thread", "reactions", "typing"],
+        () => send({ type: "joined", payload: { thread: threadId } }),
       );
     }
+  });
+
+  // The reader is typing in the open thread: said up its channel (the page
+  // sends this at most once every 2.5 s; the server relays it to the
+  // thread's others, never stores it, and drops a flood).
+  app.ports.workshopTyping?.subscribe(() => {
+    if (thread && threadId > 0) thread.push("typing", {});
   });
 
   app.ports.workshopClose?.subscribe(() => {

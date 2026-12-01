@@ -168,12 +168,17 @@ on each call so a sign-out ends the joins. Answer nil for a read-only view.
 A join by anybody else gets `{:error, %{reason: "unmatched topic"}}`, what
 a topic with no channel gets.
 
+The client sends one event up a thread's channel, `typing`
+(docs/workshop.md, "Typing"); the channel relays it after asking the rule
+again, rate-limited, and stores nothing. The host's socket needs nothing
+more for it.
+
 ## The migration
 
 ```elixir
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
-  def up, do: Workshop.Migration.up(version: 2)
+  def up, do: Workshop.Migration.up(version: 3)
   def down, do: Workshop.Migration.down(version: 1)
 end
 ```
@@ -188,6 +193,7 @@ migration calling `up(version: N)`.
 |---|---|
 | 1 | `users.workshop_role` (its check, and a unique partial index `users_one_workshop_owner`: one owner at most), the Workshop's tables |
 | 2 | any number of owners: drops `users_one_workshop_owner` where it exists. `down(version: 2)` makes it again only while at most one account is an owner, and otherwise raises with a sentence saying so and changes nothing |
+| 3 | people to people: `workshop_messages.aside` (boolean, not null, default false, with a check: a person's text only), `workshop_tags` and `workshop_reactions` (docs/workshop.md, "The rows"). `down(version: 3)` drops the two tables and the column |
 
 An app that ran v1 adopts v2 with its own migration:
 
@@ -204,6 +210,25 @@ end
 An app that made `users.workshop_role` and its one-owner index itself
 (same name) gets it dropped the same way: v2 drops the index by name.
 
+An app on v2 adopts v3 the same way:
+
+```elixir
+defmodule MyApp.Repo.Migrations.WorkshopPeopleChat do
+  use Ecto.Migration
+  # A column with a constant default (no row rewritten) and two new
+  # tables: expand-only.
+  def up, do: Workshop.Migration.up(version: 3)
+  def down, do: Workshop.Migration.down(version: 3)
+end
+```
+
+v3 is expand-only, but code still running v2's library during a rolling
+deploy knows nothing of asides: a machine on the old code would hand the
+agent an aside written through a machine on the new one. The window is the
+deploy's; an app that runs more than one machine and cares should let the
+deploy finish before people write asides (a single machine has no such
+window).
+
 ## What the host's own pages ask
 
 ```elixir
@@ -211,7 +236,7 @@ Workshop.enter?(reader)   # the page route, and whether to draw a Workshop row
 Workshop.role(reader)     # "owner" | "member" | nil, for the shell's first frame
 Workshop.me(reader)       # %{role: "owner", unread: 2} | nil, for the host's /me (unchanged by v2)
 Workshop.Bell.notes(reader, before_ms, limit)
-                          # [%{kind: "workshop", subject, line, sub, path, latest_ms, unread, card}]
+                          # [%{kind: "workshop", subject, note, line, sub, path, latest_ms, unread, card}]
 Workshop.Bell.unread(reader)
 Workshop.Bell.mark(reader, subject, at_ms)   # the bell's own "read up to here"
 ```
