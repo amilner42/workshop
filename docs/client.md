@@ -73,7 +73,7 @@ type alias Config =
     , csrfRefresh : Maybe String -- GET answering {"csrf": "..."}, asked once when a write is refused as forged
     , apiBase : String           -- "/papi/workshop"
     , pageBase : String          -- "/workshop"
-    , ownerName : Maybe String   -- a member's "Waiting for <name>"; Nothing: "Waiting for the owner"
+    , ownerName : Maybe String   -- a member's "Waiting for <name>", given only while there is exactly one owner; Nothing: "Waiting for an owner"
     }
 
 config =
@@ -83,6 +83,13 @@ config =
 
 When the host learns a newer token (its own "who am I" read), it passes
 the page a new config: `Page.withConfig config model`.
+
+A card's foot: every owner sees Ship it and Not yet (the first tap answers
+for all; the others see the stamp at once, through the channel's `card`
+event); a member sees "Waiting for <ownerName>" or, without one, "Waiting
+for an owner"; an answered card's stamp names who answered ("Shipped by
+<name>", "Held by <name>"). One line either way: the foot keeps its
+height whatever the words.
 
 The CSRF retry is the reference's: a write answered 403 with error code
 `csrf` asks `csrfRefresh` for the session's current token and sends the
@@ -277,7 +284,7 @@ tokens must honour `[data-scheme="dark"]` (`color-scheme: dark`, and
 | `--fg-on-notice` | text on `--notice` | `#23243a` | `#23243a` |
 | `--fg-error` | a failed send's words, the composer's notice | `#e3453b` | `#ff8f84` |
 | `--border` | hairlines | `rgba(24,32,64,.14)` | `rgba(255,255,255,.08)` |
-| `--border-strong` | a focused field, the owner's chip, the live release | `rgba(24,32,64,.25)` | `rgba(255,255,255,.16)` |
+| `--border-strong` | a focused field, an owner's chip, the live release | `rgba(24,32,64,.25)` | `rgba(255,255,255,.16)` |
 | `--border-bold` | the Ship it button's and the Needs you tag's edge | `#23243a` | `#9aa0b9` |
 | `--focus-ring` | keyboard focus | `#2f5fd0` | `#8fb0ff` |
 | `--accent` | the agent: its avatar and chip, Ship it, Send when ready, Needs you | `#ffd93d` | `#ffd93d` |
@@ -342,7 +349,7 @@ request with `x-csrf-token`:
 | `GET threads/:id?before=` | a thread |
 | `POST threads`, `POST threads/:id/messages` | a message: JSON `{text, client_ref}`, or multipart (`text`, `client_ref`, `images[]`) when it carries images |
 | `POST threads/:id/read`, `/title`, `/archive`, `/unarchive` | |
-| `POST messages/:id/answer` | `{answer: approve \| decline}` (the owner) |
+| `POST messages/:id/answer` | `{answer: approve \| decline}` (any owner; the first answer stands) |
 | `GET releases?before=` | the releases |
 
 The socket joins `workshop:lobby` (`activity`) and `workshop:<id>`

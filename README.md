@@ -3,14 +3,16 @@
 A private chat inside a Phoenix app where the people building it talk with
 their development agent.
 
-- **Role-holders only.** One owner and a few members. For everyone else
+- **Role-holders only.** One or more owners and a few members (an app that
+  wants a single owner grants one). For everyone else
   (guests, other accounts, an admin's read-only view) the Workshop does not
   exist: every door answers as an unknown address.
-- **An agent with a token.** A Claude Code session on the owner's laptop
+- **An agent with a token.** A Claude Code session on an owner's laptop
   reads and writes through a bearer-token API, long-polling so it wakes
   only when someone writes (`bin/workshop`).
 - **Ship cards.** The agent posts a card naming the exact commit it wants
-  to ship; only the owner's tap approves it, once, and the agent checks
+  to ship; only an owner's tap approves it (any owner's, the first tap
+  only), and the agent checks
   that approval by card id before it acts, then spends it.
 - **Releases.** After each deploy the agent writes up what shipped, beside
   the commit the running build reports.
@@ -65,10 +67,13 @@ end
 ```elixir
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
-  def up, do: Workshop.Migration.up(version: 1)
+  def up, do: Workshop.Migration.up(version: 2)
   def down, do: Workshop.Migration.down(version: 1)
 end
 ```
+
+An app that ran `up(version: 1)` before adopts v2 with a new migration of
+its own: `up(version: 2)` / `down(version: 2)` (docs/host.md).
 
 **5. The router**, at the top level:
 
@@ -105,7 +110,9 @@ Replace `plug Plug.Parsers, ...` with `plug Workshop.Web.Parsers, ...`
 `openssl rand -base64 48`) in production's secrets. Unset, the agent API
 is closed.
 
-**9. Grant**: a dry run, then the write.
+**9. Grant**: a dry run, then the write. Any number of accounts may be
+owners; each owner's sign-in can approve a deploy, so grant as few as you
+need (one, if the app wants a single owner).
 
 ```
 mix workshop.grant alice --role owner

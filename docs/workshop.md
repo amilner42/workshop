@@ -1,11 +1,12 @@
 # The Workshop
 
-A private chat inside the host app where the owner and invited members
-talk with the development agent: a Claude Code session on the owner's
+A private chat inside the host app where the owners and invited members
+talk with the development agent: a Claude Code session on an owner's
 laptop. People write in threads at the host's `/workshop`. The agent
 reads and writes through a token-authenticated API, waking only when
 someone writes (`bin/workshop wait`). An approval card in a thread is
-answered only by the owner, and the app records that answer.
+answered only by an owner (any of them, once), and the app records that
+answer and who gave it.
 
 How a host carries it: `docs/host.md`. Running the agent: `docs/agent.md`.
 The page: `docs/client.md`.
@@ -22,8 +23,14 @@ The page: `docs/client.md`.
 
       bin/my_app rpc 'Workshop.Release.grant("alice", role: "owner", dry_run: false)'
 
-- There is one owner at most (a unique index): the one account whose tap
-  approves a card.
+- Any number of accounts may be owners, and each owner's tap approves a
+  card: owners have equal authority. An app that wants a single owner
+  simply grants one. (Before migration v2 a unique index allowed one at
+  most; v2 drops it.)
+- Revoking the last owner, or making them a member, is allowed (an
+  operator may need exactly that), but the dry run and the write both say
+  that no owner remains and that no card can be answered until one is
+  granted.
 - For everyone else the Workshop does not exist. That covers a guest, an
   account with no role, and **any session the host names no reader for**
   (`Workshop.Host`): a read-only view of another account, even one that
@@ -74,10 +81,14 @@ The page: `docs/client.md`.
   else configures one.
 - **Approvals.** The agent posts a card with a title, a body, up to ten
   images and an opaque `ref`. Only an account with role `owner` can answer
-  it (`POST <path>/messages/:id/answer`); a member gets 404. The answer is
-  stored with the owner's id, the role they held and the time, and only
-  once: the write is `WHERE approval_state = 'pending'`, so a second tap or
-  a race writes nothing (409). The agent API has no route that answers a
+  it (`POST <path>/messages/:id/answer`), and any owner may; a member gets
+  404. The answer is stored with the answering owner's id, the role they
+  held and the time, and only once: the write is `WHERE approval_state =
+  'pending'`, so a second tap, another owner's tap or a race writes
+  nothing (409). The write also lands only while the answerer holds
+  `owner` at that moment (a role taken between the door's check and the
+  write: 404, as for a member). An approval counts whichever owner gave
+  it; the card's facts name who did. The agent API has no route that answers a
   card. The checked fact is `bin/workshop approved --card ID --ref REF`
   (it reads `GET agent/approvals/:id` and checks the card, its ref, its
   state, the answerer's role at answer time and that it is not spent);
@@ -89,10 +100,10 @@ The page: `docs/client.md`.
   (`POST agent/approvals/:id/withdraw`, `bin/workshop withdraw`): only a
   pending card (409 otherwise), once (a second call keeps the first
   time), stored as `approval_state = 'withdrawn'` with `withdrawn_at`. The
-  write is `WHERE approval_state = 'pending'`, like the owner's answer, so
+  write is `WHERE approval_state = 'pending'`, like an owner's answer, so
   of a tap and a withdrawal at once only one lands. A withdrawn card is
   never answered (409 "That card was withdrawn."), never approved and
-  never spent; `approved` answers 14. It no longer needs the owner: the
+  never spent; `approved` answers 14. It no longer needs an owner: the
   list's pin, `needs_you` and the bell ask for pending cards only (an
   unread withdrawn card still rings, as "The agent wrote"). Open threads
   swap the card at once (the channel's `card` event). Only the agent can
@@ -137,18 +148,19 @@ The page: `docs/client.md`.
 
 ## The rows
 
-`Workshop.Migration` v1 (docs/host.md, "The migration"):
+`Workshop.Migration` v1, and v2 (which only drops v1's one-owner index;
+docs/host.md, "The migration"):
 
 | table | what |
 |---|---|
-| `users.workshop_role` | `owner` \| `member` \| null (a check), one owner at most |
+| `users.workshop_role` | `owner` \| `member` \| null (a check); any number of owners since v2 (v1 had a one-owner index) |
 | `workshop_threads` | title, `created_by` (null: the agent), `archived_at`, `last_message_at`, the agent's status (`status_state`, `status_text`, `status_at`) |
 | `workshop_messages` | the id is the cursor; `author_kind` user\|agent (`user_id` null for the agent); `author_role`; `kind` text\|status\|approval\|answer; `body`; `replies` (up to 4, each at most 40 characters, agent only); card fields (`approval_title`, `approval_ref`, `approval_state` pending\|approved\|declined\|withdrawn, `answered_by`, `answered_at`, `answered_role`, `spent_at`, `withdrawn_at`); `answer_of` (an answer's card) |
 | `workshop_files` | `message_id`, sniffed `content_type`, `size`, `width`, `height`, `bytes` |
 | `workshop_reads` | `(user_id, thread_id) -> last_read_message_id` (it only moves forward) |
 | `workshop_releases` | one row per deploy: `version` (`v553`, unique) and its `number`, `sha` (40 hex), `body`, `thread_ids` (bigint[]), `shipped_at`, `inserted_at`, `updated_at` |
 
-The owner's answer is a row of its own (`kind = 'answer'`, body "Ship it"
+An owner's answer is a row of its own (`kind = 'answer'`, body "Ship it"
 or "Not yet"), so the agent's cursor picks it up. Its meaning comes from
 the card's state, never from the words in it.
 
@@ -175,21 +187,23 @@ The decisions are `Workshop.Rules`, `Workshop.Image`, `Workshop.Releases`,
 ## The list
 
 A page is 30 threads, newest activity first, keyed on (activity, id): however
-many threads anyone makes, every older one is a page or two away. The
+many threads anyone makes, every older one is a page or two away. Every
 owner's first page (and the agent's) leads with every thread holding a
-card that waits for the owner, **archived or not** (`needs_you` for the
-owner, `pending_card` for all); no later page repeats them. Each line
+card that waits for an owner, **archived or not** (`needs_you` for every
+owner, `pending_card` for all); no later page repeats them. A card waits
+for the owners together: once one answers it, it leaves every owner's
+pins. Each line
 carries the newest text, card or answer as `preview` (a status line is
 none), the unread count (texts and cards by others after the reader's
 mark), and the agent's status while it works.
 
-**Archived threads.** Archiving (the thread's maker or the owner) takes a
+**Archived threads.** Archiving (the thread's maker or an owner) takes a
 thread out of everyone's list; un-archiving (the same people) puts it
 back. `?archived=all` is the open and the archived threads together, by
-activity, with the owner's pins first on the first page; `?archived=1` is
+activity, with the owners' pins first on the first page; `?archived=1` is
 the archived threads alone, with no pins. An archived thread opens and
 may be written in, and stays archived. A card waiting in an archived
-thread is still pinned on the owner's open list and still rings the
+thread is still pinned on every owner's open list and still rings every
 owner's bell.
 
 ## The bell
@@ -197,8 +211,10 @@ owner's bell.
 `Workshop.Bell.notes/3` lists, for a role-holder, each thread where the
 agent wrote a message or a card since they last read it: "The agent asks
 to ship" for a card still waiting, else "The agent wrote", the thread's
-title under it, the path `<page_path>/t/<id>`. For the owner a thread
+title under it, the path `<page_path>/t/<id>`. For every owner a thread
 whose newest agent message is a waiting card stays even once archived.
+Unread counts and read marks are each reader's own: one owner reading a
+thread does not quiet it for another.
 `Workshop.me/1` returns `%{role, unread}` for the host's `/me`. The host
 renders its own bell.
 
@@ -210,16 +226,16 @@ People, under `path` (default `/papi/workshop`); every answer is
 | | |
 |---|---|
 | `GET /?before=` | `{role, me, shortcuts, threads, more}`: a page of 30 threads not archived, newest activity first; `more` is the next page's cursor (`<us>_<id>`) or null. Each thread `{id, title, archived, last_message_ms, last_message_id, unread, status, needs_you, pending_card, preview}`; `preview` is `{agent, author_id, name, text, images, card}` |
-| `GET /?archived=all&before=` | the same shape (`archived: "all"`): open and archived together, the owner's pins first |
+| `GET /?archived=all&before=` | the same shape (`archived: "all"`): open and archived together, an owner's pins first |
 | `GET /?archived=1&before=` | the same shape (`archived: true`), archived only, no pins |
 | `POST /threads` | a new thread and its first message (`text`, `title?`, `client_ref?`, plus `images[]` as multipart; words alone as JSON): `{message, thread}` |
 | `GET /threads/:id?before=` | `{role, me, thread, shortcuts, messages, more}`: fifty a page, oldest first; `more` a boolean |
 | `POST /threads/:id/messages` | a message (as above) |
-| `POST /threads/:id/title` | `{title}`: `{thread}` (the maker or the owner) |
-| `POST /threads/:id/archive` | `{}` (the maker or the owner) |
-| `POST /threads/:id/unarchive` | `{thread}` (the maker or the owner) |
+| `POST /threads/:id/title` | `{title}`: `{thread}` (the maker or an owner) |
+| `POST /threads/:id/archive` | `{}` (the maker or an owner) |
+| `POST /threads/:id/unarchive` | `{thread}` (the maker or an owner) |
 | `POST /threads/:id/read` | `{message_id}`: the reader's mark moves forward |
-| `POST /messages/:id/answer` | `{answer: approve\|decline}`: the owner only; once (409 after); a withdrawn card is 409 "That card was withdrawn." `{card}` |
+| `POST /messages/:id/answer` | `{answer: approve\|decline}`: an owner only (any owner); once, whoever answers (409 after, for every owner); a withdrawn card is 409 "That card was withdrawn." `{card}` |
 | `GET /files/:id` | an image |
 | `GET /releases?before=` | `{live, releases, more}` |
 
@@ -234,13 +250,13 @@ The agent, under `<path>/agent`:
 
 | | |
 |---|---|
-| `GET inbox?after=<id>&wait=<0..25>` | people's messages and the owner's answers after the cursor, across all threads: `{messages, cursor, latest_id}`. A message is `{id, thread_id, thread_title, kind, author, author_id, name, role, text, replies, file_ids, approval, at_ms}`; `approval` (for an answer, or a card) is `{message_id, ref, title, state, approved_by_owner, answered_by, answered_at_ms}` |
+| `GET inbox?after=<id>&wait=<0..25>` | people's messages and the owners' answers after the cursor, across all threads: `{messages, cursor, latest_id}`. A message is `{id, thread_id, thread_title, kind, author, author_id, name, role, text, replies, file_ids, approval, at_ms}`; `approval` (for an answer, or a card) is `{message_id, ref, title, state, approved_by_owner, answered_by, answered_at_ms}` |
 | `POST messages` | `{thread_id \| title, text, replies?, kind?: text\|status}` as JSON, or the same fields (`replies[]`) as multipart with up to ten `images[]` (the older `image` counts with them; then `text` may be empty) |
 | `POST approvals` | `thread_id, title, body, ref`, plus up to ten `images[]` |
 | `PUT status` | `{thread_id, state: idle\|thinking\|building\|gate\|deploying\|waiting, text}` |
 | `GET threads?before=`, `GET threads/:id?before=` | a page (pins first, then newest activity), and a thread in the inbox's shape |
 | `GET approvals/:message_id` | a card's facts only: `{approval: {id, thread_id, ref, state, approved_by_owner, answered_by: {id, name, role_at_answer}, answered_at_ms, spent, spent_at_ms, withdrawn, withdrawn_at_ms}}`; anything else 404 |
-| `POST approvals/:message_id/spend` | `spent_at` set once; only a card the owner approved (else 409) |
+| `POST approvals/:message_id/spend` | `spent_at` set once; only a card an owner approved (else 409) |
 | `POST approvals/:message_id/withdraw` | a pending card taken back, once; an answered card is 409; not a card 404 |
 | `GET files/:id` | an image |
 | `POST releases` | `{version, sha, text, thread_ids?, shipped_at?}`: an upsert by `version`. `version` is `v` and digits, `sha` the full 40-hex commit, `text` 1 to 2,000 characters and at most 8,000 bytes, `thread_ids` at most 10 threads that exist, `shipped_at` ISO 8601 with a zone (else now; not more than ten minutes ahead, not before 2026). `{release, live}` |
@@ -295,7 +311,7 @@ backoff (1, 2, 4, 8, 16 s).
 
 | exit | meaning |
 |---|---|
-| 0 | done (`approved`: approved by the owner, not spent) |
+| 0 | done (`approved`: approved by an owner, not spent) |
 | 2 | usage (a missing or refused URL included) |
 | 3 | no token |
 | 4 | 404: a wrong or missing token, or nothing there |

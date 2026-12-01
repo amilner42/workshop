@@ -6,9 +6,9 @@ detail is in `docs/`.
 ## What this is
 
 `workshop`: a private chat inside a Phoenix app where role-holders (one
-owner, some members) talk with a development agent that reads and writes
-through a token API, posts ship cards only the owner can approve, and
-records releases. Elixir on the server (`lib/`), Elm, JS and CSS on the
+or more owners, some members) talk with a development agent that reads
+and writes through a token API, posts ship cards only an owner can
+approve, and records releases. Elixir on the server (`lib/`), Elm, JS and CSS on the
 client (`elm/`, `assets/`), `bin/workshop` for the agent's laptop.
 
 - `README.md`: what it is and the install.
@@ -39,7 +39,7 @@ client (`elm/`, `assets/`), `bin/workshop` for the agent's laptop.
 - `bin/check` must pass before a commit: format, compile with warnings as
   errors, the tests.
 - **This repo is public.** No person's name, email, host app name or
-  domain, ticket id, local path or secret. Write "the host app", "the
+  domain, ticket id, local path or secret. Write "the host app", "an
   owner", "a member". No emojis.
 - Never print, log or commit an agent token. The dev token a host sets is
   in the host's `config/dev.exs`, never here.

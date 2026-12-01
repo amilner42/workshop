@@ -16,8 +16,8 @@ Workshop assumes of it. The client half documents its own side in
   | `name` | `citext` (or `text`), unique | the username: shown as the author's name, and how the operator tasks find an account (any case) |
 
   The Workshop's migration adds `users.workshop_role` (`owner`, `member`
-  or null, with a check, and a unique partial index so there is one owner
-  at most), and its tables reference `users(id)`: deleting an account
+  or null, with a check; any number of owners), and its tables reference
+  `users(id)`: deleting an account
   keeps its messages (their author becomes null and shows as "Someone")
   and drops its read marks.
 
@@ -173,7 +173,7 @@ a topic with no channel gets.
 ```elixir
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
-  def up, do: Workshop.Migration.up(version: 1)
+  def up, do: Workshop.Migration.up(version: 2)
   def down, do: Workshop.Migration.down(version: 1)
 end
 ```
@@ -182,14 +182,34 @@ It must run after the migration that makes `users`. v1 makes each piece
 only where it is missing, so an app that already holds exactly this shape
 runs it as a no-op that records the version (on `workshop_threads`'
 comment). A later version of the library is adopted with a new host
-migration calling `up(version: 2)`.
+migration calling `up(version: N)`.
+
+| version | what |
+|---|---|
+| 1 | `users.workshop_role` (its check, and a unique partial index `users_one_workshop_owner`: one owner at most), the Workshop's tables |
+| 2 | any number of owners: drops `users_one_workshop_owner` where it exists. `down(version: 2)` makes it again only while at most one account is an owner, and otherwise raises with a sentence saying so and changes nothing |
+
+An app that ran v1 adopts v2 with its own migration:
+
+```elixir
+defmodule MyApp.Repo.Migrations.WorkshopSeveralOwners do
+  use Ecto.Migration
+  # Drops a uniqueness rule: a relaxation, so code still running v1's
+  # library (during a rolling deploy) works on the new schema.
+  def up, do: Workshop.Migration.up(version: 2)
+  def down, do: Workshop.Migration.down(version: 2)
+end
+```
+
+An app that made `users.workshop_role` and its one-owner index itself
+(same name) gets it dropped the same way: v2 drops the index by name.
 
 ## What the host's own pages ask
 
 ```elixir
 Workshop.enter?(reader)   # the page route, and whether to draw a Workshop row
 Workshop.role(reader)     # "owner" | "member" | nil, for the shell's first frame
-Workshop.me(reader)       # %{role: "owner", unread: 2} | nil, for the host's /me
+Workshop.me(reader)       # %{role: "owner", unread: 2} | nil, for the host's /me (unchanged by v2)
 Workshop.Bell.notes(reader, before_ms, limit)
                           # [%{kind: "workshop", subject, line, sub, path, latest_ms, unread}]
 Workshop.Bell.unread(reader)
@@ -204,6 +224,10 @@ put no `workshop` key at all in `/me` for them (`me/1` is nil).
 - the app shell at the three page addresses, for a role-holder only;
 - the reader's role in the shell's first frame (`Workshop.role/1`) and in
   the host's `/me` (`Workshop.me/1`: `{role, unread}`);
+- optionally, for a member's "Waiting for ..." under a card, the owner's
+  name (`Config.ownerName`): give it only while there is exactly one owner
+  (one row of `users WHERE workshop_role = 'owner'`); with several, or
+  none, give `Nothing` and the page says "Waiting for an owner";
 - a CSRF token the client sends as `x-csrf-token` on the people's POSTs,
   and a way to get a fresh one after a 403 `csrf` (the reference host
   answers it in its `/papi/me` as `csrf`). That endpoint is the host's,
@@ -216,6 +240,13 @@ put no `workshop` key at all in `/me` for them (`me/1` is nil).
 mix workshop.grant <username> --role owner|member [--write]   # a dry run without --write
 mix workshop.revoke <username> [--write]
 ```
+
+Any number of accounts may be owners; an app that wants a single owner
+grants one. Revoking the last owner, or making them a member, goes
+through, and the line says so: `... No owner remains: no card can be
+answered until one is granted` (the dry run: `no owner would remain, and
+no card could be answered until one is granted`). The result map carries
+`no_owner_left: true` then.
 
 From a release, inside the running node (so open channels are told at
 once on every machine):
