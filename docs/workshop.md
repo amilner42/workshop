@@ -1,0 +1,332 @@
+# The Workshop
+
+A private chat inside the host app where the owner and invited members
+talk with the development agent: a Claude Code session on the owner's
+laptop. People write in threads at the host's `/workshop`. The agent
+reads and writes through a token-authenticated API, waking only when
+someone writes (`bin/workshop wait`). An approval card in a thread is
+answered only by the owner, and the app records that answer.
+
+How a host carries it: `docs/host.md`. Running the agent: `docs/agent.md`.
+The page: `docs/client.md`.
+
+## Who can see it
+
+- `users.workshop_role` is `owner`, `member` or null. Only the operator
+  task sets it, and no page can:
+
+      mix workshop.grant <username> --role owner|member [--write]   # dry run without --write
+      mix workshop.revoke <username> [--write]
+
+  From a release, with `rpc` (below):
+
+      bin/my_app rpc 'Workshop.Release.grant("alice", role: "owner", dry_run: false)'
+
+- There is one owner at most (a unique index): the one account whose tap
+  approves a card.
+- For everyone else the Workshop does not exist. That covers a guest, an
+  account with no role, and **any session the host names no reader for**
+  (`Workshop.Host`): a read-only view of another account, even one that
+  holds a role:
+  - the host's `/workshop`, `/workshop/t/:id` and `/workshop/releases`
+    are its unknown page;
+  - every API door answers exactly as an unknown address does
+    (`Workshop.Web.Door` asks before forgery protection and before the
+    body is read, so it is never a 403, and an upload is never read);
+  - a join on `workshop:*` gets `unmatched topic`, the answer a topic with
+    no channel gets;
+  - `Workshop.me/1` and `Workshop.role/1` are nil, so the host's shell
+    draws no Workshop row.
+- The rule lives in one place: `Workshop.Rules.enter/1`. The host's page
+  route, the door plug, every handler and the channel all ask it.
+
+## The security model
+
+- **Author from the session.** A message's author is the reader's account
+  or, on the agent API, `agent`. Nothing in a request body can name an
+  author. A message stores the role its author held when it was written.
+- **Text is text.** Messages are plain text of up to 8,000 characters and
+  32,000 bytes (`Rules.check_text/2`), line breaks stored as `\n`
+  whatever the door sent (a multipart form's CRLF included:
+  `Rules.newlines/1`; matched on grapheme clusters, so a lone CR directly
+  before a CRLF is kept as written). The client draws them as text:
+  nothing is ever parsed as HTML.
+- **Budgets.** Counted in Postgres, so the same on every machine
+  (`Rules.budget/2`): 2,000 messages and 200 MB of images per account a
+  day, and 2 GB of images in the whole Workshop (an upload past it is
+  refused with a sentence that says so). Per node, on top
+  (`Workshop.Limiter`): people may send 30 messages a minute and 600 an
+  hour per account, and do 120 other acts a minute (rename, archive, mark
+  read, answer); 120 image fetches a minute; 20 uploads a minute. The
+  agent may make 240 requests a minute per address and 240 per token. A
+  wrong token still spends from the address's budget, and is answered as
+  an unknown address even past it (a 429 would tell a stranger the API
+  is on). A limiter that does not answer fails open.
+- **The agent API** (`<path>/agent/*`) accepts only `Authorization:
+  Bearer <token>`. The token is compared in constant time
+  (`Plug.Crypto.secure_compare/2`) against `WORKSHOP_AGENT_TOKEN`. The API
+  is closed by default: if the variable is unset or shorter than 32 bytes,
+  every route answers as an unknown address, and so does a missing or
+  wrong token. It never takes a token from a URL or a query string. It has
+  no session and no cookie, so it needs no CSRF check. The token is never
+  logged and never sent to a client. A dev server may use a fixed token
+  from the host's `config/dev.exs` when the variable is unset; nothing
+  else configures one.
+- **Approvals.** The agent posts a card with a title, a body, up to ten
+  images and an opaque `ref`. Only an account with role `owner` can answer
+  it (`POST <path>/messages/:id/answer`); a member gets 404. The answer is
+  stored with the owner's id, the role they held and the time, and only
+  once: the write is `WHERE approval_state = 'pending'`, so a second tap or
+  a race writes nothing (409). The agent API has no route that answers a
+  card. The checked fact is `bin/workshop approved --card ID --ref REF`
+  (it reads `GET agent/approvals/:id` and checks the card, its ref, its
+  state, the answerer's role at answer time and that it is not spent);
+  the inbox's `approval.approved_by_owner` on an answer line is only a
+  hint to go and run it. An approval is used once: the agent spends it
+  (`POST agent/approvals/:id/spend`, `spent_at`, set once) and `approved`
+  answers 13 for a spent card from then on.
+- **Withdrawn.** The agent takes back a card it no longer wants answered
+  (`POST agent/approvals/:id/withdraw`, `bin/workshop withdraw`): only a
+  pending card (409 otherwise), once (a second call keeps the first
+  time), stored as `approval_state = 'withdrawn'` with `withdrawn_at`. The
+  write is `WHERE approval_state = 'pending'`, like the owner's answer, so
+  of a tap and a withdrawal at once only one lands. A withdrawn card is
+  never answered (409 "That card was withdrawn."), never approved and
+  never spent; `approved` answers 14. It no longer needs the owner: the
+  list's pin, `needs_you` and the bell ask for pending cards only (an
+  unread withdrawn card still rings, as "The agent wrote"). Open threads
+  swap the card at once (the channel's `card` event). Only the agent can
+  withdraw.
+- **Files.** Images only: PNG, JPEG, WebP and GIF, recognised by their
+  magic bytes (`Workshop.Image.sniff/1`, which also reads width and
+  height and refuses a side over 12,000 px or more than 40 million
+  pixels), never by the declared type. No SVG and no HTML. Each file is at
+  most 6 MB, a message's images are at most 24 MB together, and a
+  person's message holds at most 4 (the agent's, 10). Files are stored in
+  Postgres (`bytea`). They are served only to role-holders and the agent,
+  with `private, no-store`, `X-Content-Type-Options: nosniff`,
+  `Content-Disposition: inline`, `Content-Security-Policy: default-src
+  'none'; sandbox` and the sniffed type. Only the four doors that take
+  images (a new thread, a message, the agent's message and the agent's
+  card) read multipart, up to 25 MB (`Workshop.Web.Body`); every other
+  door reads JSON alone and answers a form or multipart body 415. A body
+  that cannot be read is 400 "That is not a request.".
+- **The agent's images** pass the same checks as a person's, in the same
+  functions, with one difference, the count: up to ten on a message or a
+  card. An eleventh is 422 "Up to 10 images."; past 24 MB together, 422
+  "The images on one message are 24 MB at most.". A file part under any
+  name but `images[]` (or the older `image`) is 422. The agent has no
+  account, so no day's budget, but its images count against the 2 GB
+  store, checked again inside the write's transaction under the store's
+  lock.
+- **Memory.** An upload is refused before its body is read when the
+  account has spent its minute of uploads or already has two in flight,
+  or the node has four (`Workshop.Web.Uploads`, `Workshop.UploadSlots`:
+  per node on purpose, as memory is; 429 "One upload at a time. Try again
+  in a moment."). The agent's multipart posts take slots under one key of
+  their own. Only multipart spends these: words alone go as JSON. The
+  answer gives the slot back and removes the request's upload temp files;
+  a body parse that raises does both before the exception goes on. The
+  files' sizes on disk are judged before a byte is read. The day's and
+  the store's budgets are checked inside the write's own transaction under
+  an advisory lock for the account (and one for the store when it carries
+  images), so concurrent posts cannot overshoot a cap
+  (`Workshop.Store.post_budgeted/2`).
+- **Numbers.** An id or cursor past 2^62 is "nothing there", never a 500
+  (`Rules.parse_bounded/1`).
+
+## The rows
+
+`Workshop.Migration` v1 (docs/host.md, "The migration"):
+
+| table | what |
+|---|---|
+| `users.workshop_role` | `owner` \| `member` \| null (a check), one owner at most |
+| `workshop_threads` | title, `created_by` (null: the agent), `archived_at`, `last_message_at`, the agent's status (`status_state`, `status_text`, `status_at`) |
+| `workshop_messages` | the id is the cursor; `author_kind` user\|agent (`user_id` null for the agent); `author_role`; `kind` text\|status\|approval\|answer; `body`; `replies` (up to 4, each at most 40 characters, agent only); card fields (`approval_title`, `approval_ref`, `approval_state` pending\|approved\|declined\|withdrawn, `answered_by`, `answered_at`, `answered_role`, `spent_at`, `withdrawn_at`); `answer_of` (an answer's card) |
+| `workshop_files` | `message_id`, sniffed `content_type`, `size`, `width`, `height`, `bytes` |
+| `workshop_reads` | `(user_id, thread_id) -> last_read_message_id` (it only moves forward) |
+| `workshop_releases` | one row per deploy: `version` (`v553`, unique) and its `number`, `sha` (40 hex), `body`, `thread_ids` (bigint[]), `shipped_at`, `inserted_at`, `updated_at` |
+
+The owner's answer is a row of its own (`kind = 'answer'`, body "Ship it"
+or "Not yet"), so the agent's cursor picks it up. Its meaning comes from
+the card's state, never from the words in it.
+
+The decisions are `Workshop.Rules`, `Workshop.Image`, `Workshop.Releases`,
+`Workshop.Wire` and `Workshop.Handlers.*`; the IO is `Workshop.Store`.
+
+## Live
+
+- `workshop:<thread id>` pushes `message`, `card` (an answer or a
+  withdrawal), `status` and `thread` (a rename). `workshop:lobby` pushes
+  `activity`: one line per message anywhere (`{thread_id, title,
+  message_id, at_ms, kind, author_id, preview}`), and per rename
+  (`kind: "thread"`), archive, unarchive, status, withdrawal and release
+  (`{kind: "release", version}`). All through the PubSub, so every machine
+  hears them. There is no per-node state.
+- The channel asks the rule again every minute, before every push, and at
+  once when the account's role changes (`workshop_role:<id>` on the
+  PubSub); one that no longer holds leaves.
+- The agent's inbox read subscribes to `workshop_inbox` (PubSub) and waits
+  in its own request process, up to 25 s, holding no database connection.
+- The agent's status shows for 15 minutes unless it is said again; `idle`
+  clears it at once.
+
+## The list
+
+A page is 30 threads, newest activity first, keyed on (activity, id): however
+many threads anyone makes, every older one is a page or two away. The
+owner's first page (and the agent's) leads with every thread holding a
+card that waits for the owner, **archived or not** (`needs_you` for the
+owner, `pending_card` for all); no later page repeats them. Each line
+carries the newest text, card or answer as `preview` (a status line is
+none), the unread count (texts and cards by others after the reader's
+mark), and the agent's status while it works.
+
+**Archived threads.** Archiving (the thread's maker or the owner) takes a
+thread out of everyone's list; un-archiving (the same people) puts it
+back. `?archived=all` is the open and the archived threads together, by
+activity, with the owner's pins first on the first page; `?archived=1` is
+the archived threads alone, with no pins. An archived thread opens and
+may be written in, and stays archived. A card waiting in an archived
+thread is still pinned on the owner's open list and still rings the
+owner's bell.
+
+## The bell
+
+`Workshop.Bell.notes/3` lists, for a role-holder, each thread where the
+agent wrote a message or a card since they last read it: "The agent asks
+to ship" for a card still waiting, else "The agent wrote", the thread's
+title under it, the path `<page_path>/t/<id>`. For the owner a thread
+whose newest agent message is a waiting card stays even once archived.
+`Workshop.me/1` returns `%{role, unread}` for the host's `/me`. The host
+renders its own bell.
+
+## The API
+
+People, under `path` (default `/papi/workshop`); every answer is
+`private, no-store`; every door is a role-holder's only:
+
+| | |
+|---|---|
+| `GET /?before=` | `{role, me, shortcuts, threads, more}`: a page of 30 threads not archived, newest activity first; `more` is the next page's cursor (`<us>_<id>`) or null. Each thread `{id, title, archived, last_message_ms, last_message_id, unread, status, needs_you, pending_card, preview}`; `preview` is `{agent, author_id, name, text, images, card}` |
+| `GET /?archived=all&before=` | the same shape (`archived: "all"`): open and archived together, the owner's pins first |
+| `GET /?archived=1&before=` | the same shape (`archived: true`), archived only, no pins |
+| `POST /threads` | a new thread and its first message (`text`, `title?`, `client_ref?`, plus `images[]` as multipart; words alone as JSON): `{message, thread}` |
+| `GET /threads/:id?before=` | `{role, me, thread, shortcuts, messages, more}`: fifty a page, oldest first; `more` a boolean |
+| `POST /threads/:id/messages` | a message (as above) |
+| `POST /threads/:id/title` | `{title}`: `{thread}` (the maker or the owner) |
+| `POST /threads/:id/archive` | `{}` (the maker or the owner) |
+| `POST /threads/:id/unarchive` | `{thread}` (the maker or the owner) |
+| `POST /threads/:id/read` | `{message_id}`: the reader's mark moves forward |
+| `POST /messages/:id/answer` | `{answer: approve\|decline}`: the owner only; once (409 after); a withdrawn card is 409 "That card was withdrawn." `{card}` |
+| `GET /files/:id` | an image |
+| `GET /releases?before=` | `{live, releases, more}` |
+
+A message on the people's wire is `{id, thread_id, kind, author: {kind,
+id, name, role}, body, replies, card: {title, ref, state, answered_by,
+answered_at_ms, withdrawn_at_ms}, answer_of, images: [{id, url, type,
+size, width, height}], at_ms, client_ref}`. A shortcut is `{label,
+action: send|attach}`. Errors are `{ok: false, error: {code, message,
+retry_after_s?}}` with 404, 409, 415, 422, 429 or 400.
+
+The agent, under `<path>/agent`:
+
+| | |
+|---|---|
+| `GET inbox?after=<id>&wait=<0..25>` | people's messages and the owner's answers after the cursor, across all threads: `{messages, cursor, latest_id}`. A message is `{id, thread_id, thread_title, kind, author, author_id, name, role, text, replies, file_ids, approval, at_ms}`; `approval` (for an answer, or a card) is `{message_id, ref, title, state, approved_by_owner, answered_by, answered_at_ms}` |
+| `POST messages` | `{thread_id \| title, text, replies?, kind?: text\|status}` as JSON, or the same fields (`replies[]`) as multipart with up to ten `images[]` (the older `image` counts with them; then `text` may be empty) |
+| `POST approvals` | `thread_id, title, body, ref`, plus up to ten `images[]` |
+| `PUT status` | `{thread_id, state: idle\|thinking\|building\|gate\|deploying\|waiting, text}` |
+| `GET threads?before=`, `GET threads/:id?before=` | a page (pins first, then newest activity), and a thread in the inbox's shape |
+| `GET approvals/:message_id` | a card's facts only: `{approval: {id, thread_id, ref, state, approved_by_owner, answered_by: {id, name, role_at_answer}, answered_at_ms, spent, spent_at_ms, withdrawn, withdrawn_at_ms}}`; anything else 404 |
+| `POST approvals/:message_id/spend` | `spent_at` set once; only a card the owner approved (else 409) |
+| `POST approvals/:message_id/withdraw` | a pending card taken back, once; an answered card is 409; not a card 404 |
+| `GET files/:id` | an image |
+| `POST releases` | `{version, sha, text, thread_ids?, shipped_at?}`: an upsert by `version`. `version` is `v` and digits, `sha` the full 40-hex commit, `text` 1 to 2,000 characters and at most 8,000 bytes, `thread_ids` at most 10 threads that exist, `shipped_at` ISO 8601 with a zone (else now; not more than ten minutes ahead, not before 2026). `{release, live}` |
+| `GET releases?before=` | as the people's |
+
+```
+# The token rides in curl's config on stdin: never in argv (ps) or a URL.
+printf 'header = "Authorization: Bearer %s"\n' "$WORKSHOP_TOKEN" |
+  curl -s -K - "https://app.example.com/papi/workshop/agent/inbox?after=0&wait=25"
+```
+
+## bin/workshop
+
+`bin/workshop` uses bash and curl, plus jq if present, else python3's
+standard library; `approved` always needs python3. It reads
+`WORKSHOP_URL` (required) and `WORKSHOP_TOKEN` from the environment, or
+from `$WORKSHOP_CONFIG_DIR/workshop.env` (default `~/.config/workshop`;
+the file must be mode 600 and the user's own; read as `KEY=value` lines,
+never sourced). With `WORKSHOP_ENV_PREFIX=MYAPP_` it reads
+`MYAPP_WORKSHOP_URL` and `MYAPP_WORKSHOP_TOKEN` first, from both places.
+`WORKSHOP_API_PATH` (default `/papi/workshop`) is where the app mounts the
+Workshop. The token goes to curl as a config file on stdin, so it never
+appears in argv, a URL or the script's output. The URL is parsed, not
+globbed: no user part, no whitespace or backslash, `https://` to any host
+or `http://` only to `localhost` or `127.0.0.1`.
+
+    bin/workshop wait [--after ID]
+    bin/workshop send --thread ID --text "..." [--reply "..."]... [--status]
+    bin/workshop send --thread ID [--text "..."] --image a.png --image b.png   # up to 10, 24 MB together
+    bin/workshop send --new "Title" --text "..."
+    bin/workshop status --thread ID --state building --text "the level sheet"
+    bin/workshop approval --thread ID --title "Ship <sha>" --body "..." --ref deploy-<full sha> [--image path]...
+    bin/workshop approved --card ID --ref REF
+    bin/workshop spend --card ID
+    bin/workshop withdraw --card ID
+    bin/workshop thread ID [--before ID]
+    bin/workshop threads [--before CURSOR]
+    bin/workshop file ID --out path
+    bin/workshop release --version v553 --sha <full 40> --text "..." [--thread ID]... [--at ISO8601]
+    bin/workshop releases [--before N]
+
+An `--image` is read once into a fresh private directory under a name of
+its own and sent from there: a path never reaches curl's form syntax or a
+shell. A missing, non-regular or unreadable file, one over 6 MB, or images
+over 24 MB together stops the command with exit 7 before anything is
+sent; an eleventh is a usage error. `release` checks the version, the sha
+and that there are words before anything is sent.
+
+The cursor is saved in `$WORKSHOP_CONFIG_DIR/workshop.cursor`; a first
+`wait` starts from now. Network errors, 5xx and 429 are retried with
+backoff (1, 2, 4, 8, 16 s).
+
+| exit | meaning |
+|---|---|
+| 0 | done (`approved`: approved by the owner, not spent) |
+| 2 | usage (a missing or refused URL included) |
+| 3 | no token |
+| 4 | 404: a wrong or missing token, or nothing there |
+| 5 | another 4xx; the message is on stderr |
+| 6 | the network or the server failed after retries |
+| 7 | an `--image` missing, not a file, unreadable or over 6 MB, or the images over 24 MB together |
+| 10 | `approved`: pending |
+| 11 | `approved`: declined |
+| 12 | `approved`: invalid (not a card, another ref, any error) |
+| 13 | `approved`: spent |
+| 14 | `approved`: withdrawn |
+
+`bin/workshop --verdict ID REF` is a test hook, never an approval: it
+prints the word for whatever facts are on its stdin, and runs only with
+`WORKSHOP_TEST_VERDICT=1`; otherwise it is a usage error.
+
+## Releases
+
+What shipped and when, for role-holders only (`GET <path>/releases`, the
+same rule as every door). One entry per deploy, written by the agent right
+after it (`bin/workshop release`): the deploy's version label, the full
+commit, a few plain sentences, the threads that asked and the time. Only
+the agent's token writes one; a second write of a version corrects it. An
+entry is information, never an approval.
+
+A page is fifty, newest first by the version's number; `more` is the last
+entry's number. `live` is `{version, sha, shipped_at_ms, build_sha,
+matches, unrecorded}`: the newest entry beside the commit the answering
+machine runs (`WORKSHOP_BUILD_SHA`, set at build time; `build_sha` null
+when unknown). The newest entry is `live: true` when they match;
+`unrecorded` says the running build has no entry (a deploy not written up
+yet, or a rollback). Per node: during a rolling deploy two machines can
+answer differently for a minute. A new entry is said on the lobby
+(`{kind: "release", version}`).

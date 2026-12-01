@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Every check this repo has, in one command: exits non-zero on the first
+# that fails. Needs Postgres on localhost (user postgres, password
+# postgres); the tests make and drop their own databases (workshop_test*).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+echo "== server: deps"
+mix deps.get >/dev/null
+
+echo "== server: format"
+mix format --check-formatted
+
+echo "== server: compile (warnings are errors)"
+mix compile --warnings-as-errors --force
+MIX_ENV=test mix compile --warnings-as-errors
+
+echo "== server: tests"
+mix test
+
+echo "== server: bin/workshop parses"
+bash -n bin/workshop
+
+# ---- client (Elm, JS, CSS): the client half adds its checks below ----
+
+echo "== all checks passed"

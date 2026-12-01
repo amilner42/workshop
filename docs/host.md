@@ -1,0 +1,248 @@
+# The host contract
+
+Everything a Phoenix app does to carry the Workshop, and everything the
+Workshop assumes of it. The client half documents its own side in
+`docs/client.md`.
+
+## What the Workshop assumes
+
+- **Phoenix** (1.7 or later) with a PubSub server, and **Postgres** through
+  an Ecto repo.
+- **A `users` table** in the `public` schema with:
+
+  | column | type | notes |
+  |---|---|---|
+  | `id` | `uuid`, primary key | the account id everywhere in the Workshop |
+  | `name` | `citext` (or `text`), unique | the username: shown as the author's name, and how the operator tasks find an account (any case) |
+
+  The Workshop's migration adds `users.workshop_role` (`owner`, `member`
+  or null, with a check, and a unique partial index so there is one owner
+  at most), and its tables reference `users(id)`: deleting an account
+  keeps its messages (their author becomes null and shows as "Someone")
+  and drops its read marks.
+
+  The Workshop reads `users` directly (names, roles, the username lookup)
+  and writes only `users.workshop_role`, only through the operator tasks.
+
+## Config
+
+```elixir
+config :workshop,
+  repo: MyApp.Repo,              # required
+  pubsub: MyApp.PubSub,          # required: the endpoint's pubsub_server
+  host: MyApp.WorkshopHost,      # required: a Workshop.Host
+  path: "/papi/workshop",        # where the API is mounted (default)
+  page_path: "/workshop",        # where the host serves the page (the bell's links)
+  client_ip_header: nil,         # e.g. "fly-client-ip" behind a proxy that always sets it
+  not_found: nil,                # {Mod, :fun}: Mod.fun(conn) answers an unknown address
+  build_sha_env: "WORKSHOP_BUILD_SHA"  # the env var naming the running build's commit
+```
+
+`path` is read when the router compiles (`workshop_routes/1`) and at
+runtime (image URLs, the endpoint's parser): change it, recompile.
+
+**Only in `config/dev.exs`**, never in `config.exs`, `prod.exs` or
+`runtime.exs`:
+
+```elixir
+config :workshop, dev_agent_token: "dev-only-fake-workshop-token-local-servers-only"
+```
+
+A dev server then accepts that token when `WORKSHOP_AGENT_TOKEN` is unset.
+Any other environment reads only `WORKSHOP_AGENT_TOKEN`, and with it unset
+or shorter than 32 bytes the agent API answers every request as an unknown
+address.
+
+Environment at runtime:
+
+| variable | what |
+|---|---|
+| `WORKSHOP_AGENT_TOKEN` | the agent's bearer token, at least 32 bytes (`openssl rand -base64 48`). Read on every request: unset it to close the agent API |
+| `WORKSHOP_BUILD_SHA` (or the name in `build_sha_env`) | the full commit this build was made from, for the releases page's LIVE tag. Unset: nothing is claimed |
+
+## The behaviour: `Workshop.Host`
+
+Two callbacks, both "who is reading":
+
+```elixir
+defmodule MyApp.WorkshopHost do
+  @behaviour Workshop.Host
+
+  # The account the request acts for, or nil. nil for a guest AND for any
+  # session that must not see the Workshop though it names an account (an
+  # admin's read-only "view as", a support session).
+  @impl true
+  def reader(conn) do
+    case conn.assigns[:current_user] do
+      %{id: id} -> if conn.assigns[:viewing_as], do: nil, else: id
+      _ -> nil
+    end
+  end
+
+  # The same for a socket, asked at every join, every minute, before every
+  # push and when the account's role changes. Read the current truth (a
+  # sign-out on that browser since the socket connected answers nil).
+  @impl true
+  def socket_reader(socket) do
+    MyApp.Accounts.current_user_id(socket.assigns.session_token)
+  end
+end
+```
+
+`reader/1` runs before forgery protection and before the body is read, so
+it may only use what the router's `before` plugs put on the conn (a
+fetched session, the host's auth assigns). Ids are uuid strings.
+
+## The router
+
+At the top level of the router (not inside another `scope`):
+
+```elixir
+import Workshop.Router
+
+workshop_routes(
+  before: [:fetch_session, MyAppWeb.Plugs.CurrentUser],
+  forgery: [:protect_from_forgery]
+)
+```
+
+- `before`: what `reader/1` needs, run first on the people's doors.
+- `forgery`: the host's forgery protection, run after the Workshop's
+  door. A stranger is answered as an unknown address before it, never with
+  its 403. For a JSON API, a plug that answers a 403 JSON body is usual;
+  the client retries on it with a fresh token.
+
+Each entry is an atom (a function plug in the router), a module, or
+`{plug, opts}`. This defines the pipelines `:workshop_agent` and
+`:workshop_people` and the routes in `docs/workshop.md` ("The API").
+
+The host's own page routes, for the client's three addresses, serve the
+app shell only to a role-holder:
+
+```elixir
+scope "/", MyAppWeb do
+  pipe_through :browser
+  get "/workshop", PageController, :workshop
+  get "/workshop/t/:id", PageController, :workshop
+  get "/workshop/releases", PageController, :workshop
+end
+
+def workshop(conn, _params) do
+  if Workshop.enter?(MyApp.WorkshopHost.reader(conn)),
+    do: render(conn, :app_shell),
+    else: raise(Phoenix.Router.NoRouteError, conn: conn, router: MyAppWeb.Router)
+end
+```
+
+## The endpoint
+
+The Workshop reads its own bodies, after its door. Replace the endpoint's
+`plug Plug.Parsers, ...` with `Workshop.Web.Parsers` and the same options:
+
+```elixir
+plug Workshop.Web.Parsers,
+  parsers: [:urlencoded, :multipart, :json],
+  pass: ["*/*"],
+  json_decoder: Phoenix.json_library()
+```
+
+It is `Plug.Parsers` for every request outside `path`. If the endpoint
+reports errors to a service, scrub the `authorization` header there.
+
+## The socket
+
+One line in the host's socket:
+
+```elixir
+channel "workshop:*", Workshop.Channel
+```
+
+The client joins `workshop:lobby` and `workshop:<thread id>` on the
+host's socket (by default at `/socket`, connected with `{_csrf_token}`
+as Phoenix's session-backed sockets are). The channel asks
+`socket_reader/1` for the reader; it needs nothing else in the assigns. So
+the host's `connect/3` puts there whatever `socket_reader/1` reads: usually
+the session's user token from `connect_info: [session: ...]`, read again
+on each call so a sign-out ends the joins. Answer nil for a read-only view.
+
+A join by anybody else gets `{:error, %{reason: "unmatched topic"}}`, what
+a topic with no channel gets.
+
+## The migration
+
+```elixir
+defmodule MyApp.Repo.Migrations.AddWorkshop do
+  use Ecto.Migration
+  def up, do: Workshop.Migration.up(version: 1)
+  def down, do: Workshop.Migration.down(version: 1)
+end
+```
+
+It must run after the migration that makes `users`. v1 makes each piece
+only where it is missing, so an app that already holds exactly this shape
+runs it as a no-op that records the version (on `workshop_threads`'
+comment). A later version of the library is adopted with a new host
+migration calling `up(version: 2)`.
+
+## What the host's own pages ask
+
+```elixir
+Workshop.enter?(reader)   # the page route, and whether to draw a Workshop row
+Workshop.role(reader)     # "owner" | "member" | nil, for the shell's first frame
+Workshop.me(reader)       # %{role: "owner", unread: 2} | nil, for the host's /me
+Workshop.Bell.notes(reader, before_ms, limit)
+                          # [%{kind: "workshop", subject, line, sub, path, latest_ms, unread}]
+Workshop.Bell.unread(reader)
+Workshop.Bell.mark(reader, subject, at_ms)   # the bell's own "read up to here"
+```
+
+For anybody without a role each is false, nil, `[]` or 0. The host should
+put no `workshop` key at all in `/me` for them (`me/1` is nil).
+
+**What the client half needs from the host:**
+
+- the app shell at the three page addresses, for a role-holder only;
+- the reader's role in the shell's first frame (`Workshop.role/1`) and in
+  the host's `/me` (`Workshop.me/1`: `{role, unread}`);
+- a CSRF token the client sends as `x-csrf-token` on the people's POSTs,
+  and a way to get a fresh one after a 403 `csrf` (the reference host
+  answers it in its `/papi/me` as `csrf`). That endpoint is the host's,
+  not the library's;
+- the socket above.
+
+## Operator tasks
+
+```
+mix workshop.grant <username> --role owner|member [--write]   # a dry run without --write
+mix workshop.revoke <username> [--write]
+```
+
+From a release, inside the running node (so open channels are told at
+once on every machine):
+
+```
+bin/my_app rpc 'Workshop.Release.grant("alice", role: "owner")'
+bin/my_app rpc 'Workshop.Release.grant("alice", role: "owner", dry_run: false)'
+bin/my_app rpc 'Workshop.Release.revoke("bob", dry_run: false)'
+```
+
+`eval` writes the role too, but tells no open channel: they re-check
+within a minute.
+
+## Usernames
+
+No account should be called agent, claude, system, admin, support or
+moderator, nor anything that folds to one, nor the app's own name. That is
+the host's username rule; `Workshop.Names.reserved/0` lists the
+Workshop's names and `Workshop.Names.reserved?/1` is a minimal check
+(compatibility-normalised, lowercase, separators dropped, with affixes
+such as `the_agent`, `admin_team`). A host with a stronger lookalike
+folding should use its own.
+
+## Per node
+
+The rate limits' counters (`Workshop.Limiter`) and the upload slots
+(`Workshop.UploadSlots`) live on each node, started by the library's own
+application. Everything else (rows, budgets, the agent's inbox wake-ups,
+the channels' pushes, role changes) goes through Postgres or the PubSub,
+so it holds across a cluster.
