@@ -87,9 +87,14 @@ the page a new config: `Page.withConfig config model`.
 A card's foot: every owner sees Ship it and Not yet (the first tap answers
 for all; the others see the stamp at once, through the channel's `card`
 event); a member sees "Waiting for <ownerName>" or, without one, "Waiting
-for an owner"; an answered card's stamp names who answered ("Shipped by
-<name>", "Held by <name>"). One line either way: the foot keeps its
-height whatever the words.
+for an owner"; an answered card's stamp names who answered ("Approved by
+<name>", "Held by <name>"). Approved is not shipped: a deploy's card
+(`deploy` on the wire) reads "Shipping · approved by <name>" until a
+release of its commit is recorded, then "Live in <version> · approved by
+<name>", a link to the releases (`live_in`, pushed again on the `card`
+event). The state leads; one line in every state: the stamp's words give
+way to an ellipsis at the end (the name, the time) before the line wraps,
+so the foot keeps its height whatever the words.
 
 The CSRF retry is the reference's: a write answered 403 with error code
 `csrf` asks `csrfRefresh` for the session's current token and sends the
@@ -292,7 +297,7 @@ tokens must honour `[data-scheme="dark"]` (`color-scheme: dark`, and
 | `--notice` | the menu row's unread dot | `#dcaa52` | `#dcaa52` |
 | `--danger` | a failed send's ring | `#e3453b` | `#e3453b` |
 | `--warning` | the status dot while gating or deploying | `#d9a100` | `#d9a100` |
-| `--success-fg` | a shipped card's stamp, the LIVE chip (text) | `#1f7a45` | `#7ad9a2` |
+| `--success-fg` | an approved card's stamp, its "Live in", the LIVE chip (text) | `#1f7a45` | `#7ad9a2` |
 | `--success-soft` | the same, their ground | `#e4f4e9` | `rgba(122,217,162,.12)` |
 | `--info-soft` | your own bubbles' tint | `#e6f3ff` | `rgba(143,176,255,.12)` |
 | `--skeleton` | loading blocks | `rgba(35,36,58,.07)` | `rgba(188,194,216,.08)` |

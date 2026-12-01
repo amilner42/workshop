@@ -2239,7 +2239,7 @@ previewWords model preview =
                             "Ship card · waiting"
 
                         Just "approved" ->
-                            "Shipped"
+                            "Approved"
 
                         Just "declined" ->
                             "Held"
@@ -2695,7 +2695,12 @@ buttons (busy while the answer is on its way; a second tap does nothing;
 every owner has them, and the first tap answers for all), a member's
 "Waiting for <the owner's name>" (`Config.ownerName`, given only while
 there is exactly one owner; else "Waiting for an owner"), and once
-answered the stamp: who answered, and when.
+answered the stamp: who answered, and when ("Approved by", "Held by").
+Approved is not shipped: a deploy's card (the server's `deploy`) reads
+"Shipping · approved by <name>" until a release of its commit is
+recorded, then "Live in <version> · approved by <name>", a link to the
+releases. The state leads, so a narrow card cuts the name, never the
+state; one line in every state, so the card does not move.
 -}
 cardView : Model -> Message -> Html Msg
 cardView model m =
@@ -2767,23 +2772,9 @@ cardView model m =
                             ]
 
                         state ->
-                            [ Html.p [ class "ws-stamp", classList [ ( "is-held", state == "declined" ) ] ]
-                                [ Icon.icon
-                                    (if state == "approved" then
-                                        "check-circle"
-
-                                     else
-                                        "pause-circle"
-                                    )
-                                    Icon.S20
-                                , Html.text
-                                    ((if state == "approved" then
-                                        "Shipped by "
-
-                                      else
-                                        "Held by "
-                                     )
-                                        ++ Maybe.withDefault "an owner" card.answeredBy
+                            let
+                                who =
+                                    Maybe.withDefault "an owner" card.answeredBy
                                         ++ (case card.answeredAt of
                                                 Just at ->
                                                     " · " ++ clock model.zone at
@@ -2791,9 +2782,41 @@ cardView model m =
                                                 Nothing ->
                                                     ""
                                            )
-                                    )
-                                ]
-                            ]
+
+                                words content =
+                                    Html.span [ class "ws-stamp-words" ] content
+                            in
+                            case ( state, card.deploy, card.liveIn ) of
+                                ( "approved", True, Just version ) ->
+                                    -- A release of its commit is recorded: live.
+                                    [ Html.a [ class "ws-stamp is-live", A.href (pathTo model Route.Releases) ]
+                                        [ Icon.icon "rocket-launch" Icon.S20
+                                        , words
+                                            [ Html.span [ class "ws-stamp-live" ] [ Html.text ("Live in " ++ version) ]
+                                            , Html.text (" · approved by " ++ who)
+                                            ]
+                                        ]
+                                    ]
+
+                                ( "approved", True, Nothing ) ->
+                                    -- Approved is not shipped: the deploy starts
+                                    -- at the tap and lands when its release is
+                                    -- recorded (`live_in`, pushed on `card`).
+                                    [ Html.p [ class "ws-stamp is-shipping" ]
+                                        [ Html.span [ class "ws-stamp-spin", A.attribute "aria-hidden" "true" ] []
+                                        , words [ Html.text ("Shipping · approved by " ++ who) ]
+                                        ]
+                                    ]
+
+                                ( "approved", _, _ ) ->
+                                    [ Html.p [ class "ws-stamp" ]
+                                        [ Icon.icon "check-circle" Icon.S20, words [ Html.text ("Approved by " ++ who) ] ]
+                                    ]
+
+                                _ ->
+                                    [ Html.p [ class "ws-stamp is-held" ]
+                                        [ Icon.icon "pause-circle" Icon.S20, words [ Html.text ("Held by " ++ who) ] ]
+                                    ]
                     )
                 ]
 

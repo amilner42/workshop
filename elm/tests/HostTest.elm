@@ -99,7 +99,7 @@ suite =
                             , author = Workshop.Api.Agent
                             , body = ""
                             , replies = []
-                            , card = Just { title = "Ship", ref = "deploy-x", state = "pending", answeredBy = Nothing, answeredAt = Nothing, withdrawnAt = Nothing }
+                            , card = Just { title = "Ship", ref = "deploy-x", state = "pending", answeredBy = Nothing, answeredAt = Nothing, withdrawnAt = Nothing, deploy = False, liveIn = Nothing }
                             , images = []
                             , at = 1000
                             , clientRef = Nothing

@@ -176,4 +176,103 @@ defmodule Workshop.Web.ReleasesTest do
       payload: %{"kind" => "release", "version" => "v553"}
     }
   end
+
+  describe "a deploy card" do
+    defp answer(user, card_id, answer) do
+      user
+      |> signed_in()
+      |> post("/papi/workshop/messages/#{card_id}/answer", %{"answer" => answer})
+      |> json_response(200)
+    end
+
+    defp card_on_page(user, thread_id, card_id) do
+      user
+      |> signed_in()
+      |> get("/papi/workshop/threads/#{thread_id}")
+      |> json_response(200)
+      |> Map.fetch!("messages")
+      |> Enum.find(&(&1["id"] == card_id))
+      |> Map.fetch!("card")
+    end
+
+    test "approved it is shipping; a release of its commit makes it live, pushed to its thread" do
+      owner = account("owner")
+      member = account("member")
+      thread = Workshop.Store.create_thread("Ship it", owner.id)
+      deploy = card(thread.id, "deploy-" <> @sha)
+      merge = card(thread.id, "merge-" <> @sha)
+
+      pending = card_on_page(member, thread.id, deploy.id)
+      assert pending["deploy"] == true
+      assert pending["live_in"] == nil
+
+      approved = answer(owner, deploy.id, "approve")["card"]["card"]
+      assert approved["state"] == "approved"
+      assert approved["deploy"] == true
+      assert approved["live_in"] == nil
+
+      assert answer(owner, merge.id, "approve")["card"]["card"]["deploy"] == false
+
+      # Another commit's release changes nothing.
+      assert release(%{"version" => "v552", "sha" => @other}) |> response(200)
+      assert card_on_page(member, thread.id, deploy.id)["live_in"] == nil
+
+      Phoenix.PubSub.subscribe(Workshop.TestPubSub, "workshop:#{thread.id}")
+      assert release(%{"version" => "v553"}) |> response(200)
+
+      assert_receive %Phoenix.Socket.Broadcast{
+        event: "card",
+        payload: %{"id" => id, "card" => %{"live_in" => "v553", "deploy" => true}}
+      }
+
+      assert id == deploy.id
+      assert card_on_page(member, thread.id, deploy.id)["live_in"] == "v553"
+
+      # A later release of the same commit (a redeploy) keeps the first.
+      assert release(%{"version" => "v554"}) |> response(200)
+      assert card_on_page(member, thread.id, deploy.id)["live_in"] == "v553"
+
+      # A card that is not a deploy's is never live, whatever its ref holds.
+      merged = card_on_page(member, thread.id, merge.id)
+      assert merged["deploy"] == false
+      assert merged["live_in"] == nil
+    end
+
+    test "only an approved card goes live: a held or waiting one stays as it is" do
+      owner = account("owner")
+      thread = Workshop.Store.create_thread("Held", owner.id)
+      held = card(thread.id, "deploy-" <> @sha)
+      waiting = card(thread.id, "deploy-" <> @other)
+      answer(owner, held.id, "decline")
+
+      Phoenix.PubSub.subscribe(Workshop.TestPubSub, "workshop:#{thread.id}")
+      assert release(%{}) |> response(200)
+      assert release(%{"version" => "v554", "sha" => @other}) |> response(200)
+      refute_received %Phoenix.Socket.Broadcast{event: "card"}
+
+      assert card_on_page(owner, thread.id, held.id)["live_in"] == nil
+      assert card_on_page(owner, thread.id, waiting.id)["live_in"] == nil
+    end
+
+    test "a deploy ref is deploy- and the full commit id, 40 or 64 lowercase hex" do
+      sha256 = String.duplicate("c3", 32)
+      assert Workshop.Releases.deploy_sha("deploy-" <> @sha) == @sha
+      assert Workshop.Releases.deploy_sha("deploy-" <> sha256) == sha256
+
+      for n <- [39, 41, 63, 65, 12, 0] do
+        ref = "deploy-" <> String.slice(String.duplicate("ab", 40), 0, n)
+        assert Workshop.Releases.deploy_sha(ref) == nil, "#{n} characters"
+      end
+
+      assert Workshop.Releases.deploy_sha("deploy-" <> String.upcase(@sha)) == nil
+      assert Workshop.Releases.deploy_sha("deploy-" <> String.upcase(sha256)) == nil
+
+      assert Workshop.Releases.deploy_sha(
+               "deploy-" <> String.replace(@sha, "a", "g", global: false)
+             ) == nil
+
+      assert Workshop.Releases.deploy_sha("deploy-v538") == nil
+      assert Workshop.Releases.deploy_sha("merge-" <> @sha) == nil
+    end
+  end
 end

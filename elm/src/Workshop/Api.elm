@@ -94,6 +94,8 @@ type alias Card =
     , answeredBy : Maybe String
     , answeredAt : Maybe Int
     , withdrawnAt : Maybe Int
+    , deploy : Bool
+    , liveIn : Maybe String
     }
 
 
@@ -204,13 +206,15 @@ authorDecoder =
 
 cardDecoder : Decoder Card
 cardDecoder =
-    D.map6 Card
+    D.map8 Card
         (D.field "title" D.string)
         (D.field "ref" D.string)
         (D.field "state" D.string)
         (D.oneOf [ D.field "answered_by" (D.nullable D.string), D.succeed Nothing ])
         (D.oneOf [ D.field "answered_at_ms" (D.nullable D.int), D.succeed Nothing ])
         (D.oneOf [ D.field "withdrawn_at_ms" (D.nullable D.int), D.succeed Nothing ])
+        (D.oneOf [ D.field "deploy" D.bool, D.succeed False ])
+        (D.oneOf [ D.field "live_in" (D.nullable D.string), D.succeed Nothing ])
 
 
 imageDecoder : Decoder Image
