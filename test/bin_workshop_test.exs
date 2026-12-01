@@ -1,0 +1,468 @@
+defmodule Workshop.BinWorkshopTest do
+  @moduledoc """
+  `bin/workshop` (docs/workshop.md, "bin/workshop"): it sends its token only
+  to a sane address; it refuses images and releases it cannot send before
+  anything is sent; `approved` fails closed on every answer it does not
+  expect and reads a spent card as 13 and a withdrawn one as 14; its test
+  hook runs only under the tests' variable. Then the whole loop against the
+  test endpoint, served on a free port of the loopback for this test only.
+  """
+  use Workshop.ConnCase, async: false
+
+  @workshop Path.expand("../bin/workshop", __DIR__)
+  @sha String.duplicate("a1", 20)
+
+  defp dir do
+    d = Path.join(System.tmp_dir!(), "wsb-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(d)
+    d
+  end
+
+  defp clean_env(extra) do
+    [
+      {"WORKSHOP_TOKEN", "t"},
+      {"WORKSHOP_URL", nil},
+      {"WORKSHOP_CONFIG_DIR", dir()},
+      {"WORKSHOP_TEST_VERDICT", nil},
+      {"WORKSHOP_ENV_PREFIX", nil},
+      {"WORKSHOP_API_PATH", nil}
+    ]
+    |> Enum.reject(fn {k, _} -> List.keymember?(extra, k, 0) end)
+    |> Kernel.++(extra)
+  end
+
+  defp workshop(args, input \\ "", extra \\ []) do
+    d = dir()
+    stdin = Path.join(d, "in")
+    File.write!(stdin, input)
+    hook = if match?(["--verdict" | _], args), do: "1", else: nil
+
+    System.cmd("sh", ["-c", ~s("$0" "$@" < "$WSH_IN"), @workshop | args],
+      env: clean_env([{"WORKSHOP_TEST_VERDICT", hook}, {"WSH_IN", stdin} | extra]),
+      stderr_to_stdout: true
+    )
+  end
+
+  defp run(args, extra \\ []) do
+    System.cmd(@workshop, args, env: clean_env(extra), stderr_to_stdout: true)
+  end
+
+  # Nothing listens here: were anything sent, this would be a network
+  # failure (6), never 7 or 2.
+  @nowhere [{"WORKSHOP_URL", "http://127.0.0.1:9"}]
+
+  test "with no command, its usage, 2; no token, 3; no URL, 2" do
+    assert {usage, 2} = run([])
+    assert usage =~ "bin/workshop wait"
+    assert {_, 3} = run(["threads"], [{"WORKSHOP_TOKEN", nil}])
+    assert {out, 2} = run(["threads"])
+    assert out =~ "no URL"
+    assert {_, 2} = run(["bogus"], @nowhere)
+  end
+
+  test "send --image refuses a file over 6 MB, 24 MB together, and an eleventh image, before anything is sent" do
+    d = dir()
+    small = Path.join(d, "small.png")
+    File.write!(small, png())
+    big = Path.join(d, "big.png")
+    File.write!(big, png() <> :binary.copy(<<0>>, 6_000_001))
+    send = fn args -> run(["send", "--thread", "1" | args], @nowhere) end
+
+    assert {out, 7} = send.(["--image", small, "--image", big])
+    assert out =~ "over 6 MB"
+    assert {_, 2} = send.(Enum.flat_map(1..11, fn _ -> ["--image", small] end))
+    assert {out, 7} = send.(["--image", Path.join(d, "missing.png")])
+    assert out =~ "no image at"
+    assert {out, 7} = send.(["--image", d])
+    assert out =~ "not a file"
+
+    heavy = Path.join(d, "heavy.png")
+    File.write!(heavy, png() <> :binary.copy(<<0>>, 5_000_000))
+    assert {out, 7} = send.(Enum.flat_map(1..5, fn _ -> ["--image", heavy] end))
+    assert out =~ "over 24 MB together"
+  end
+
+  test "the verdict hook is a usage error without the tests' variable" do
+    facts =
+      ~s({"approval":{"id":7,"ref":"r","state":"approved","approved_by_owner":true,) <>
+        ~s("answered_by":{"role_at_answer":"owner"},"spent":false,"withdrawn":false}})
+
+    d = dir()
+    stdin = Path.join(d, "in")
+    File.write!(stdin, facts)
+
+    for value <- [nil, "", "0", "true"] do
+      {out, code} =
+        System.cmd("sh", ["-c", ~s("$0" "$@" < "$WSH_IN"), @workshop, "--verdict", "7", "r"],
+          env: clean_env([{"WORKSHOP_TEST_VERDICT", value}, {"WSH_IN", stdin}]),
+          stderr_to_stdout: true
+        )
+
+      assert code == 2, inspect(value)
+      refute out =~ ~r/^approved$/m
+    end
+  end
+
+  test "sends its token only to https, or to this machine, and never through a user part" do
+    for url <- [
+          "http://localhost:x@evil.example",
+          "http://127.0.0.1:1@evil.example",
+          "https://app.example.com@evil.example",
+          "http://evil.example",
+          "http://localhost.evil.example",
+          "https://app.example.com\\@evil.example",
+          "https://app.example.com /x",
+          "ftp://app.example.com",
+          "javascript:alert(1)"
+        ] do
+      assert {"refused\n", 2} = workshop(["--check-url", url]), url
+      assert {_, 2} = run(["threads"], [{"WORKSHOP_URL", url}]), url
+    end
+
+    for url <- [
+          "https://app.example.com",
+          "https://app.example.com/",
+          "https://staging.example.com:8443/x",
+          "http://localhost",
+          "http://localhost:4485",
+          "http://127.0.0.1:4000/"
+        ] do
+      assert {"ok\n", 0} = workshop(["--check-url", url]), url
+    end
+  end
+
+  test "a spent card is never approved again; a withdrawn one never at all" do
+    ref = "deploy-" <> String.duplicate("b", 40)
+
+    facts = fn extra ->
+      Jason.encode!(%{
+        approval:
+          Map.merge(
+            %{
+              id: 7,
+              ref: ref,
+              state: "approved",
+              approved_by_owner: true,
+              answered_by: %{id: "u", name: "Owner", role_at_answer: "owner"},
+              spent: false,
+              withdrawn: false
+            },
+            extra
+          )
+      })
+    end
+
+    assert {"approved\n", 0} = workshop(["--verdict", "7", ref], facts.(%{}))
+    assert {"spent\n", 0} = workshop(["--verdict", "7", ref], facts.(%{spent: true}))
+    assert {"invalid\n", 0} = workshop(["--verdict", "7", ref], facts.(%{spent: nil}))
+    assert {"withdrawn\n", 0} = workshop(["--verdict", "7", ref], facts.(%{state: "withdrawn"}))
+    assert {"withdrawn\n", 0} = workshop(["--verdict", "7", ref], facts.(%{withdrawn: true}))
+    assert {"pending\n", 0} = workshop(["--verdict", "7", ref], facts.(%{state: "pending"}))
+    assert {"declined\n", 0} = workshop(["--verdict", "7", ref], facts.(%{state: "declined"}))
+
+    source = File.read!(@workshop)
+    assert source =~ "spent) exit 13"
+    assert source =~ "withdrawn) exit 14"
+  end
+
+  test "approved fails closed on every answer it does not expect" do
+    ref = "deploy-" <> String.duplicate("c", 40)
+
+    good = %{
+      "id" => 7,
+      "ref" => ref,
+      "state" => "approved",
+      "approved_by_owner" => true,
+      "answered_by" => %{"id" => "u", "name" => "Owner", "role_at_answer" => "owner"},
+      "spent" => false,
+      "withdrawn" => false
+    }
+
+    verdict = fn input -> workshop(["--verdict", "7", ref], input) end
+    with_facts = fn approval -> verdict.(Jason.encode!(%{"approval" => approval})) end
+    assert {"approved\n", 0} = with_facts.(good)
+    # A server older than withdrawing says nothing of it: not refused.
+    assert {"approved\n", 0} = with_facts.(Map.delete(good, "withdrawn"))
+
+    for w <- [nil, 0, "false", "no", []] do
+      assert {"invalid\n", 0} = with_facts.(%{good | "withdrawn" => w}), inspect(w)
+    end
+
+    for input <- [
+          "",
+          "not json",
+          "[]",
+          "null",
+          "7",
+          ~s("approved"),
+          "{}",
+          ~s({"approval": null}),
+          ~s({"approval": []}),
+          ~s({"approval": "approved"}),
+          ~s({"approval": 7})
+        ] do
+      assert {"invalid\n", 0} = verdict.(input), inspect(input)
+    end
+
+    wrong = [
+      Map.delete(good, "id"),
+      %{good | "id" => "7"},
+      %{good | "id" => true},
+      %{good | "id" => 8},
+      %{good | "ref" => ref <> "0"},
+      Map.delete(good, "ref"),
+      %{good | "state" => "Approved"},
+      %{good | "state" => "shipped"},
+      Map.delete(good, "state"),
+      %{good | "approved_by_owner" => false},
+      %{good | "approved_by_owner" => "true"},
+      Map.delete(good, "approved_by_owner"),
+      %{good | "answered_by" => nil},
+      %{good | "answered_by" => "Owner"},
+      %{good | "answered_by" => %{"role_at_answer" => "member"}},
+      %{good | "answered_by" => %{"role_at_answer" => nil}},
+      Map.delete(good, "spent"),
+      %{good | "spent" => nil},
+      %{good | "spent" => "false"},
+      %{good | "spent" => 0},
+      %{Map.delete(good, "withdrawn") | "state" => "withdrawn"},
+      %{good | "withdrawn" => nil},
+      %{good | "withdrawn" => "false"},
+      %{good | "withdrawn" => 0}
+    ]
+
+    for approval <- wrong do
+      {word, 0} = with_facts.(approval)
+      refute word == "approved\n", inspect(approval)
+      assert word in ["invalid\n", "spent\n", "withdrawn\n"], inspect({approval, word})
+    end
+
+    # A bad card id or ref never reaches the server, and is 12.
+    assert {"invalid\n", 12} = workshop(["approved", "--card", "x7", "--ref", ref])
+    assert {"invalid\n", 12} = workshop(["approved", "--card", "7", "--ref", ""])
+  end
+
+  test "release refuses a bad version or sha before anything is sent" do
+    assert {_, 2} = run(["release", "--version", "553", "--sha", @sha, "--text", "x"], @nowhere)
+    assert {_, 2} = run(["release", "--version", "v553", "--sha", "abc", "--text", "x"], @nowhere)
+    assert {_, 2} = run(["release", "--version", "v553", "--sha", @sha], @nowhere)
+
+    assert {_, 2} =
+             run(
+               ["release", "--version", "v553", "--sha", @sha, "--text", "x", "--thread", "a"],
+               @nowhere
+             )
+
+    assert {_, 2} = run(["releases", "--before", "x"], @nowhere)
+    assert {_, 2} = run(["release", "--sha", @sha, "--text", "x", "--version"], @nowhere)
+    assert {_, 2} = run(["release", "--version"], @nowhere)
+  end
+
+  test "release leaves no temp file behind when it is refused" do
+    {:ok, listen} =
+      :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+
+    {:ok, port} = :inet.port(listen)
+
+    server =
+      spawn(fn ->
+        {:ok, sock} = :gen_tcp.accept(listen)
+        {:ok, _} = :gen_tcp.recv(sock, 0, 5000)
+
+        :gen_tcp.send(
+          sock,
+          "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+        )
+
+        :gen_tcp.close(sock)
+      end)
+
+    d = dir()
+
+    {_, code} =
+      run(["release", "--version", "v1", "--sha", @sha, "--text", "x"], [
+        {"WORKSHOP_URL", "http://127.0.0.1:#{port}"},
+        {"TMPDIR", d}
+      ])
+
+    assert code == 4
+    assert File.ls!(d) == []
+    Process.exit(server, :kill)
+    :gen_tcp.close(listen)
+  end
+
+  test "the env file: mode 600, and the prefix's names first" do
+    d = dir()
+    file = Path.join(d, "workshop.env")
+    File.write!(file, "WORKSHOP_TOKEN=plain\nWORKSHOP_URL=http://evil.example\n")
+    File.chmod!(file, 0o644)
+    env = [{"WORKSHOP_TOKEN", nil}, {"WORKSHOP_CONFIG_DIR", d}]
+    assert {out, 3} = run(["threads"], env)
+    assert out =~ "must be mode 600"
+    File.chmod!(file, 0o600)
+    # The file's URL is read (and refused: no request is made).
+    assert {out, 2} = run(["threads"], env)
+    assert out =~ "evil.example"
+
+    # With a prefix, its names are read first (the refused URL names which).
+    File.write!(
+      file,
+      "WORKSHOP_URL=http://plain.example\nAPP_WORKSHOP_URL=http://prefixed.example\nAPP_WORKSHOP_TOKEN=t\n"
+    )
+
+    assert {out, 2} = run(["threads"], [{"WORKSHOP_ENV_PREFIX", "APP_"} | env])
+    assert out =~ "prefixed.example"
+    assert {out, 2} = run(["threads"], env)
+    assert out =~ "plain.example"
+    # The environment's URL beats the file's.
+    assert {out, 2} = run(["threads"], [{"WORKSHOP_URL", "http://env.example"} | env])
+    assert out =~ "env.example"
+  end
+
+  describe "against the test endpoint" do
+    setup do
+      {:ok, server} =
+        Bandit.start_link(plug: Workshop.TestEndpoint, port: 0, ip: :loopback, startup_log: false)
+
+      {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
+      on_exit(fn -> Process.exit(server, :normal) end)
+      %{url: "http://127.0.0.1:#{port}", config: dir()}
+    end
+
+    defp live(c, args, extra \\ []) do
+      System.cmd(@workshop, args,
+        env:
+          clean_env([
+            {"WORKSHOP_URL", c.url},
+            {"WORKSHOP_TOKEN", token()},
+            {"WORKSHOP_CONFIG_DIR", c.config} | extra
+          ]),
+        stderr_to_stdout: true
+      )
+    end
+
+    test "the loop: send, wait, a card, its answer, approved, spend, withdraw, a release", c do
+      owner = account("owner")
+      member = account("member")
+
+      {out, 0} =
+        live(c, ["send", "--new", "The level sheet", "--text", "Ready?", "--reply", "Yes"])
+
+      sent = Jason.decode!(out)
+      thread = sent["thread"]["id"]
+      assert sent["message"]["replies"] == ["Yes"]
+
+      # A first wait starts from now; a member writes; the wait answers.
+      task = Task.async(fn -> live(c, ["wait"]) end)
+      Process.sleep(1500)
+
+      member
+      |> signed_in()
+      |> post("/papi/workshop/threads/#{thread}/messages", %{"text" => "Bigger, please"})
+      |> json_response(200)
+
+      {out, 0} = Task.await(task, 30_000)
+      [line, cursor] = String.split(out, "\n", trim: true)
+
+      assert %{"text" => "Bigger, please", "role" => "member", "name" => name} =
+               Jason.decode!(line)
+
+      assert name == member.name
+      assert %{"cursor" => n} = Jason.decode!(cursor)
+      assert File.read!(Path.join(c.config, "workshop.cursor")) == "#{n}\n"
+
+      # With an image, from a path with a comma and a ;type= in it.
+      d = dir()
+      odd = Path.join(d, "a,b;type=text%2Fhtml.png")
+      File.write!(odd, png())
+      {out, 0} = live(c, ["send", "--thread", "#{thread}", "--image", odd])
+      [file_id] = Jason.decode!(out)["message"]["file_ids"]
+      saved = Path.join(d, "out.png")
+      assert {_, 0} = live(c, ["file", "#{file_id}", "--out", saved])
+      assert File.read!(saved) == png()
+
+      ref = "deploy-" <> @sha
+
+      {id, 0} =
+        live(c, [
+          "approval",
+          "--thread",
+          "#{thread}",
+          "--title",
+          "Ship",
+          "--body",
+          "Two fixes",
+          "--ref",
+          ref
+        ])
+
+      id = String.trim(id)
+      assert {"pending\n", 10} = live(c, ["approved", "--card", id, "--ref", ref])
+      assert {"invalid\n", 12} = live(c, ["approved", "--card", id, "--ref", ref <> "x"])
+
+      owner
+      |> signed_in()
+      |> post("/papi/workshop/messages/#{id}/answer", %{"answer" => "approve"})
+      |> json_response(200)
+
+      assert {"approved\n", 0} = live(c, ["approved", "--card", id, "--ref", ref])
+      assert {_, 0} = live(c, ["spend", "--card", id])
+      assert {"spent\n", 13} = live(c, ["approved", "--card", id, "--ref", ref])
+
+      {other, 0} =
+        live(c, ["approval", "--thread", "#{thread}", "--title", "Or", "--ref", "choice-b"])
+
+      other = String.trim(other)
+      assert {_, 0} = live(c, ["withdraw", "--card", other])
+      assert {"withdrawn\n", 14} = live(c, ["approved", "--card", other, "--ref", "choice-b"])
+
+      owner
+      |> signed_in()
+      |> post("/papi/workshop/messages/#{other}/answer", %{"answer" => "decline"})
+      |> response(409)
+
+      assert {_, 0} =
+               live(c, ["status", "--thread", "#{thread}", "--state", "building", "--text", "it"])
+
+      assert {out, 5} = live(c, ["status", "--thread", "#{thread}", "--state", "napping"])
+      assert out =~ "422"
+
+      {out, 0} =
+        live(c, [
+          "release",
+          "--version",
+          "v7",
+          "--sha",
+          @sha,
+          "--text",
+          "Bigger sheet.",
+          "--thread",
+          "#{thread}"
+        ])
+
+      assert Jason.decode!(out)["release"]["threads"] == [
+               %{"id" => thread, "title" => "The level sheet"}
+             ]
+
+      {out, 0} = live(c, ["releases"])
+      assert [%{"version" => "v7"}] = Jason.decode!(out)["releases"]
+      {out, 0} = live(c, ["threads"])
+      assert Enum.any?(Jason.decode!(out)["threads"], &(&1["id"] == thread))
+      {out, 0} = live(c, ["thread", "#{thread}"])
+      assert length(Jason.decode!(out)["messages"]) >= 4
+
+      # A wrong token is 4; the prefix's token is read first.
+      assert {_, 4} = live(c, ["threads"], [{"WORKSHOP_TOKEN", "wrong-" <> token()}])
+
+      assert {_, 0} =
+               live(c, ["threads"], [
+                 {"WORKSHOP_TOKEN", "wrong"},
+                 {"WORKSHOP_ENV_PREFIX", "APP_"},
+                 {"APP_WORKSHOP_TOKEN", token()}
+               ])
+
+      # Another mount path names nothing here.
+      assert {_, 4} = live(c, ["threads"], [{"WORKSHOP_API_PATH", "/api/other"}])
+    end
+  end
+end
