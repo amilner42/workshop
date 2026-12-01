@@ -17,14 +17,14 @@ port module Workshop.Page exposing
     , withConfig
     )
 
-{-| The Workshop page: the owner and the members talk with the
+{-| The Workshop page: the owners and the members talk with the
 development agent in threads. Phone: the list, then a thread full-screen
 with a back arrow; from 1024px the two side by side. A thread is rows
 grouped by author with names and times, day separators, images in
 reserved boxes that open in the viewer (`Workshop.Viewer`: every image of
 the thread, left and right, zoom and pan), the agent's status pinned under
 the title, its quick replies (or the role's shortcuts) as chips over the
-composer, and approval cards the owner alone answers.
+composer, and approval cards only an owner answers (any of them, once).
 
 Live through `assets/js/workshop.js` (one socket, the lobby and the open
 thread), sending through `Config.apiBase`. Every door is the server's to
@@ -1371,7 +1371,7 @@ upsertListed thread threads =
     thread :: List.filter (\t -> t.id /= thread.id) threads
 
 
-{-| The list's order, the server's: a card waiting for the owner first,
+{-| The list's order, the server's: a card waiting for an owner first,
 then the newest activity.
 -}
 ordered : List Thread -> List Thread
@@ -2431,7 +2431,7 @@ headView model =
         , case thread of
             Just t ->
                 if t.archived then
-                    -- Where Archive sits: the same people may (the maker, the owner).
+                    -- Where Archive sits: the same people may (the maker, an owner).
                     Html.button [ A.type_ "button", class "ws-icon-btn ws-archive", id "ws-unarchive", A.attribute "data-tip" "Unarchive", A.attribute "aria-label" "Unarchive", E.onClick Unarchive ]
                         [ Icon.icon "arrow-uturn-left" Icon.S20 ]
 
@@ -2530,7 +2530,7 @@ rowView model row =
                                     -- The AGENT chip comes from the author's
                                     -- kind alone; a person's name always wears
                                     -- the role they wrote in, so nobody passes
-                                    -- for the owner or the agent by name.
+                                    -- for an owner or the agent by name.
                                     Agent ->
                                         [ Html.span [ class "ws-chip-agent" ] [ Html.text "AGENT" ] ]
 
@@ -2690,9 +2690,12 @@ pendingView model p =
         ]
 
 
-{-| The release card: what the agent asks to ship, the owner's two
-buttons (busy while the answer is on its way; a second tap does nothing),
-a member's "Waiting for <the owner's name>" (`Config.ownerName`), and once answered the stamp: who and when.
+{-| The release card: what the agent asks to ship, an owner's two
+buttons (busy while the answer is on its way; a second tap does nothing;
+every owner has them, and the first tap answers for all), a member's
+"Waiting for <the owner's name>" (`Config.ownerName`, given only while
+there is exactly one owner; else "Waiting for an owner"), and once
+answered the stamp: who answered, and when.
 -}
 cardView : Model -> Message -> Html Msg
 cardView model m =
@@ -2744,7 +2747,7 @@ cardView model m =
                                 ]
 
                             else
-                                [ Html.p [ class "ws-card-wait" ] [ Html.text ("Waiting for " ++ Maybe.withDefault "the owner" model.config.ownerName) ] ]
+                                [ Html.p [ class "ws-card-wait" ] [ Html.text ("Waiting for " ++ Maybe.withDefault "an owner" model.config.ownerName) ] ]
 
                         "withdrawn" ->
                             -- Taken back by the agent: nothing to answer.
@@ -2780,7 +2783,7 @@ cardView model m =
                                       else
                                         "Held by "
                                      )
-                                        ++ Maybe.withDefault "the owner" card.answeredBy
+                                        ++ Maybe.withDefault "an owner" card.answeredBy
                                         ++ (case card.answeredAt of
                                                 Just at ->
                                                     " · " ++ clock model.zone at

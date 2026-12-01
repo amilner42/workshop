@@ -1,8 +1,8 @@
 defmodule Workshop do
   @moduledoc """
-  A private chat inside a Phoenix app where role-holders (one owner, some
+  A private chat inside a Phoenix app where role-holders (owners and
   members) talk with a development agent that reads and writes through a
-  token API, posts ship cards only the owner can approve, and records
+  token API, posts ship cards only an owner can approve, and records
   releases (README.md, docs/workshop.md).
 
   What the host's own pages ask (docs/host.md):

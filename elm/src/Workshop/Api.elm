@@ -31,7 +31,7 @@ module Workshop.Api exposing
 {-| The Workshop's people's doors, under `Config.apiBase`
 (`/papi/workshop` by default): the threads, a thread's messages, posting
 (words alone as JSON, with images multipart), reading, renaming,
-archiving, and the owner's answer to a card. Every door is a
+archiving, and an owner's answer to a card. Every door is a
 role-holder's; for anyone else each answers 404, which the page draws as
 the unknown page (`Workshop.Page.NotFound`).
 
@@ -267,7 +267,7 @@ fetchThreads config before toMsg =
 
 
 {-| "Show archived": the open threads and the archived ones together, one
-list newest activity first (the owner's pins still first), its first page
+list newest activity first (an owner's pins still first), its first page
 or the page after a cursor. (`?archived=1`, the archived ones alone, is
 kept on the server for older pages.)
 -}
@@ -413,7 +413,7 @@ archive config thread toMsg =
         toMsg
 
 
-{-| Back into everyone's list (the thread's maker or the owner; anyone
+{-| Back into everyone's list (the thread's maker or an owner; anyone
 else is told 404).
 -}
 unarchive : Config -> Int -> (Result Api.Error Thread -> msg) -> Cmd msg
@@ -425,7 +425,8 @@ unarchive config thread toMsg =
         toMsg
 
 
-{-| The owner's answer to a card: `True` approves (Ship it).
+{-| An owner's answer to a card: `True` approves (Ship it). Any owner
+may answer; the first answer stands (409 after).
 -}
 answer : Config -> Int -> Bool -> (Result Api.Error Message -> msg) -> Cmd msg
 answer config messageId approve toMsg =

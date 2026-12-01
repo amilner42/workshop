@@ -16,11 +16,15 @@ defmodule Workshop.Migration do
     * **v1**: `users.workshop_role` (with its check and the one-owner
       index), `workshop_threads`, `workshop_messages`, `workshop_files`,
       `workshop_reads`, `workshop_releases`.
+    * **v2**: any number of owners: v1's one-owner index dropped
+      (`Workshop.Migrations.V2`; `down` makes it again only while at most
+      one account is an owner, and raises otherwise).
 
   The version reached is recorded as the comment on `workshop_threads`, so
   `up/1` runs only the versions not yet there and `down/1` only those that
-  are. Expand-only: a version adds tables, columns and indexes; it never
-  rewrites or drops what an earlier one made.
+  are. Expand-only: a version adds tables, columns and indexes, or relaxes
+  a rule old code tolerates (v2 drops a uniqueness index); it never
+  rewrites data or drops a table or column an earlier one made.
 
   **Tables made before this library.** v1 makes each piece only where it
   is missing (`create_if_not_exists`, `add_if_not_exists`, constraints
@@ -34,7 +38,7 @@ defmodule Workshop.Migration do
 
   use Ecto.Migration
 
-  @current 1
+  @current 2
 
   @doc "The newest version this release of the library knows."
   def current_version, do: @current
@@ -61,7 +65,13 @@ defmodule Workshop.Migration do
     from = migrated_version()
 
     if from >= to do
-      for v <- from..to//-1, do: module(v).down()
+      for v <- from..to//-1 do
+        # v2's down only restores v1's one-owner index (and refuses while
+        # there are several owners); when v1 goes too, the column goes
+        # with it, so there is nothing to restore.
+        if not (v == 2 and to == 1), do: module(v).down()
+      end
+
       if to > 1, do: record(to - 1)
     end
 
@@ -106,4 +116,5 @@ defmodule Workshop.Migration do
   end
 
   defp module(1), do: Workshop.Migrations.V1
+  defp module(2), do: Workshop.Migrations.V2
 end

@@ -4,7 +4,9 @@ defmodule Workshop.MigrationTest do
   `down` takes it all away again; v1 is exactly the shape the original
   app's five migrations made (columns, defaults, indexes, checks, foreign
   keys), and runs over such a database as a no-op that only records the
-  version.
+  version. v2 is v1 without the one-owner index, over a fresh database or
+  over v1; its down makes the index again while at most one owner exists,
+  and refuses with a sentence when there are more.
   """
   use ExUnit.Case, async: false
 
@@ -94,7 +96,7 @@ defmodule Workshop.MigrationTest do
 
     # Running it again is nothing.
     Repo.put_dynamic_repo(pid)
-    assert Workshop.Migration.current_version() == 1
+    assert Workshop.Migration.current_version() == 2
 
     run(pid, [{1, Workshop.UsersMigration}, {2, Workshop.LibraryMigration}], :down, to: 2)
 
@@ -133,5 +135,72 @@ defmodule Workshop.MigrationTest do
     run(ref, [{6, Workshop.LibraryMigration}], :up)
     assert version(ref) == [["1"]]
     assert shape(ref) == reference
+  end
+
+  defp owner_index(pid),
+    do: q(pid, "SELECT indexname FROM pg_indexes WHERE indexname = 'users_one_workshop_owner'")
+
+  defp user(pid, role) do
+    q(
+      pid,
+      "INSERT INTO users (id, name, workshop_role) VALUES (gen_random_uuid(), 'u' || floor(random() * 1e9)::text, #{if role, do: "'#{role}'", else: "NULL"}) RETURNING 1"
+    )
+  end
+
+  test "v2 is v1 without the one-owner index, fresh or over v1, and its down restores it" do
+    ref = fresh("workshop_test_migration_v1")
+    run(ref, [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigration}], :up)
+    v1 = shape(ref)
+    assert owner_index(ref) == [["users_one_workshop_owner"]]
+
+    # Fresh, straight to v2.
+    fresh2 = fresh("workshop_test_migration_v2")
+    run(fresh2, [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigrationV2}], :up)
+    assert version(fresh2) == [["2"]]
+    v2 = shape(fresh2)
+    assert owner_index(fresh2) == []
+    assert v2.columns == v1.columns
+    assert v2.constraints == v1.constraints
+
+    assert v2.indexes ==
+             Enum.reject(v1.indexes, fn [_, name, _] -> name == "users_one_workshop_owner" end)
+
+    # Over v1: the same shape, the version moved.
+    run(ref, [{2, Workshop.LibraryMigrationV2}], :up)
+    assert version(ref) == [["2"]]
+    assert shape(ref) == v2
+
+    # Two owners, then down to v1: refused, with a sentence, nothing changed.
+    user(ref, "owner")
+    user(ref, "owner")
+
+    error =
+      assert_raise RuntimeError, fn ->
+        run(ref, [{2, Workshop.LibraryMigrationV2}], :down, to: 2)
+      end
+
+    assert error.message =~
+             "The Workshop has 2 owners, and before version 2 it allows one at most"
+
+    assert version(ref) == [["2"]]
+    assert owner_index(ref) == []
+
+    # One owner: down restores v1 exactly.
+    q(ref, "UPDATE users SET workshop_role = 'member'")
+    user(ref, "owner")
+    run(ref, [{2, Workshop.LibraryMigrationV2}], :down, to: 2)
+    assert version(ref) == [["1"]]
+    assert shape(ref) == v1
+
+    # And everything down from v2 with two owners: v1's down takes the
+    # column, so there is nothing to refuse.
+    user(fresh2, "owner")
+    user(fresh2, "owner")
+    run(fresh2, [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigration}], :down, to: 1)
+
+    assert q(
+             fresh2,
+             "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'workshop_%'"
+           ) == []
   end
 end

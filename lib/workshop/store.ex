@@ -36,15 +36,15 @@ defmodule Workshop.Store do
 
   def role(_), do: nil
 
-  @doc "The name of the account holding the owner role, other than the one called `username`, or nil."
-  def other_owner(username) do
-    case query!(
-           "SELECT name FROM users WHERE workshop_role = 'owner' AND lower(coalesce(name, '')) <> lower($1)",
-           [username]
-         ).rows do
-      [[other] | _] -> other
-      [] -> nil
-    end
+  @doc "How many accounts other than `user_id` hold the owner role."
+  def owners_other_than(user_id) when is_binary(user_id) do
+    [[n]] =
+      query!(
+        "SELECT count(*) FROM users WHERE workshop_role = 'owner' AND id <> $1::text::uuid",
+        [user_id]
+      ).rows
+
+    n
   end
 
   @doc "The account a username names (any case): `{id, name, role}`, or nil."
@@ -164,8 +164,8 @@ defmodule Workshop.Store do
   end
 
   @doc """
-  Every thread with a card waiting for the owner, archived or not, newest
-  activity first (at most 50): the owner's list pins them.
+  Every thread with a card waiting for an owner, archived or not, newest
+  activity first (at most 50): every owner's list pins them.
   """
   def pending_threads(reader) do
     {params, reader?} = if reader, do: {[reader], true}, else: {[], false}
@@ -547,16 +547,19 @@ defmodule Workshop.Store do
 
   @doc """
   Answer a pending card, once: the update only matches while the state is
-  `pending`, so a second answer (a double tap, a race with a withdrawal)
-  writes nothing. True when this call wrote it. The answerer's role is
-  stored as it is now.
+  `pending`, so a second answer (a double tap, another owner's tap, a race
+  with a withdrawal) writes nothing. It also writes only while the
+  answerer holds the owner role at that moment (a role taken between the
+  door's check and the write lands nothing). True when this call wrote it.
+  The answerer's role is stored as it is now.
   """
   def answer(id, state, user_id) when state in ["approved", "declined"] do
     query!(
       "UPDATE workshop_messages SET approval_state = $2, answered_by = $3::text::uuid, " <>
         "answered_role = (SELECT workshop_role FROM users WHERE id = $3::text::uuid), " <>
         "answered_at = (now() AT TIME ZONE 'UTC') " <>
-        "WHERE id = $1 AND kind = 'approval' AND approval_state = 'pending'",
+        "WHERE id = $1 AND kind = 'approval' AND approval_state = 'pending' " <>
+        "AND EXISTS (SELECT 1 FROM users WHERE id = $3::text::uuid AND workshop_role = 'owner')",
       [id, state, user_id]
     ).num_rows == 1
   end

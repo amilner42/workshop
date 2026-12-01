@@ -626,12 +626,6 @@ defmodule Workshop.Web.ApiTest do
   end
 
   describe "the rules the review asked for" do
-    test "one owner at most" do
-      _owner = account("owner")
-      second = account(nil)
-      assert {:error, {:owner_taken, _}} = Workshop.Roles.grant(second.name, "owner", true)
-    end
-
     test "a member cannot rename or archive another's thread; its maker can" do
       owner = account("owner")
       member = account("member")
@@ -668,6 +662,178 @@ defmodule Workshop.Web.ApiTest do
              |> signed_in()
              |> post("/papi/workshop/threads/#{id}/messages", %{"images" => [png_upload(big)]})
              |> response(422)
+    end
+  end
+
+  describe "several owners" do
+    defp ship_card(thread_id, ref) do
+      agent()
+      |> post("/papi/workshop/agent/approvals", %{
+        "thread_id" => thread_id,
+        "title" => "Ship",
+        "body" => "One change.",
+        "ref" => ref
+      })
+      |> json_response(200)
+      |> get_in(["message", "id"])
+    end
+
+    defp answer(user, card_id, answer \\ "approve") do
+      user
+      |> signed_in()
+      |> post("/papi/workshop/messages/#{card_id}/answer", %{"answer" => answer})
+    end
+
+    defp facts(card_id),
+      do:
+        (agent()
+         |> get("/papi/workshop/agent/approvals/#{card_id}")
+         |> json_response(200))["approval"]
+
+    test "either owner answers; the other's tap is 409; a member is 404; the card names who answered" do
+      first = account("owner")
+      second = account("owner")
+      member = account("member")
+      id = new_thread(signed_in(member), "Two owners")
+
+      # The second owner answers this one.
+      a = ship_card(id, "deploy-a")
+      assert answer(member, a) |> response(404)
+      answered = answer(second, a) |> json_response(200)
+      assert answered["card"]["card"]["state"] == "approved"
+      assert answered["card"]["card"]["answered_by"] == second.name
+      assert answer(first, a, "decline") |> response(409)
+      assert answer(second, a) |> response(409)
+
+      f = facts(a)
+      assert f["state"] == "approved"
+      assert f["approved_by_owner"] == true
+
+      assert f["answered_by"] == %{
+               "id" => second.id,
+               "name" => second.name,
+               "role_at_answer" => "owner"
+             }
+
+      # The first owner answers the next; the second's tap after is 409.
+      b = ship_card(id, "deploy-b")
+      assert answer(first, b, "decline") |> json_response(200)
+      assert answer(second, b) |> response(409)
+      assert facts(b)["state"] == "declined"
+      assert facts(b)["answered_by"]["id"] == first.id
+      assert facts(b)["approved_by_owner"] == false
+
+      # The answer lines name who answered.
+      inbox = agent() |> get("/papi/workshop/agent/inbox?after=0") |> json_response(200)
+      answers = Enum.filter(inbox["messages"], &(&1["kind"] == "answer"))
+      assert Enum.map(answers, & &1["author_id"]) == [second.id, first.id]
+      assert Enum.map(answers, & &1["role"]) == ["owner", "owner"]
+
+      # A pending card answered by neither: a member still gets 404.
+      c = ship_card(id, "deploy-c")
+      assert answer(member, c) |> response(404)
+      assert facts(c)["state"] == "pending"
+    end
+
+    test "an owner at answer time, a member now: the card stays approved; the demoted cannot answer again" do
+      first = account("owner")
+      second = account("owner")
+      id = new_thread(signed_in(first), "Demoted")
+      a = ship_card(id, "deploy-demoted")
+      assert answer(first, a) |> json_response(200)
+
+      {:ok, _} = Workshop.Roles.grant(first.name, "member", true)
+      f = facts(a)
+      assert f["approved_by_owner"] == true
+      assert f["answered_by"]["id"] == first.id
+      assert f["answered_by"]["role_at_answer"] == "owner"
+
+      assert agent()
+             |> post("/papi/workshop/agent/approvals/#{a}/spend")
+             |> json_response(200)
+
+      # Now a member: a new card is not theirs to answer; the other owner's.
+      b = ship_card(id, "deploy-after")
+      assert answer(first, b) |> response(404)
+      assert answer(second, b) |> json_response(200)
+      assert facts(b)["answered_by"]["id"] == second.id
+    end
+
+    test "every owner's list pins the waiting card, archived or not, and every owner's bell rings for it" do
+      first = account("owner")
+      second = account("owner")
+      member = account("member")
+      id = new_thread(signed_in(member), "Waiting")
+      card_id = ship_card(id, "deploy-pins")
+      first |> signed_in() |> post("/papi/workshop/threads/#{id}/archive") |> json_response(200)
+      for n <- 1..3, do: new_thread(signed_in(member), "Newer #{n}")
+
+      for owner <- [first, second] do
+        [top | rest] =
+          (owner |> signed_in() |> get("/papi/workshop") |> json_response(200))["threads"]
+
+        assert top["id"] == id
+        assert top["needs_you"] == true
+        refute Enum.any?(rest, &(&1["id"] == id))
+
+        [all_top | _] =
+          (owner
+           |> signed_in()
+           |> get("/papi/workshop?archived=all")
+           |> json_response(200))[
+            "threads"
+          ]
+
+        assert all_top["id"] == id
+        assert all_top["needs_you"] == true
+
+        note = Enum.find(Workshop.Bell.notes(owner.id), &(&1.subject == "#{id}"))
+        assert note.line == "The agent asks to ship"
+        assert Workshop.Bell.unread(owner.id) >= 1
+        assert Workshop.me(owner.id).role == "owner"
+      end
+
+      listed = (member |> signed_in() |> get("/papi/workshop") |> json_response(200))["threads"]
+      refute Enum.any?(listed, & &1["needs_you"])
+      refute Enum.any?(Workshop.Bell.notes(member.id), &(&1.subject == "#{id}"))
+
+      # One owner answers: the pin and the ring go for both.
+      assert answer(second, card_id) |> json_response(200)
+
+      for owner <- [first, second] do
+        listed = (owner |> signed_in() |> get("/papi/workshop") |> json_response(200))["threads"]
+        refute Enum.any?(listed, &(&1["id"] == id))
+        refute Enum.any?(Workshop.Bell.notes(owner.id), &(&1.subject == "#{id}"))
+      end
+    end
+
+    test "unread counts are each owner's own" do
+      first = account("owner")
+      second = account("owner")
+      member = account("member")
+      id = new_thread(signed_in(member), "Counts")
+      text(id, nil, "from the agent")
+      card(id, "deploy-unread")
+
+      line = fn owner ->
+        (owner |> signed_in() |> get("/papi/workshop") |> json_response(200))["threads"]
+        |> Enum.find(&(&1["id"] == id))
+      end
+
+      assert line.(first)["unread"] == 3
+      assert line.(second)["unread"] == 3
+      assert Workshop.me(first.id).unread == 1
+      assert Workshop.me(second.id).unread == 1
+
+      first
+      |> signed_in()
+      |> post("/papi/workshop/threads/#{id}/read", %{"message_id" => Workshop.Store.latest_id()})
+      |> json_response(200)
+
+      assert line.(first)["unread"] == 0
+      assert line.(second)["unread"] == 3
+      assert Workshop.me(first.id).unread == 0
+      assert Workshop.me(second.id).unread == 1
     end
   end
 

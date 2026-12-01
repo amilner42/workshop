@@ -2,7 +2,9 @@ defmodule Mix.Tasks.Workshop.Revoke do
   @shortdoc "Take the Workshop from an account (dry run unless --write)"
   @moduledoc """
   Take an account's Workshop role: the Workshop no longer exists for it
-  from its next request, and its open channels leave at once.
+  from its next request, and its open channels leave at once. Revoking the
+  last owner is allowed; the dry run and the write both say that no owner
+  remains, and that no card can be answered until one is granted.
 
       mix workshop.revoke bob            # dry run
       mix workshop.revoke bob --write

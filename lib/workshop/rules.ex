@@ -99,7 +99,7 @@ defmodule Workshop.Rules do
     end
   end
 
-  @doc "Only the owner answers a card; a member is told it is not there."
+  @doc "Only an owner (any of them) answers a card; a member is told it is not there."
   def enter_as_owner(reader) do
     case enter(reader) do
       {:ok, {user_id, "owner"}} -> {:ok, user_id}
@@ -134,7 +134,7 @@ defmodule Workshop.Rules do
   def day_full_message, do: "That's a lot for one day. Try again tomorrow."
 
   def store_full_message,
-    do: "The Workshop is out of room for images. Ask the owner to clear some."
+    do: "The Workshop is out of room for images. Ask an owner to clear some."
 
   @doc """
   The budgets, counted in Postgres (the same on every machine): one more
@@ -155,7 +155,7 @@ defmodule Workshop.Rules do
     end
   end
 
-  @doc "Who may rename or archive a thread: whoever made it, and the owner."
+  @doc "Who may rename or archive a thread: whoever made it, and every owner."
   def may_manage?(user_id, role, created_by) do
     role == "owner" or (created_by != nil and created_by == user_id)
   end

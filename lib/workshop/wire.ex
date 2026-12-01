@@ -44,7 +44,7 @@ defmodule Workshop.Wire do
 
   @doc """
   A thread in a list: the thread, plus `needs_you` (a card in it waits for
-  this reader's answer: only ever true for the owner), `pending_card` and
+  this reader's answer: true for every owner, never a member), `pending_card` and
   `preview`.
   """
   def listed_json(listed, now_ms, needs_you?) do
@@ -156,8 +156,9 @@ defmodule Workshop.Wire do
   end
 
   @doc """
-  Approved, by an account that was the owner when it answered (the role
-  stored on the row then, never who holds it now).
+  Approved, by an account that was an owner when it answered (the role
+  stored on the row then, never who holds it now). Any owner's answer
+  counts; which one answered is `answered_by`.
   """
   def approved_by_owner?(card),
     do: card.state == "approved" and Rules.role_from_string(card.answered_role) == "owner"
@@ -199,7 +200,7 @@ defmodule Workshop.Wire do
 
   @doc """
   What the agent reads of an approval: the server's facts, never words.
-  `approved_by_owner` is true only for a card the owner approved.
+  `approved_by_owner` is true only for a card an owner approved.
   """
   def approval_fact_json(%{card: %{} = card} = card_message) do
     object([

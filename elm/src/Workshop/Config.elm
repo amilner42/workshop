@@ -14,7 +14,9 @@ otherwise read from the host's own session, routes and design.
     `pageBase`, a thread `pageBase ++ "/t/:id"`, the releases
     `pageBase ++ "/releases"`.
   - `ownerName`: the owner's name, for a member's "Waiting for ..." under a
-    card. `Nothing`: "Waiting for the owner".
+    card. Give it only while the Workshop has exactly one owner. `Nothing`
+    (several owners, none, or the host does not say): "Waiting for an
+    owner", which fits whatever the names.
 
 -}
 

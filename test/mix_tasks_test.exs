@@ -26,4 +26,31 @@ defmodule Workshop.MixTasksTest do
     assert_raise Mix.Error, fn -> Mix.Tasks.Workshop.Grant.run([user.name]) end
     assert_raise Mix.Error, fn -> Mix.Tasks.Workshop.Revoke.run([]) end
   end
+
+  test "a second owner with --write; revoking the last owner says no owner remains" do
+    first = account("owner")
+    second = account(nil)
+    Mix.Tasks.Workshop.Grant.run([second.name, "--role", "owner", "--write"])
+    assert_received {:mix_shell, :info, [line]}
+    assert line =~ "now has the Workshop role owner (was no Workshop role)"
+    assert role_of(first.id) == "owner"
+    assert role_of(second.id) == "owner"
+
+    Mix.Tasks.Workshop.Revoke.run([first.name, "--write"])
+    assert_received {:mix_shell, :info, [line]}
+    refute line =~ "No owner"
+
+    Mix.Tasks.Workshop.Revoke.run([second.name])
+    assert_received {:mix_shell, :info, [dry]}
+
+    assert dry =~
+             "no owner would remain, and no card could be answered until one is granted; --write does it"
+
+    assert role_of(second.id) == "owner"
+
+    Mix.Tasks.Workshop.Revoke.run([second.name, "--write"])
+    assert_received {:mix_shell, :info, [done]}
+    assert done =~ "No owner remains: no card can be answered until one is granted"
+    assert role_of(second.id) == nil
+  end
 end

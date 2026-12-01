@@ -11,7 +11,7 @@ defmodule Workshop.Handlers.People do
       POST   /threads/:id/archive
       POST   /threads/:id/unarchive
       POST   /threads/:id/read       {message_id}
-      POST   /messages/:id/answer    {answer: approve|decline}, the owner only
+      POST   /messages/:id/answer    {answer: approve|decline}, an owner only
       GET    /files/:id              an image
 
   Everybody without a role -- a guest, an account with none, and any
@@ -56,7 +56,7 @@ defmodule Workshop.Handlers.People do
 
   @doc """
   A page of the list and the cursor of the next (nil: the last page). With
-  `pin?` (the owner, the agent), every thread with a card waiting for the
+  `pin?` (every owner, the agent), every thread with a card waiting for an
   owner comes first on the first page, archived or not, and on no other
   page; the rest are the threads not archived, newest activity first. A
   page is a keyset on (activity, id), so threads made by the hundred never
@@ -106,8 +106,8 @@ defmodule Workshop.Handlers.People do
 
   @doc """
   `GET /?before=`: `{role, me, shortcuts, threads, more}`, a page of the
-  list (`list_page/3`); `more` is the next page's cursor or null. The
-  owner's first page leads with the threads whose card waits for them
+  list (`list_page/3`); `more` is the next page's cursor or null. Every
+  owner's first page leads with the threads whose card waits for an owner
   (`needs_you`).
   """
   def threads_json(reader, before, now_ms) do
@@ -155,7 +155,7 @@ defmodule Workshop.Handlers.People do
   `GET /?archived=all&before=`: the list with "Show archived" on, the same
   shape: the open threads and the archived ones together in one keyset
   page, newest activity first (each wears its `archived`), and the
-  owner's pins first on the first page exactly as on the open list.
+  owners' pins first on the first page exactly as on the open list.
   """
   def all_json(reader, before, now_ms) do
     with {:ok, {user_id, role}} <- Rules.enter(reader) do
@@ -314,7 +314,7 @@ defmodule Workshop.Handlers.People do
   @doc "A day's or the store's budget spent: the sentence, an hour to wait."
   def over_budget(sentence), do: {:limited, "workshop_budget", sentence, 3600}
 
-  # Rename and archive: the thread's maker or the owner; anyone else is
+  # Rename and archive: the thread's maker or an owner; anyone else is
   # told it is not there.
   defp manage(reader, raw_id) do
     with {:ok, {user_id, role}} <- Rules.enter(reader),
@@ -470,7 +470,7 @@ defmodule Workshop.Handlers.People do
 
   @doc """
   `POST /threads/:id/unarchive`: back into everyone's list. Who may is who
-  may archive (the thread's maker or the owner). `{thread}`.
+  may archive (the thread's maker or an owner). `{thread}`.
   """
   def unarchive_json(reader, raw_id, now_ms) do
     with {:ok, thread} <- manage(reader, raw_id) do
@@ -494,12 +494,13 @@ defmodule Workshop.Handlers.People do
   end
 
   @doc """
-  `POST /messages/:id/answer {answer}`: the owner answers a pending card,
-  `approve` or `decline`, once. A member, and anybody else, is answered
-  404; a card already answered is 409, and a card the agent withdrew is
-  409 "That card was withdrawn.". The answer is stored with the owner's
-  account and the moment, and written as a row of its own (`answer`) so
-  the agent's inbox reads it. `{card}`.
+  `POST /messages/:id/answer {answer}`: an owner (any of them) answers a
+  pending card, `approve` or `decline`, once. A member, and anybody else,
+  is answered 404; a card already answered (by this owner or another) is
+  409, and a card the agent withdrew is 409 "That card was withdrawn.".
+  The answer is stored with the answering owner's account, their role at
+  that moment and the moment, and written as a row of its own (`answer`)
+  so the agent's inbox reads it. `{card}`.
   """
   def answer_json(reader, raw_id, body) do
     with {:ok, user_id} <- Rules.enter_as_owner(reader),
@@ -552,9 +553,12 @@ defmodule Workshop.Handlers.People do
     if @store.answer(id, state, user_id) do
       :ok
     else
-      # Lost a race: to the agent's withdrawal, or to another answer.
+      # Lost a race: to the agent's withdrawal, to another answer (another
+      # owner's tap), or to the answerer's own role being taken (the card
+      # is still pending: for them it is not there, as for a member).
       case @store.message(id) do
         %{card: %{state: "withdrawn"}} -> refused_unless_pending("withdrawn")
+        %{card: %{state: "pending"}} -> {:error, Rules.not_found()}
         _ -> {:error, {:conflict, "answered", answered_message()}}
       end
     end

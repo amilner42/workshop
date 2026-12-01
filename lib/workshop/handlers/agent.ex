@@ -8,14 +8,14 @@ defmodule Workshop.Handlers.Agent do
       POST messages                {thread_id | title, text, replies?, kind?} (+ up to 10 images)
       POST approvals               {thread_id, title, body, ref} (+ up to 10 images)
       PUT  status                  {thread_id, state, text}
-      GET  threads?before=         a page: cards waiting for the owner first, then newest activity
+      GET  threads?before=         a page: cards waiting for an owner first, then newest activity
       GET  threads/:id?before=     a thread's messages, paged back
       GET  files/:id               an image
       GET  approvals/:id           a card's facts (the only approval check)
       POST approvals/:id/spend     the approval is used: spent, once
       POST approvals/:id/withdraw  a pending card taken back: never answered
 
-  There is no door that answers a card: only the owner's tap does
+  There is no door that answers a card: only an owner's tap does
   (`Workshop.Handlers.People.answer_json/3`), and the inbox carries the
   card's state as the server's fact (`approved_by_owner`), never as words.
   """
@@ -97,7 +97,7 @@ defmodule Workshop.Handlers.Agent do
 
   @doc """
   `GET inbox?after=&wait=`: `{messages, cursor, latest_id}`. People's
-  messages and the owner's card answers with an id after `after`, across
+  messages and the owners' card answers with an id after `after`, across
   every thread, oldest first. None yet and `wait` > 0 (up to 25 s): it
   listens for the next one and asks once more when it comes or the wait
   ends. `cursor` is the newest id returned (else `after`); `latest_id`
@@ -246,7 +246,7 @@ defmodule Workshop.Handlers.Agent do
 
   @doc """
   `POST approvals {thread_id, title, body, ref}` with up to ten images,
-  under a message's checks: a card, pending until the owner answers it.
+  under a message's checks: a card, pending until an owner answers it.
   Each field arrives as a string or nil (the controller's reading of the
   form or the JSON). `{message}`.
   """
@@ -410,7 +410,7 @@ defmodule Workshop.Handlers.Agent do
 
   @doc """
   `GET threads?before=`: `{threads, more}`, a page of the list: first
-  every thread with a card still waiting for the owner (`pending_card`),
+  every thread with a card still waiting for an owner (`pending_card`),
   archived or not, then the threads not archived, newest activity first;
   `more` is the next page's cursor or null.
   """
@@ -444,7 +444,7 @@ defmodule Workshop.Handlers.Agent do
   @doc """
   `POST approvals/:message_id/spend`: the agent has used this approval. The
   card is spent from then on, once: a second call keeps the first time.
-  Only a card the owner approved can be spent (409 otherwise); anything
+  Only a card an owner approved can be spent (409 otherwise); anything
   that is not a card is 404. `{approval}`, the card's facts.
   """
   def spend_json(raw_id) do
@@ -464,7 +464,7 @@ defmodule Workshop.Handlers.Agent do
   card answered. Only a pending card is withdrawn (an answered one is
   409); a second call on a withdrawn card is the same answer (it keeps the
   first time); anything that is not a card is 404. The write is `WHERE
-  approval_state = 'pending'`, as the owner's answer is, so of a tap and a
+  approval_state = 'pending'`, as an owner's answer is, so of a tap and a
   withdrawal at once only one lands. `{approval}`.
   """
   def withdraw_json(raw_id) do
@@ -490,7 +490,7 @@ defmodule Workshop.Handlers.Agent do
     if @store.withdraw(id) do
       {:ok, true}
     else
-      # The owner's tap landed first.
+      # An owner's tap landed first.
       case @store.message(id) do
         %{card: %{state: "withdrawn"}} -> {:ok, false}
         _ -> not_pending()

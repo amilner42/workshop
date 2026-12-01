@@ -20,7 +20,11 @@ defmodule Workshop.Release do
   Options: `role` ("owner" or "member", grant only), `dry_run` (default
   true), `say` (a function given the line; default `IO.puts/1`),
   `write_hint` (what the dry run says does it), `pubsub` (for tests).
-  Answers `{:ok, %{username, from, to, told}}` or `{:error, reason}`.
+  Answers `{:ok, %{username, from, to, told, no_owner_left}}` or
+  `{:error, reason}`. Any number of accounts may be owners. Revoking the
+  last owner (or making them a member) is allowed, and both the dry run
+  and the write say plainly that no owner remains and no card can then be
+  answered.
   """
 
   alias Workshop.Roles
@@ -46,7 +50,9 @@ defmodule Workshop.Release do
       end)
 
     case result do
-      {:ok, %{username: name, from: from, to: to, told: told}} ->
+      {:ok, %{username: name, from: from, to: to, told: told} = done} ->
+        no_owner? = Map.get(done, :no_owner_left, false)
+
         say.(
           if write? do
             "#{name} now has #{role_words(to)} (was #{role_words(from)}); " <>
@@ -55,21 +61,23 @@ defmodule Workshop.Release do
                 else:
                   "role written; open connections re-check within a minute " <>
                     "(run with rpc to drop them at once)"
+              ) <>
+              if(no_owner?,
+                do: ". No owner remains: no card can be answered until one is granted",
+                else: ""
               )
           else
             "dry run: #{name} would go from #{role_words(from)} to #{role_words(to)}; " <>
+              if(no_owner?,
+                do: "no owner would remain, and no card could be answered until one is granted; ",
+                else: ""
+              ) <>
               Keyword.get(opts, :write_hint, "dry_run: false") <> " does it"
           end
         )
 
       {:error, :no_such_account} ->
         say.("No account is called #{username}")
-
-      {:error, {:owner_taken, other}} ->
-        say.(
-          "#{other} is the Workshop's owner already, and there is one owner at most: " <>
-            "revoke #{other} first"
-        )
 
       {:error, :bad_role} ->
         say.("The role is owner or member")

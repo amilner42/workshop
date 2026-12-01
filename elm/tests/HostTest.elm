@@ -86,7 +86,7 @@ suite =
                         , \_ -> Expect.equal (Page.Go "/admin/chat/releases") out
                         ]
                         ()
-            , test "with no owner's name, a member waits for the owner" <|
+            , test "with no owner's name (several owners, or none given), a member waits for an owner" <|
                 \_ ->
                     let
                         ( model, _ ) =
@@ -114,7 +114,7 @@ suite =
                     Page.view landed
                         |> Query.fromHtml
                         |> Query.find [ id "ws-card-9" ]
-                        |> Query.has [ text "Waiting for the owner" ]
+                        |> Query.has [ text "Waiting for an owner" ]
             , test "a 404 from the list is the host's unknown page" <|
                 \_ ->
                     let

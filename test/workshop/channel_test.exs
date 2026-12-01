@@ -150,23 +150,80 @@ defmodule Workshop.ChannelTest do
              Workshop.Release.grant(member.name, role: "admin", say: say_to_self())
 
     assert_received {:said, "The role is owner or member"}
-    owner = account("owner")
+  end
 
-    assert {:error, {:owner_taken, name}} =
-             Workshop.Release.grant(member.name,
+  test "a second owner is granted like the first; nothing refuses it" do
+    first = account("owner")
+    second = account("member")
+
+    assert {:ok, %{from: "member", to: "owner", no_owner_left: false}} =
+             Workshop.Release.grant(second.name, role: "owner", say: say_to_self())
+
+    assert_received {:said, dry}
+
+    assert dry ==
+             "dry run: #{second.name} would go from the Workshop role member to the Workshop role owner; dry_run: false does it"
+
+    assert {:ok, %{to: "owner"}} =
+             Workshop.Release.grant(second.name,
                role: "owner",
                dry_run: false,
+               pubsub: Workshop.PubSubNotRunning,
                say: say_to_self()
              )
 
-    assert name == owner.name
-    assert_received {:said, said}
+    assert role_of(first.id) == "owner"
+    assert role_of(second.id) == "owner"
+    # Granting an owner owner again is no conflict.
+    assert {:ok, %{from: "owner", to: "owner", no_owner_left: false}} =
+             Workshop.Roles.grant(first.name, "owner", true)
+  end
 
-    assert said ==
-             "#{owner.name} is the Workshop's owner already, and there is one owner at most: revoke #{owner.name} first"
+  test "the last owner may go, and every answer says no owner remains" do
+    first = account("owner")
+    second = account("owner")
 
-    # Granting the owner again to the owner is no conflict.
-    assert {:ok, %{from: "owner", to: "owner"}} = Workshop.Roles.grant(owner.name, "owner", true)
+    # One of two: another remains, nothing more is said.
+    assert {:ok, %{no_owner_left: false}} =
+             Workshop.Release.revoke(first.name,
+               dry_run: false,
+               pubsub: Workshop.PubSubNotRunning,
+               say: say_to_self()
+             )
+
+    assert_received {:said, line}
+    refute line =~ "No owner"
+
+    # The last one, made a member: the dry run says so and writes nothing.
+    assert {:ok, %{from: "owner", to: "member", no_owner_left: true}} =
+             Workshop.Release.grant(second.name, role: "member", say: say_to_self())
+
+    assert_received {:said, dry}
+
+    assert dry ==
+             "dry run: #{second.name} would go from the Workshop role owner to the Workshop role member; " <>
+               "no owner would remain, and no card could be answered until one is granted; dry_run: false does it"
+
+    assert role_of(second.id) == "owner"
+
+    # Revoked: done, and said.
+    assert {:ok, %{to: nil, no_owner_left: true}} =
+             Workshop.Release.revoke(second.name,
+               dry_run: false,
+               pubsub: Workshop.PubSubNotRunning,
+               say: say_to_self()
+             )
+
+    assert role_of(second.id) == nil
+    assert_received {:said, done}
+    assert done =~ "now has no Workshop role (was the Workshop role owner); role written;"
+    assert done =~ ". No owner remains: no card can be answered until one is granted"
+
+    # A member's change with no owner at all says nothing of owners.
+    member = account("member")
+
+    assert {:ok, %{no_owner_left: false}} =
+             Workshop.Release.revoke(member.name, say: say_to_self())
   end
 
   test "telling open channels without PubSub answers false and raises nothing" do

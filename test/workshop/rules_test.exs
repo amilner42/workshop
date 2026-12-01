@@ -232,10 +232,27 @@ defmodule Workshop.RulesTest do
     assert {:error, {:conflict, "answered", _}} =
              People.answer_json(c.owner, "41", %{"answer" => "decline"})
 
-    # Lost the race to another tap: the write said no.
+    # Lost the race to another tap (this owner's or another's): the write
+    # said no, and the card reads answered after it.
     with_workshop("pending", false, c.owner)
+    Process.put(:reads, 0)
+
+    TestStore.stub(:message, fn id ->
+      if id == 41 do
+        reads = Process.put(:reads, Process.get(:reads) + 1)
+        card(if reads == 0, do: "pending", else: "approved")
+      end
+    end)
 
     assert {:error, {:conflict, "answered", _}} =
+             People.answer_json(c.owner, "41", %{"answer" => "approve"})
+
+    # The write said no and the card is still pending: the answerer's
+    # owner role was taken between the door and the write. For them the
+    # card is not there, as for a member.
+    with_workshop("pending", false, c.owner)
+
+    assert {:error, {:not_found, _}} =
              People.answer_json(c.owner, "41", %{"answer" => "approve"})
 
     ctx(c)
@@ -608,10 +625,11 @@ defmodule Workshop.RulesTest do
            })
 
     # The card reads pending both times and the write says no: the
-    # answer's own refusal.
+    # answerer is no longer an owner (the write lands only for one), so
+    # for them the card is not there.
     with_workshop("pending", false, c.owner)
 
-    assert {:error, {:conflict, "answered", _}} =
+    assert {:error, {:not_found, _}} =
              People.answer_json(c.owner, "41", %{"answer" => "approve"})
 
     # The card read pending, then the agent's withdrawal landed before the

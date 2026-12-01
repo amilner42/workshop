@@ -2,8 +2,10 @@ defmodule Mix.Tasks.Workshop.Grant do
   @shortdoc "Give an account the Workshop, owner or member (dry run unless --write)"
   @moduledoc """
   The Workshop exists only for accounts with a role (`users.workshop_role`), and
-  only this task (and its release twin) gives one: `owner` (the one who
-  answers approval cards; one at most) or `member`.
+  only this task (and its release twin) gives one: `owner` (answers
+  approval cards; any number of accounts may be owners, and an app that
+  wants a single owner grants one) or `member`. Making the last owner a
+  member is allowed, and the answer says no owner remains.
 
       mix workshop.grant alice --role owner            # dry run
       mix workshop.grant alice --role owner --write

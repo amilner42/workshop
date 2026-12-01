@@ -14,7 +14,7 @@
 #                                         prints the new card's message id, alone
 #   bin/workshop approved --card ID --ref REF
 #                                         the ONLY approval check: prints one word and exits
-#                                         0 approved (by the owner) | 10 pending | 11 declined |
+#                                         0 approved (by an owner) | 10 pending | 11 declined |
 #                                         12 invalid (not a card, another ref, an error) |
 #                                         13 spent (used once already: never twice) |
 #                                         14 withdrawn (taken back: never an approval)
@@ -22,7 +22,7 @@
 #   bin/workshop withdraw --card ID       take back a pending card (superseded, not wanted)
 #   bin/workshop thread ID [--before ID]
 #   bin/workshop threads [--before CURSOR]
-#                                         a page: cards waiting for the owner first, then
+#                                         a page: cards waiting for an owner first, then
 #                                         newest activity; "more" is the next page's cursor
 #   bin/workshop file ID --out path
 #   bin/workshop release --version v553 --sha <full 40> --text "..." [--thread ID]... [--at ISO8601]
@@ -472,7 +472,7 @@ case "$cmd" in
 
   withdraw)
     # A card superseded or no longer wanted: taken back, so it is never
-    # answered (the owner's buttons go) and `approved` answers 14 for it.
+    # answered (the owners' buttons go) and `approved` answers 14 for it.
     card=""
     while (($#)); do case "$1" in --card) card="$2"; shift 2 ;; *) usage ;; esac; done
     [[ "$card" =~ ^[0-9]+$ ]] || usage
