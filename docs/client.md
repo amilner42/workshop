@@ -1,0 +1,357 @@
+# The client half
+
+The Workshop's page as a library for any Elm `Browser.application`: the
+Elm (`elm/src/Workshop/*.elm`), its JavaScript (`assets/js/*.js`) and its
+CSS (`assets/css/workshop.css`). It talks to the server half's routes,
+JSON and channels exactly as they are; the only things a host chooses are
+where the API and the page live, and the token its requests carry.
+
+The host app keeps everything that is its own: the URL and the navigation
+key, its bar and menu, sign-in, who is reading, its unknown page, and its
+tooltips. The library never imports a host module.
+
+## What is here
+
+| path | what |
+|---|---|
+| `elm/src/Workshop/Page.elm` | the page: `Model`, `Msg`, `init`, `open`, `update`, `view`, `subscriptions`, `leave`, `title`, `compose`, `withConfig` (a port module) |
+| `elm/src/Workshop/Config.elm` | `Config` and `defaults`: what the host tells the page |
+| `elm/src/Workshop/Route.elm` | `Route` (`Inbox`, `Thread id`, `Releases`), `fromUrl`, `fromPath`, `toPath`, all under a base path |
+| `elm/src/Workshop/Api.elm` | the people's API: decoders, encoders and requests |
+| `elm/src/Workshop/Http.elm` | JSON get and post, the multipart send, the `{ok, error}` envelope, the one CSRF retry |
+| `elm/src/Workshop/Releases.elm` | the releases: decoders, the request, the pane |
+| `elm/src/Workshop/Text.elm` | a message's words as text: backticks mono, http(s) links, never HTML |
+| `elm/src/Workshop/Viewer.elm` | the image viewer's view and its rules |
+| `elm/src/Workshop/Camera.elm` | the optional camera for the host's bar (a port module) |
+| `elm/src/Workshop/Menu.elm` | what the host's menu row needs: the membership decoder and the unread dot |
+| `elm/src/Workshop/Icon.elm`, `Time.elm` | icons (drawn by the CSS) and time words |
+| `elm/harness/Main.elm` | a minimal host: typechecks the library and is the embedding example |
+| `elm/tests/` | the Elm tests |
+| `assets/js/workshop.js` | `installWorkshop`: the socket, the scroll, the keyboard; re-exports `installWorkshopCamera` |
+| `assets/js/workshop_viewer.js` | the `<workshop-zoom>` element (zoom, pan, swipe) and the viewer's history entry |
+| `assets/js/workshop_camera.js`, `workshop_camera_size.js` | the composer's paste and the camera's clipboard read |
+| `assets/css/workshop.css` | every rule the page draws with, on semantic tokens |
+| `assets/css/workshop-tokens-example.css` | every token it reads, light and dark: a starting set |
+| `bin/check-client` | compile, test, format check, JS parse |
+
+## Elm
+
+Elm has no private packages and the page uses ports, so the host compiles
+the source. Add the library's `elm/src` to the host's `elm.json`:
+
+```json
+"source-directories": [
+    "src",
+    "<where this repo lives>/elm/src"
+]
+```
+
+The host's `elm.json` must have these packages (the versions the library
+is built and tested with):
+
+| package | version | |
+|---|---|---|
+| `elm/browser` | 1.0.2 | direct |
+| `elm/core` | 1.0.5 | direct |
+| `elm/file` | 1.0.5 | direct |
+| `elm/html` | 1.0.1 | direct |
+| `elm/http` | 2.0.0 | direct |
+| `elm/json` | 1.1.4 | direct |
+| `elm/time` | 1.0.0 | direct |
+| `elm/url` | 1.0.0 | direct |
+| `elm/bytes` | 1.0.8 | indirect |
+| `elm/virtual-dom` | 1.0.5 | indirect |
+
+(`elm-explorations/test` 2.2.0 to run this repo's tests.) No Elm module
+here imports anything outside `Workshop.*` and these packages.
+
+### The config
+
+```elm
+type alias Config =
+    { csrf : String              -- the page's CSRF token (x-csrf-token)
+    , csrfRefresh : Maybe String -- GET answering {"csrf": "..."}, asked once when a write is refused as forged
+    , apiBase : String           -- "/papi/workshop"
+    , pageBase : String          -- "/workshop"
+    , ownerName : Maybe String   -- a member's "Waiting for <name>"; Nothing: "Waiting for the owner"
+    }
+
+config =
+    let d = Workshop.Config.defaults in
+    { d | csrf = flags.csrf, csrfRefresh = Just "/papi/me" }
+```
+
+When the host learns a newer token (its own "who am I" read), it passes
+the page a new config: `Page.withConfig config model`.
+
+The CSRF retry is the reference's: a write answered 403 with error code
+`csrf` asks `csrfRefresh` for the session's current token and sends the
+write once more with it; with `csrfRefresh = Nothing` the refusal stands.
+
+### Routes
+
+```elm
+Workshop.Route.fromUrl config.pageBase url   -- Maybe Route
+Workshop.Route.toPath config.pageBase route  -- String
+```
+
+`<base>` is the Inbox, `<base>/t/<id>` a thread, `<base>/releases` the
+releases. Anything else under the base is `Nothing`: the host's unknown
+page.
+
+### Embedding the page
+
+The host's model holds a `Workshop.Page.Model` while the page is up:
+
+| | |
+|---|---|
+| `init : Config -> Route -> ( Model, Cmd Msg )` | the first Workshop address |
+| `open : Route -> Model -> ( Model, Cmd Msg )` | another Workshop address while the page is up (the list stays, the thread changes) |
+| `update : Msg -> Model -> ( Model, Cmd Msg, Out )` | `Out` is `NoOut`, `Go path` (push it with the host's `Nav.Key`) or `NotFound` (show the host's unknown page and run `leave`) |
+| `view : Model -> Html Msg` | the page, under the host's bar |
+| `subscriptions : Model -> Sub Msg` | the port, a 30 s clock, the viewer's keys |
+| `leave : Cmd msg` | the reader went to a non-Workshop page: the socket closes, the viewer's history entry is forgotten |
+| `title : Model -> String` | "Workshop", the thread's title or "Releases" |
+| `compose : Camera.Shot -> Model -> ( Model, Cmd Msg )` | the camera's screenshot: the new thread's composer with it attached |
+| `withConfig : Config -> Model -> Model` | a new token |
+
+The page never navigates by itself: every move is an `Out`, and its tabs,
+thread rows and release chips are plain links the host's
+`onUrlRequest` pushes. `elm/harness/Main.elm` is a complete host in under
+three hundred lines; the heart of it, abridged:
+
+```elm
+route url model =
+    case Route.fromUrl model.config.pageBase url of
+        Just at ->
+            if model.membership == Nothing then
+                -- not a role-holder: the host's own unknown page
+                ( { model | page = Unknown }, leaveIfWorkshop model )
+
+            else
+                case model.page of
+                    Workshop current -> Page.open at current |> wrap
+                    _ -> Page.init model.config at |> wrap
+
+        Nothing -> ...
+
+update (WorkshopMsg m) model =
+    case Page.update m pageModel of
+        ( next, cmd, Page.NoOut ) -> ...
+        ( next, cmd, Page.Go path ) -> ( ..., Cmd.batch [ Cmd.map WorkshopMsg cmd, Nav.pushUrl model.key path ] )
+        ( _, cmd, Page.NotFound ) -> ( { model | page = Unknown }, Cmd.map WorkshopMsg (Cmd.batch [ cmd, Page.leave ]) )
+```
+
+**The unknown-page rule.** The Workshop exists only for a role-holder. A
+host shows the page only when its own session says the reader holds a
+role (and no operator is viewing another account); anyone else at a
+Workshop address gets the host's ordinary unknown page, the same answer as
+an address that names nothing. The server refuses every door with 404 for
+anyone else anyway, and the page turns a 404 from the list or a thread
+into `NotFound`. A 404 from the releases is not one: it is drawn as
+"Couldn't load the releases." with Retry (an older server mid-deploy).
+
+**Height.** The page fills the visual viewport under the host's chrome:
+set `--workshop-offset` to the height of what the host draws above it.
+
+### The menu row and the bell
+
+The host draws its own menu row into the Workshop and its own bell.
+`Workshop.Menu` has what they need: `Menu.decoder` reads
+`{"role": "owner" | "member", "unread": N}` (the server half's shape, which
+the host adds to its own "who am I" answer for a role-holder only), and
+`Menu.dot membership` is the row's unread dot (it keeps its room; lit
+while `unread > 0`). A bell entry for the Workshop links to
+`Route.toPath base (Route.Thread id)`.
+
+### The camera (optional)
+
+A camera for the host's bar, on touch-first devices: the reader copies a
+screenshot, taps, and a new thread opens with it attached and a line
+saying where it was taken. Keep a `Camera.State` (`Camera.init`), draw
+`Camera.view state` (only for a role-holder, and never on the Workshop's
+own page), listen to `Camera.subscriptions` (only for a role-holder), and:
+
+```elm
+( state, cmd, shot ) = Camera.update extraLines cameraMsg model.camera
+-- extraLines: the host's own caption lines, e.g. [ "theme: midnight" ]
+-- shot = Just s: keep s, push Route.toPath base Route.Inbox, and when
+-- that address arrives, Page.compose s on the page
+```
+
+## Ports
+
+Declared by the library; the JS installs listen on these names. **A host
+must not declare ports with these names.**
+
+| port | direction | module |
+|---|---|---|
+| `workshopOpen : { thread : Int } -> Cmd msg` | Elm to JS: join the lobby and a thread (0: none) | `Workshop.Page` |
+| `workshopClose : () -> Cmd msg` | Elm to JS: leave, close the socket | `Workshop.Page` |
+| `workshopScroll : String -> Cmd msg` | Elm to JS: `bottom`, `smooth`, `hold`, `release` | `Workshop.Page` |
+| `workshopFocus : String -> Cmd msg` | Elm to JS: focus an element by id | `Workshop.Page` |
+| `workshopViewer : String -> Cmd msg` | Elm to JS: the viewer's history entry, `open`, `close`, `forget` | `Workshop.Page` |
+| `workshopIn : (Value -> msg) -> Sub msg` | JS to Elm: `{type, payload}` for channel events, `joined`, `scrolled`, `pasted`, `viewer-back`, `connection` | `Workshop.Page` |
+| `workshopCameraAnswer : (Value -> msg) -> Sub msg` | JS to Elm: the clipboard read's answer | `Workshop.Camera` |
+
+## JavaScript
+
+ES modules with no npm dependency of their own: the host passes Phoenix's
+`Socket` class in.
+
+```js
+import { Socket } from "phoenix";
+import { installWorkshop, installWorkshopCamera } from "<where this repo lives>/assets/js/workshop.js";
+
+const app = Elm.Main.init({ flags: { csrf: csrfToken, workshop: me.workshop } });
+installWorkshop(app, csrfToken, { Socket });
+installWorkshopCamera(app); // only if the host draws the camera
+```
+
+`installWorkshop(app, csrfToken, opts)`:
+
+| option | default | |
+|---|---|---|
+| `Socket` | (required) | Phoenix's `Socket` class |
+| `socketPath` | `"/socket"` | where the host's endpoint mounts the socket the server half's channels live on |
+| `socketParams` | `() => ({ _csrf_token: <current token> })` | the socket's connect params |
+| `csrfMeta` | `"meta[name='csrf-token']"` | where a newer token is read from (else `csrfToken`) |
+
+It also defines the `<workshop-zoom>` custom element (a host must not
+define one of that name), listens for a paste into the composer
+(`#ws-input`), and marks the main pointer on the root
+(`<html data-pointer="coarse|fine">`: Enter sends on a fine pointer, and
+is a new line on a touch screen, where the button sends).
+
+`installWorkshopCamera(app, opts)` listens for taps on `#nav-camera`
+(`Workshop.Camera.view`) and reads the clipboard inside the tap.
+`opts.scheme` is `() => "dark" | "light"` for the caption; by default
+`<html data-theme="dark">` is dark and anything else light.
+
+Bundle them with the host's own bundler (esbuild, Vite, ...): they import
+only each other, by relative path. No inline scripts and no external URLs.
+
+## CSS
+
+One plain stylesheet, no build step and no utility classes, so a host
+with or without Tailwind imports it as it is:
+
+```css
+@import "<where this repo lives>/assets/css/workshop-tokens-example.css"; /* or the host's own tokens */
+@import "<where this repo lives>/assets/css/workshop.css";
+```
+
+Every class is `ws-*`. The icons are Heroicons (MIT, Tailwind Labs) drawn
+as CSS masks in the text's colour, so the host needs no icon library, and
+the Elm uses no utility class: a Tailwind v4 host needs no `@source` line
+for it.
+
+### The tokens
+
+`workshop.css` names no colour of its own: it reads these custom
+properties, which the host defines (the light and dark values are
+`workshop-tokens-example.css`'s). Colours must resolve per element by
+`color-scheme` (`light-dark()`), because the image viewer locks its
+subtree dark with `data-scheme="dark"` whatever the page's theme: a host's
+tokens must honour `[data-scheme="dark"]` (`color-scheme: dark`, and
+`color: var(--fg)` set again there), or the viewer is drawn light.
+
+| token | what it is for | light | dark |
+|---|---|---|---|
+| `--surface-page` | the page's ground, the thread's | `#dfe3e8` | `#141a2c` |
+| `--surface-raised` | panels: the list, the head, the foot, others' bubbles, cards | `#f5f6f8` | `#1c2130` |
+| `--surface-sunken` | wells: fields, chips, the viewer's ground, a withdrawn card | `#eaedf1` | `#10152a` |
+| `--surface-hover` | a row or button under the pointer, the active thread | `rgba(24,32,64,.06)` | `rgba(255,255,255,.06)` |
+| `--surface-inverse` | ink fills: the unread badge, the pill, the version tag, the camera's hint | `#23243a` | `#bcc2d8` |
+| `--surface-primary` | the primary fill: New thread, the switch when on | `#23243a` | `#ffd93d` |
+| `--surface-idle` | a control at rest that cannot act yet (Send with nothing typed) | `#b9b9c2` | `#5d6380` |
+| `--surface-scrim-soft` | the drop veil over the pane | `rgba(35,36,58,.35)` | `rgba(6,8,18,.45)` |
+| `--fg-strong` | the strongest ink: your own bubbles, the selected tab | `#23243a` | `#bcc2d8` |
+| `--fg` | body text | `#23243a` | `#b4bacf` |
+| `--fg-secondary` | a card's body, an unread preview | `#474c5f` | `#a3a9c2` |
+| `--fg-muted` | quiet text: previews, status, archived titles | `#535869` | `#9aa0b9` |
+| `--fg-hint` | the quietest: times, placeholders | `#7f8290` | `#9aa0b9` |
+| `--fg-on-accent` | text on `--accent` | `#23243a` | `#23243a` |
+| `--fg-on-inverse` | text on `--surface-inverse` | `#ffffff` | `#141a2c` |
+| `--fg-on-primary` | text on `--surface-primary` | `#ffffff` | `#23243a` |
+| `--fg-on-notice` | text on `--notice` | `#23243a` | `#23243a` |
+| `--fg-error` | a failed send's words, the composer's notice | `#e3453b` | `#ff8f84` |
+| `--border` | hairlines | `rgba(24,32,64,.14)` | `rgba(255,255,255,.08)` |
+| `--border-strong` | a focused field, the owner's chip, the live release | `rgba(24,32,64,.25)` | `rgba(255,255,255,.16)` |
+| `--border-bold` | the Ship it button's and the Needs you tag's edge | `#23243a` | `#9aa0b9` |
+| `--focus-ring` | keyboard focus | `#2f5fd0` | `#8fb0ff` |
+| `--accent` | the agent: its avatar and chip, Ship it, Send when ready, Needs you | `#ffd93d` | `#ffd93d` |
+| `--link` | links, others' names | `#2a56c2` | `#8fb0ff` |
+| `--notice` | the menu row's unread dot | `#dcaa52` | `#dcaa52` |
+| `--danger` | a failed send's ring | `#e3453b` | `#e3453b` |
+| `--warning` | the status dot while gating or deploying | `#d9a100` | `#d9a100` |
+| `--success-fg` | a shipped card's stamp, the LIVE chip (text) | `#1f7a45` | `#7ad9a2` |
+| `--success-soft` | the same, their ground | `#e4f4e9` | `rgba(122,217,162,.12)` |
+| `--info-soft` | your own bubbles' tint | `#e6f3ff` | `rgba(143,176,255,.12)` |
+| `--skeleton` | loading blocks | `rgba(35,36,58,.07)` | `rgba(188,194,216,.08)` |
+| `--code-bg` | a backticked span, a release's sha | `#eaedf1` | `#10152a` |
+| `--code-fg` | their text | `#23243a` | `#b4bacf` |
+| `--elev-card` | a ship card, the live release | soft drop shadow | darker |
+| `--elev-pop` | the new-messages pill, the viewer's arrows | | |
+| `--elev-raised` | the Ship it button | | |
+| `--elev-float` | the camera's hint | | |
+| `--family-text` | the text face | system sans | |
+| `--family-pixel` | the AGENT, SHIP and LIVE chips (8 to 9px capitals) | a pixel face, or monospace | |
+| `--fs-xs`, `--fs-sm`, `--fs-body`, `--fs-md`, `--fs-xl` | type sizes | 11, 12, 13, 14, 17px | |
+| `--round-sm`, `--round-md`, `--round-lg`, `--round-xl`, `--round-pill` | radii | 4, 8, 10, 14, 999px | |
+| `--motion-fast`, `--motion-ease`, `--motion-ease-out` | transitions | 120ms, `ease`, `cubic-bezier(.2,.8,.2,1)` | |
+| `--workshop-offset` | the height of the host's chrome above the page | `0px` | |
+
+Two more are set for you: `--ws-vh` (the visual viewport's height, by
+`workshop.js`) and the `--ws-*` aliases at the top of `workshop.css`
+(override one there to retint a single part, e.g. `--ws-mine` for your own
+bubbles).
+
+### Phone first
+
+Carried over unchanged from the reference: fixed heights for the head, the
+status line, the chip row and the composer; badges and the menu dot keep
+their room; every image box is reserved from its stored size before a byte
+loads; the pill, the viewer, the camera's hint and the drop veil float.
+Nothing moves when a control changes. Check a host's integration at 390
+and 320 wide in portrait and 844x390 in landscape.
+
+## Tooltips
+
+Controls carry `data-tip="..."` (never `title`) and always an
+`aria-label` too. The host supplies the tooltip behaviour: one script that
+shows an element's `data-tip` on hover and focus and pins it on a tap. The
+library ships none, and works without one (every control is labelled).
+
+## The DOM contract
+
+The JS finds the page by these ids and classes, which the Elm draws:
+`#ws-log` (the thread's scroller), `#ws-input` (the composer), `.ws`
+(the page), `#nav-camera` (the camera), `ws-thumb-<id>` (a thumbnail, for
+focus), and `<workshop-zoom>` (the viewer's stage). Keep them out of the
+host's own markup.
+
+## What the client asks the server
+
+All under `Config.apiBase`, every answer the `{ok, ...}` envelope, every
+request with `x-csrf-token`:
+
+| request | |
+|---|---|
+| `GET ?before=`, `GET ?archived=all&before=` | the list |
+| `GET threads/:id?before=` | a thread |
+| `POST threads`, `POST threads/:id/messages` | a message: JSON `{text, client_ref}`, or multipart (`text`, `client_ref`, `images[]`) when it carries images |
+| `POST threads/:id/read`, `/title`, `/archive`, `/unarchive` | |
+| `POST messages/:id/answer` | `{answer: approve \| decline}` (the owner) |
+| `GET releases?before=` | the releases |
+
+The socket joins `workshop:lobby` (`activity`) and `workshop:<id>`
+(`message`, `card`, `status`, `thread`). Images are fetched by the `url`
+each message carries.
+
+## Checks
+
+```
+npm ci
+bin/check-client   # elm make on the harness, elm-test, elm-format --validate, node --check
+```

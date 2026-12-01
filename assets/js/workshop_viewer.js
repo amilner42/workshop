@@ -27,7 +27,11 @@ const MAX_SCALE = 8;
 let openCount = 0;
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-class WorkshopZoom extends HTMLElement {
+// Outside a browser (a test importing this file under Node) there is no
+// HTMLElement and nothing is defined.
+const Element_ = typeof HTMLElement === "undefined" ? class {} : HTMLElement;
+
+class WorkshopZoom extends Element_ {
   connectedCallback() {
     openCount += 1;
     document.documentElement.classList.add("ws-viewer-open");
