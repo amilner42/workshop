@@ -100,7 +100,7 @@ defmodule Workshop.MigrationTest do
 
     # Running it again is nothing.
     Repo.put_dynamic_repo(pid)
-    assert Workshop.Migration.current_version() == 7
+    assert Workshop.Migration.current_version() == 8
 
     run(pid, [{1, Workshop.UsersMigration}, {2, Workshop.LibraryMigration}], :down, to: 2)
 
@@ -465,5 +465,24 @@ defmodule Workshop.MigrationTest do
     assert version(db) == [["6"]]
     assert shape(db) == v6
     assert q(db, "SELECT count(*) FROM workshop_messages") == [[1]]
+  end
+
+  test "v8 adds personal pins over v7, and its down takes exactly them away" do
+    db = fresh("workshop_test_migration_v8")
+    run(db, [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigrationV7}], :up)
+    v7 = shape(db)
+    run(db, [{2, Workshop.LibraryMigrationV8}], :up)
+    assert version(db) == [["8"]]
+
+    assert q(
+             db,
+             "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'workshop_pins_pkey'"
+           ) == [["PRIMARY KEY (user_id, thread_id)"]]
+
+    run(db, [{2, Workshop.LibraryMigrationV8}], :up)
+    run(db, [{2, Workshop.LibraryMigrationV8}], :down, to: 2)
+    assert version(db) == [["7"]]
+    assert shape(db) == v7
+    assert q(db, "SELECT to_regclass('public.workshop_pins') IS NULL") == [[true]]
   end
 end

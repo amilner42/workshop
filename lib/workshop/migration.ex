@@ -33,6 +33,7 @@ defmodule Workshop.Migration do
       routing choice, members' requests, the agent events behind the
       owners' bells, whom a person's message was routed to, and a thread's
       moves.
+    * **v8**: personal pins (`Workshop.Migrations.V8`): `workshop_pins`.
 
   The version reached is recorded as the comment on `workshop_threads`, so
   `up/1` runs only the versions not yet there and `down/1` only those that
@@ -52,7 +53,7 @@ defmodule Workshop.Migration do
 
   use Ecto.Migration
 
-  @current 7
+  @current 8
 
   @doc "The newest version this release of the library knows."
   def current_version, do: @current
@@ -136,4 +137,5 @@ defmodule Workshop.Migration do
   defp module(5), do: Workshop.Migrations.V5
   defp module(6), do: Workshop.Migrations.V6
   defp module(7), do: Workshop.Migrations.V7
+  defp module(8), do: Workshop.Migrations.V8
 end

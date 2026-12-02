@@ -34,7 +34,7 @@ message n body refs =
 
 thread : Int -> String -> Int -> Bool -> W.Thread
 thread n title at archived =
-    { id = n, title = title, lastMessageMs = at, lastMessageId = n, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = archived, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [] }
+    { id = n, title = title, lastMessageMs = at, lastMessageId = n, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = archived, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False }
 
 
 listing : List W.Thread -> W.Listing

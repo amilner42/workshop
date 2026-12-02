@@ -226,6 +226,7 @@ defmodule Workshop.Store do
     EXISTS (SELECT 1 FROM workshop_messages p WHERE p.thread_id = t.id AND p.approval_state = 'pending'),
     (extract(epoch from #{activity(view)}) * 1000000)::bigint,
     last.author_kind, last.user_id, last.text, last.images, last.card_state, last.agent_name,
+    #{pinned_col(view)},
     #{facts_cols(view)}
     """
   end
@@ -250,6 +251,18 @@ defmodule Workshop.Store do
   end
 
   defp facts_cols(:agent), do: "NULL::bigint, NULL::bigint, NULL::text[]"
+
+  # Whether the reader pinned the thread for themselves (docs/workshop.md,
+  # "Pins"): people's list only; the agent's is NULL (it has no pins and
+  # sees nobody's).
+  @pinned "EXISTS (SELECT 1 FROM workshop_pins pn WHERE pn.user_id = $1::text::uuid AND pn.thread_id = t.id)"
+
+  defp pinned_col(:people), do: @pinned
+  defp pinned_col(:agent), do: "NULL::boolean"
+
+  # People's order leads with the reader's pins: (pinned, activity, id),
+  # newest first; the agent's is (activity, id), as ever.
+  defp pin_key(:people), do: "(CASE WHEN #{@pinned} THEN 1 ELSE 0 END)"
 
   # `no_cards`: a builder's list, whose previews never show a card's state
   # nor an owner's answer (`Workshop.Handlers.Agent`, a builder reads no
@@ -281,7 +294,11 @@ defmodule Workshop.Store do
   A page of the threads not archived (with `archived: true`, the archived
   ones only; with `archived: :all`, both together), newest activity first,
   older than the cursor `{last_message_us, id}` (nil: the newest), at most
-  `limit`. Each is `%{thread, unread, pending, order_us, preview}`.
+  `limit`. Each is `%{thread, unread, pending, order_us, preview, pinned}`.
+  For a reader, the threads they pinned come first (`pinned`), in the same
+  order among themselves: the order is (pinned, activity, id) and the
+  cursor `{pinned 0|1, last_message_us, id}` (a two-part cursor is read as
+  past the pins). The agent's (`pinned` nil) is as it was.
   `reader` is the account counting unread; nil is the agent: 0 unread,
   and only what it may read (no thread whose only messages are asides; a
   preview, an order and a last message that are never an aside's).
@@ -299,6 +316,13 @@ defmodule Workshop.Store do
     params = if reader, do: [reader], else: []
     n = length(params)
 
+    before =
+      case {view, before} do
+        {:people, {us, id}} -> {0, us, id}
+        {:agent, {_p, us, id}} -> {us, id}
+        _ -> before
+      end
+
     {keyset, params} =
       case before do
         {us, id} ->
@@ -306,14 +330,25 @@ defmodule Workshop.Store do
              "((to_timestamp($#{n + 1}::double precision / 1000000) AT TIME ZONE 'UTC'), $#{n + 2})",
            params ++ [us, id]}
 
+        {p, us, id} ->
+          {" AND (#{pin_key(view)}, #{activity(view)}, t.id) < " <>
+             "($#{n + 1}::int, (to_timestamp($#{n + 2}::double precision / 1000000) AT TIME ZONE 'UTC'), $#{n + 3})",
+           params ++ [p, us, id]}
+
         nil ->
           {"", params}
+      end
+
+    order =
+      case view do
+        :people -> "#{pin_key(view)} DESC, #{activity(view)} DESC, t.id DESC"
+        :agent -> "#{activity(view)} DESC, t.id DESC"
       end
 
     query!(
       "SELECT #{listed_cols(view)} #{listed_from(view, opts)} #{which}" <>
         keyset <>
-        " ORDER BY #{activity(view)} DESC, t.id DESC LIMIT $#{length(params) + 1}",
+        " ORDER BY #{order} LIMIT $#{length(params) + 1}",
       params ++ [limit]
     ).rows
     |> listed_maps()
@@ -358,6 +393,7 @@ defmodule Workshop.Store do
                           images,
                           card,
                           agent_name,
+                          pinned,
                           messages,
                           releases,
                           people
@@ -394,7 +430,8 @@ defmodule Workshop.Store do
         pending: pending,
         order_us: order_us,
         preview: preview,
-        facts: facts
+        facts: facts,
+        pinned: pinned
       }
     end)
   end
@@ -526,6 +563,34 @@ defmodule Workshop.Store do
   def owns?(id, agent_id) do
     query!("SELECT 1 FROM workshop_threads t WHERE t.id = $1 AND #{owns_sql(2)}", [id, agent_id]).num_rows ==
       1
+  end
+
+  @doc "A person's pin on a thread, on (`true`) or off; idempotent. `:ok`."
+  def set_pin(user_id, thread_id, true) do
+    query!(
+      "INSERT INTO workshop_pins (user_id, thread_id, pinned_at) " <>
+        "VALUES ($1::text::uuid, $2, (now() AT TIME ZONE 'UTC')) ON CONFLICT DO NOTHING",
+      [user_id, thread_id]
+    )
+
+    :ok
+  end
+
+  def set_pin(user_id, thread_id, false) do
+    query!("DELETE FROM workshop_pins WHERE user_id = $1::text::uuid AND thread_id = $2", [
+      user_id,
+      thread_id
+    ])
+
+    :ok
+  end
+
+  @doc "Whether the person pinned the thread."
+  def pinned?(user_id, thread_id) do
+    query!(
+      "SELECT 1 FROM workshop_pins WHERE user_id = $1::text::uuid AND thread_id = $2",
+      [user_id, thread_id]
+    ).num_rows > 0
   end
 
   def archive_thread(id) do

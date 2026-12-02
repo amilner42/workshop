@@ -13,6 +13,7 @@ port module Workshop.Page exposing
     , refChoices
     , rows
     , subscriptions
+    , threadsOf
     , title
     , typingWords
     , update
@@ -594,6 +595,8 @@ type Msg
     | React Int String
     | Reacted (Result Api.Error W.Reactions)
     | Mention W.Named
+    | TogglePin Int Bool
+    | PinSaid (Result Api.Error ())
     | Refer Thread
     | GotRefThreads (Result Api.Error W.Listing)
     | MentionMove Int
@@ -936,6 +939,20 @@ updatePage msg model =
 
         GotRefThreads (Err _) ->
             ( model, Cmd.none, NoOut )
+
+        TogglePin threadId on ->
+            -- At once in this tab; the server says so to the reader's others.
+            ( setPinned threadId on model
+            , W.pin model.config threadId on PinSaid
+            , NoOut
+            )
+
+        PinSaid (Ok ()) ->
+            ( model, Cmd.none, NoOut )
+
+        PinSaid (Err err) ->
+            -- Refused or lost: the list as the server has it.
+            refused err model |> (\( m, c, o ) -> ( m, Cmd.batch [ c, fetchList m Nothing ], o ))
 
         MentionMove by ->
             let
@@ -1494,7 +1511,7 @@ landList listing model =
                 -- Pins all come on the first page (either list): one not
                 -- on it any more has been answered.
                 model.threads
-                    |> List.filter (\t -> not t.needsYou)
+                    |> List.filter (\t -> not t.needsYou && not t.pinned)
                     |> (\kept -> List.foldl upsertListed kept listing.threads)
                     |> ordered
 
@@ -1693,11 +1710,17 @@ ordered : List Thread -> List Thread
 ordered threads =
     List.sortWith
         (\a b ->
-            case ( a.needsYou, b.needsYou ) of
-                ( True, False ) ->
+            case ( ( a.pinned, a.needsYou ), ( b.pinned, b.needsYou ) ) of
+                ( ( True, _ ), ( False, _ ) ) ->
                     LT
 
-                ( False, True ) ->
+                ( ( False, _ ), ( True, _ ) ) ->
+                    GT
+
+                ( ( _, True ), ( _, False ) ) ->
+                    LT
+
+                ( ( _, False ), ( _, True ) ) ->
                     GT
 
                 _ ->
@@ -1918,6 +1941,27 @@ incoming value model =
             case D.decodeValue W.threadDecoder payload of
                 Ok thread ->
                     ( retitle thread.id thread.title model |> reowned thread, Cmd.none, NoOut )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        -- The reader's own pin, from another of their tabs (or this one).
+        Ok ( "pinned", payload ) ->
+            case D.decodeValue (D.map2 Tuple.pair (D.field "thread_id" D.int) (D.field "pinned" D.bool)) payload of
+                Ok ( threadId, on ) ->
+                    let
+                        next =
+                            setPinned threadId on model
+                    in
+                    ( next
+                    , if on && not (List.any (\t -> t.id == threadId) model.threads) then
+                        -- Pinned where this list has not got it: the first page again.
+                        fetchList next Nothing
+
+                      else
+                        Cmd.none
+                    , NoOut
+                    )
 
                 Err _ ->
                     ( model, Cmd.none, NoOut )
@@ -2921,6 +2965,7 @@ threadItem model thread =
                 [ ( "is-active", model.selected == Just thread.id )
                 , ( "is-unread", thread.unread > 0 )
                 , ( "is-pinned", thread.needsYou )
+                , ( "is-pin", thread.pinned )
                 , ( "is-archived", thread.archived )
                 ]
             ]
@@ -2934,6 +2979,10 @@ threadItem model thread =
                   else
                     Html.text ""
                 , Html.span [ class "ws-item-time" ] [ Html.text (ago model.zone model.now thread.lastMessageMs) ]
+
+                -- The pin's room: its toggle floats over it (beside the link,
+                -- not in it), so the row never moves as it comes and goes.
+                , Html.span [ class "ws-pin-room", A.attribute "aria-hidden" "true" ] []
                 ]
             , Html.span [ class "ws-item-sub" ]
                 [ if thread.needsYou then
@@ -2976,6 +3025,7 @@ threadItem model thread =
                     ]
                 ]
             ]
+        , pinToggle thread
         ]
 
 
@@ -3148,6 +3198,65 @@ reowned thread model =
                         t
                 )
                 model.threads
+    }
+
+
+{-| The list's threads in the order drawn (for tests and hosts).
+-}
+threadsOf : Model -> List Thread
+threadsOf model =
+    model.threads
+
+
+{-| The reader's own pin on a row: a toggle floating over the row's room
+for it, quiet until the row is hovered or focused (always there, faint,
+on a touch screen), lit while the thread is pinned (why it leads).
+-}
+pinToggle : Thread -> Html Msg
+pinToggle thread =
+    let
+        words =
+            if thread.pinned then
+                "Unpin"
+
+            else
+                "Pin"
+    in
+    Html.button
+        [ A.type_ "button"
+        , class "ws-pin"
+        , classList [ ( "is-on", thread.pinned ) ]
+        , id ("ws-pin-" ++ String.fromInt thread.id)
+        , A.attribute "data-tip" words
+        , A.attribute "aria-label" (words ++ " " ++ thread.title)
+        , A.attribute "aria-pressed"
+            (if thread.pinned then
+                "true"
+
+             else
+                "false"
+            )
+        , E.onClick (TogglePin thread.id (not thread.pinned))
+        ]
+        [ Icon.icon "pin" Icon.S16 ]
+
+
+{-| A thread pinned or unpinned for the reader: its row, in its place
+(`ordered`), and the open thread's head.
+-}
+setPinned : Int -> Bool -> Model -> Model
+setPinned threadId on model =
+    let
+        set t =
+            if t.id == threadId then
+                { t | pinned = on }
+
+            else
+                t
+    in
+    { model
+        | threads = model.threads |> List.map set |> ordered
+        , current = Maybe.map (\o -> { o | thread = set o.thread }) model.current
     }
 
 
@@ -3484,6 +3593,40 @@ headView model =
                     ++ moveButton
                 )
             ]
+        , case thread of
+            Just t ->
+                Html.button
+                    [ A.type_ "button"
+                    , class "ws-icon-btn ws-head-pin"
+                    , classList [ ( "is-on", t.pinned ) ]
+                    , id "ws-head-pin"
+                    , A.attribute "data-tip"
+                        (if t.pinned then
+                            "Unpin"
+
+                         else
+                            "Pin"
+                        )
+                    , A.attribute "aria-label"
+                        (if t.pinned then
+                            "Unpin"
+
+                         else
+                            "Pin"
+                        )
+                    , A.attribute "aria-pressed"
+                        (if t.pinned then
+                            "true"
+
+                         else
+                            "false"
+                        )
+                    , E.onClick (TogglePin t.id (not t.pinned))
+                    ]
+                    [ Icon.icon "pin" Icon.S20 ]
+
+            Nothing ->
+                Html.span [ class "ws-icon-btn is-blank" ] []
         , case thread of
             Just t ->
                 if t.archived then

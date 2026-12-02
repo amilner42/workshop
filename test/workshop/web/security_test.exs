@@ -92,6 +92,8 @@ defmodule Workshop.Web.SecurityTest do
         {:post, "/papi/workshop/threads/#{thread.id}/archive"},
         {:post, "/papi/workshop/threads/#{thread.id}/unarchive"},
         {:post, "/papi/workshop/threads/#{thread.id}/read"},
+        {:post, "/papi/workshop/threads/#{thread.id}/pin"},
+        {:post, "/papi/workshop/threads/#{thread.id}/unpin"},
         {:post, "/papi/workshop/messages/#{c.id}/answer"},
         {:get, "/papi/workshop/files/1"},
         {:get, "/papi/workshop/releases"},

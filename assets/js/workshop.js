@@ -145,7 +145,8 @@ export const installWorkshop = (app, csrfToken, opts = {}) => {
   };
 
   // The lobby, one join for the page and the bell: the page hears
-  // `activity` while it is up, the bell `activity`, `read` and every
+  // `activity` and the reader's own `pinned` while it is up, the bell
+  // `activity`, `read`, `note` and every
   // (re)join while it is drawn.
   let pageUp = false;
   let bellUp = false;
@@ -154,10 +155,10 @@ export const installWorkshop = (app, csrfToken, opts = {}) => {
     if (lobby) return;
     lobby = joinOnce(
       "workshop:lobby",
-      ["activity", "read", "note"],
+      ["activity", "read", "note", "pinned"],
       () => bellUp && sendBell({ type: "joined", payload: {} }),
       (message) => {
-        if (pageUp && message.type === "activity") send(message);
+        if (pageUp && (message.type === "activity" || message.type === "pinned")) send(message);
         if (bellUp) sendBell(message);
       },
     );

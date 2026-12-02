@@ -69,6 +69,9 @@ defmodule Workshop.Web.PeopleController do
   def unarchive(conn, %{"id" => id}),
     do: reply(conn, People.unarchive_json(reader(conn), id, now()))
 
+  def pin(conn, %{"id" => id}), do: reply(conn, People.pin_json(reader(conn), id, true))
+  def unpin(conn, %{"id" => id}), do: reply(conn, People.pin_json(reader(conn), id, false))
+
   def read(conn, %{"id" => id}),
     do: reply(conn, People.read_json(reader(conn), id, conn.body_params))
 

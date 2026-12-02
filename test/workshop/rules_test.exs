@@ -193,7 +193,12 @@ defmodule Workshop.RulesTest do
     assert next == {460, 46}
     assert People.parse_cursor("460_46") == {460, 46}
     assert People.parse_cursor("x_46") == nil
-    assert People.parse_cursor("1_2_3") == nil
+    # A person's cursor says whether it is still among their pins.
+    assert People.parse_cursor("1_2_3") == {1, 2, 3}
+    assert People.parse_cursor("0_2_3") == {0, 2, 3}
+    assert People.parse_cursor("2_2_3") == nil
+    assert People.parse_cursor("1_2_3_4") == nil
+    assert People.cursor_to_string({1, 2, 3}) == "1_2_3"
     assert People.parse_cursor("1_0") == nil
     assert People.parse_cursor(nil) == nil
   end

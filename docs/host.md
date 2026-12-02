@@ -179,7 +179,7 @@ more for it.
 ```elixir
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
-  def up, do: Workshop.Migration.up(version: 5)
+  def up, do: Workshop.Migration.up(version: 8)
   def down, do: Workshop.Migration.down(version: 1)
 end
 ```
@@ -198,6 +198,7 @@ migration calling `up(version: N)`.
 | 4 | thread names: `workshop_threads.named` (boolean, not null, default false: a person has named the thread; docs/workshop.md, "Thread names"). `down(version: 4)` drops the column |
 | 5 | agents: `workshop_agents`, `workshop_threads.agent_id`, `workshop_messages.agent_id` and `handover_ref` (all nullable), a handover among an agent's kinds (v1's author check replaced by the same rule plus `handover`, a relaxation) and two checks of its own (docs/workshop.md, "The rows"). `down(version: 5)` drops the checks, the handovers, the columns and the table, and puts v1's author check back |
 | 6 | reaction notes: `workshop_reads.reactions_seen_at` (timestamp, not null, its default the moment of the migration, so every reaction before it counts as seen; docs/workshop.md, "The bell"). `down(version: 6)` drops the column |
+| 8 | personal pins: `workshop_pins` (`(user_id, thread_id)`, `pinned_at`; goes with the account and the thread). `down(version: 8)` drops it |
 | 7 | my agent: `workshop_presence`, `workshop_agent_prefs`, `workshop_agent_requests`, `workshop_agent_events`, `workshop_agent_event_reads`; `workshop_messages.routed` (default false: no row rewritten), `routed_agent_id`, `move_agent_id`; a person's `move` among their kinds (the author check relaxed again) and a check keeping `move_agent_id` to a move, validated as it is added (a scan of `workshop_messages` under its lock). `down(version: 7)` drops them, the moves with them, and puts the author check back |
 
 An app that ran v1 adopts v2 with its own migration:
@@ -380,6 +381,13 @@ online window is `config :workshop, online_window_s: 60` (seconds; never
 from a request). Owners can now add their own builders and members ask
 for theirs from the page (docs/workshop.md, "My agent"): every one rings
 every owner's bell. The operator tasks above are unchanged.
+
+## Pins (v8)
+
+Adopt v8 with a migration calling `up(version: 8)`: one new table,
+expand-only. A host's own list readers (none needed) see each person's
+order change only for that person; the agent API is unchanged. A page on
+an older library during a rolling deploy simply shows no pins.
 
 ## Usernames
 
