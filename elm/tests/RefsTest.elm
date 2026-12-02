@@ -29,12 +29,12 @@ ann =
 
 message : Int -> String -> List W.ThreadRef -> Message
 message n body refs =
-    { id = n, threadId = 7, kind = "text", author = ann, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = refs }
+    { id = n, threadId = 7, kind = "text", author = ann, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = refs, handoverRef = Nothing }
 
 
 thread : Int -> String -> Int -> Bool -> W.Thread
 thread n title at archived =
-    { id = n, title = title, lastMessageMs = at, lastMessageId = n, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = archived }
+    { id = n, title = title, lastMessageMs = at, lastMessageId = n, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = archived, agent = Nothing }
 
 
 listing : List W.Thread -> W.Listing

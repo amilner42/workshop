@@ -11,8 +11,10 @@ defmodule Workshop.Web.Uploads do
 
   With `agent: true` (the agent's pipeline, after the token's door): no
   session to ask, as the token is the door and its minute is already
-  spent; the agent takes its slots under one key of its own
-  (`"workshop-agent"`), with the same two-at-once and the node's four.
+  spent; the deployer takes its slots under one key of its own
+  (`"workshop-agent"`), each builder under its own
+  (`"workshop-agent:<id>"`), with the same two-at-once and the node's
+  four: a builder never holds the deployer's slots.
   """
 
   @behaviour Plug
@@ -30,10 +32,13 @@ defmodule Workshop.Web.Uploads do
   def call(conn, opts) do
     cond do
       not multipart?(conn) -> conn
-      Keyword.get(opts, :agent, false) -> hold(conn, @agent_key)
+      Keyword.get(opts, :agent, false) -> hold(conn, agent_key(conn.private[:workshop_agent]))
       true -> gate(conn)
     end
   end
+
+  defp agent_key(%{kind: "builder", id: id}), do: @agent_key <> ":" <> Integer.to_string(id)
+  defp agent_key(_deployer), do: @agent_key
 
   defp multipart?(conn) do
     conn.method in ["POST", "PUT", "PATCH"] and

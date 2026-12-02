@@ -1292,8 +1292,8 @@ shownImages model =
                         let
                             who =
                                 case m.author of
-                                    Agent ->
-                                        "Agent"
+                                    Agent a ->
+                                        a.name
 
                                     Person p ->
                                         if p.id == model.me then
@@ -1726,7 +1726,7 @@ incoming value model =
                                 Person p ->
                                     p.id == model.me
 
-                                Agent ->
+                                Agent _ ->
                                     False
 
                         -- Their words landed: their dots go at once.
@@ -1738,7 +1738,7 @@ incoming value model =
                                             Person p ->
                                                 List.filter (\t -> t.id /= p.id) model.typing
 
-                                            Agent ->
+                                            Agent _ ->
                                                 model.typing
                                 }
                     in
@@ -2175,15 +2175,16 @@ activity a model =
 -- WHAT THE THREAD SHOWS
 
 
-{-| A thread's rows: a day's separator, a group of one author's messages,
-a quiet status line, an approval card. Answers are not rows: the card
-wears its stamp.
+{-| A thread's rows: a day's separator, a group of one author's messages
+(each agent its own author), a quiet status line, an approval card, a
+builder's handover. Answers are not rows: the card wears its stamp.
 -}
 type Row
     = Day String
     | Group { author : Author, mine : Bool, at : Int, messages : List Message }
     | Quiet Message
     | CardRow Message
+    | Handover Message
 
 
 rows : Time.Zone -> Int -> String -> List Message -> List Row
@@ -2228,6 +2229,9 @@ step zone now me m ( acc, lastDay, lastAuthor ) =
         "approval" ->
             ( CardRow m :: withDay, Just day, Nothing )
 
+        "handover" ->
+            ( Handover m :: withDay, Just day, Nothing )
+
         _ ->
             case ( sameGroup, withDay ) of
                 ( True, (Group g) :: rest ) ->
@@ -2243,8 +2247,18 @@ authorKey author =
         Person p ->
             "u:" ++ p.id
 
-        Agent ->
-            "agent"
+        Agent a ->
+            "agent:" ++ Maybe.withDefault "" (Maybe.map String.fromInt a.id)
+
+
+isAgent : Author -> Bool
+isAgent author =
+    case author of
+        Agent _ ->
+            True
+
+        Person _ ->
+            False
 
 
 {-| The chips over the composer: the newest message's quick replies when
@@ -2260,7 +2274,7 @@ chips model =
     in
     case newest of
         Just m ->
-            if m.author == Agent && m.replies /= [] && model.pending == [] then
+            if isAgent m.author && m.replies /= [] && model.pending == [] then
                 ( True, List.map (\r -> { label = r, action = "send" }) m.replies )
 
             else
@@ -2610,7 +2624,7 @@ threadItem model thread =
                     Html.text ""
                 , case live of
                     Just s ->
-                        statusLine s
+                        statusLine thread.agent s
 
                     Nothing ->
                         Html.span [ class "ws-item-preview" ] [ Html.text (previewWords model thread.preview) ]
@@ -2631,8 +2645,9 @@ threadItem model thread =
         ]
 
 
-{-| A list line's one line of the newest message: "Agent: ...", "You: ...",
-or the author's first name; an image alone is "Photo"; a card is its state.
+{-| A list line's one line of the newest message: "Agent: ..." (a builder's
+own name for its words), "You: ...", or the author's first name; an image
+alone is "Photo"; a card is its state.
 The line is cut to fit by CSS, never wrapped.
 -}
 previewWords : Model -> Maybe W.Preview -> String
@@ -2648,7 +2663,7 @@ previewWords model preview =
 
                 who =
                     if p.agent then
-                        "Agent"
+                        p.name
 
                     else if mine then
                         "You"
@@ -2705,13 +2720,30 @@ liveStatus model status =
             Nothing
 
 
-statusLine : W.Status -> Html msg
-statusLine s =
+{-| A status line. In a thread a builder owns (`owner`), it says which
+agent set it, as messages do: the builder's name, or "Agent" for the
+deployer; in the deployer's own threads it reads as it always did.
+-}
+statusLine : Maybe W.ThreadAgent -> W.Status -> Html msg
+statusLine owner s =
+    let
+        who =
+            case ( s.agent, owner ) of
+                ( Just a, _ ) ->
+                    a.name ++ ": "
+
+                ( Nothing, Just _ ) ->
+                    W.deployer.name ++ ": "
+
+                ( Nothing, Nothing ) ->
+                    ""
+    in
     Html.span [ class ("ws-status is-" ++ s.state) ]
         [ Html.span [ class "ws-status-dot", A.attribute "aria-hidden" "true" ] []
         , Html.span [ class "ws-status-words" ]
             [ Html.text
-                (stateWord s.state
+                (who
+                    ++ stateWord s.state
                     ++ (if s.text == "" then
                             ""
 
@@ -2838,33 +2870,58 @@ headView model =
                         ]
             , -- One line under the title, always there: the agent's status
               -- while it works, else when the thread last spoke. The title
-              -- never moves as the status comes and goes.
-              Html.div [ class "ws-head-status", classList [ ( "is-on", status /= Nothing ) ] ]
-                [ case ( status, thread ) of
-                    ( Just s, _ ) ->
-                        statusLine s
+              -- never moves as the status comes and goes. A thread a
+              -- builder owns (someone's own agent) leads the line with who
+              -- is listening, cut before it could push anything.
+              let
+                active =
+                    case thread of
+                        Just t ->
+                            if t.lastMessageMs > 0 && model.now > 0 then
+                                "Active "
+                                    ++ (case ago model.zone model.now t.lastMessageMs of
+                                            "Yesterday" ->
+                                                "yesterday"
 
-                    ( Nothing, Just t ) ->
-                        Html.span [ class "ws-head-quiet" ]
-                            [ Html.text
-                                (if t.lastMessageMs > 0 && model.now > 0 then
-                                    "Active "
-                                        ++ (case ago model.zone model.now t.lastMessageMs of
-                                                "Yesterday" ->
-                                                    "yesterday"
+                                            when ->
+                                                when
+                                       )
 
-                                                when ->
-                                                    when
-                                           )
+                            else
+                                ""
 
-                                 else
-                                    ""
-                                )
-                            ]
+                        Nothing ->
+                            ""
 
-                    ( Nothing, Nothing ) ->
-                        Html.span [ class "ws-head-quiet" ] [ Html.text "" ]
+                rest =
+                    case status of
+                        Just s ->
+                            statusLine listener s
+
+                        Nothing ->
+                            Html.span [ class "ws-head-quiet" ] [ Html.text active ]
+
+                listener =
+                    thread |> Maybe.andThen .agent
+              in
+              Html.div
+                [ class "ws-head-status"
+                , classList [ ( "is-on", status /= Nothing ), ( "has-agent", listener /= Nothing ) ]
                 ]
+                (case listener of
+                    Just a ->
+                        Html.span [ class "ws-head-agent", id "ws-head-agent", A.attribute "data-tip" ("Listening: " ++ a.name) ]
+                            [ Html.text ("Listening: " ++ a.name) ]
+                            :: (if status == Nothing && active == "" then
+                                    [ rest ]
+
+                                else
+                                    [ Html.span [ class "ws-head-sep", A.attribute "aria-hidden" "true" ] [ Html.text "·" ], rest ]
+                               )
+
+                    Nothing ->
+                        [ rest ]
+                )
             ]
         , case thread of
             Just t ->
@@ -2939,6 +2996,9 @@ rowKey i row =
         CardRow m ->
             "c-" ++ String.fromInt m.id
 
+        Handover m ->
+            "h-" ++ String.fromInt m.id
+
 
 rowView : Model -> Row -> Html Msg
 rowView model row =
@@ -2952,10 +3012,13 @@ rowView model row =
         CardRow m ->
             cardView model m
 
+        Handover m ->
+            handoverView model m
+
         Group g ->
             Html.div
                 [ class "ws-group"
-                , classList [ ( "is-mine", g.mine ), ( "is-agent", g.author == Agent ) ]
+                , classList [ ( "is-mine", g.mine ), ( "is-agent", isAgent g.author ) ]
                 ]
                 [ Html.div [ class "ws-group-head" ]
                     (if g.mine then
@@ -2968,9 +3031,19 @@ rowView model row =
                                     -- The AGENT chip comes from the author's
                                     -- kind alone; a person's name always wears
                                     -- the role they wrote in, so nobody passes
-                                    -- for an owner or the agent by name.
-                                    Agent ->
-                                        [ Html.span [ class "ws-chip-agent" ] [ Html.text "AGENT" ] ]
+                                    -- for an owner or the agent by name. A
+                                    -- builder's name (someone's own agent) goes
+                                    -- before its chip; the deployer's is the
+                                    -- chip alone.
+                                    Agent a ->
+                                        case a.id of
+                                            Just _ ->
+                                                [ Html.span [ class "ws-name ws-agent-name" ] [ Html.text a.name ]
+                                                , Html.span [ class "ws-chip-agent" ] [ Html.text "AGENT" ]
+                                                ]
+
+                                            Nothing ->
+                                                [ Html.span [ class "ws-chip-agent" ] [ Html.text "AGENT" ] ]
 
                                     Person p ->
                                         [ Html.span [ class "ws-name" ] [ Html.text p.name ]
@@ -2987,7 +3060,7 @@ rowView model row =
 avatar : Author -> Html msg
 avatar author =
     case author of
-        Agent ->
+        Agent _ ->
             Html.span [ class "ws-av is-agent", A.attribute "aria-hidden" "true" ] [ Icon.icon "sparkles" Icon.S16 ]
 
         Person p ->
@@ -3229,6 +3302,44 @@ pendingView model p =
                     [ Html.text "Sending" ]
                 )
             ]
+        ]
+
+
+{-| A builder's handover: the work of the thread given to the deploying
+agent, a quiet block in the thread: who handed it over, the ref it names
+(one line, cut), and its words. Information, never an approval: only an
+owner's tap on a card approves.
+-}
+handoverView : Model -> Message -> Html Msg
+handoverView model m =
+    let
+        who =
+            case m.author of
+                Agent a ->
+                    a.name
+
+                Person p ->
+                    p.name
+    in
+    Html.div
+        [ class "ws-handover"
+        , classList [ ( "is-new", Set.member m.id model.arrived ) ]
+        , id ("ws-handover-" ++ String.fromInt m.id)
+        ]
+        [ Html.p [ class "ws-handover-head" ]
+            [ Html.span [ class "ws-handover-words" ]
+                [ Html.span [ class "ws-handover-who" ] [ Html.text who ]
+                , Html.text " handed this to the deploying agent"
+                ]
+            , Html.span [ class "ws-time" ] [ Html.text (clock model.zone m.at) ]
+            ]
+        , case m.handoverRef of
+            Just ref ->
+                Html.p [ class "ws-handover-ref", A.attribute "data-tip" ref ] [ Html.code [] [ Html.text ref ] ]
+
+            Nothing ->
+                Html.text ""
+        , Html.p [ class "ws-handover-body" ] (Text.view m.body)
         ]
 
 

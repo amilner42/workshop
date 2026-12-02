@@ -96,7 +96,7 @@ suite =
                             { id = 9
                             , threadId = 7
                             , kind = "approval"
-                            , author = Workshop.Api.Agent
+                            , author = Workshop.Api.Agent Workshop.Api.deployer
                             , body = ""
                             , replies = []
                             , card = Just { title = "Ship", ref = "deploy-x", state = "pending", answeredBy = Nothing, answeredAt = Nothing, withdrawnAt = Nothing, deploy = False, liveIn = Nothing }
@@ -107,10 +107,11 @@ suite =
                             , tags = []
                             , reactions = []
                             , refs = []
+                            , handoverRef = Nothing
                             }
 
                         thread =
-                            { id = 7, title = "T", lastMessageMs = 0, lastMessageId = 9, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False }
+                            { id = 7, title = "T", lastMessageMs = 0, lastMessageId = 9, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing }
 
                         ( landed, _, _ ) =
                             Page.update (GotThread (Ok { role = "member", me = "m1", thread = thread, shortcuts = [], messages = [ card ], more = False, people = [], reactionKinds = [] })) model

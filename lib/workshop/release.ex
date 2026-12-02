@@ -86,6 +86,115 @@ defmodule Workshop.Release do
     result
   end
 
+  @doc """
+  Mint a builder agent for the account `username` names
+  (docs/workshop.md, "Agents"); it is shown as "<username>'s agent", from
+  the username as it is at each read. A dry run unless `dry_run: false`. The
+  written line carries the token, this once: it is never stored (only its
+  sha256) and never shown again. A production write: an owner's card first.
+
+      bin/my_app rpc 'Workshop.Release.mint_agent("bo")'
+      # dry run: would mint a builder agent "bo's agent" for bo; ... dry_run: false does it
+      bin/my_app rpc 'Workshop.Release.mint_agent("bo", dry_run: false)'
+      # minted builder agent 3 "bo's agent" for bo. Its token, shown this once (...): wsa_...
+
+  Options: `dry_run` (default true), `say`, `write_hint`.
+  Answers `{:ok, %{username, name, id, token}}` or `{:error, reason}`.
+  """
+  def mint_agent(username, opts \\ []) when is_binary(username) and is_list(opts) do
+    write? = Keyword.get(opts, :dry_run, true) == false
+    say = Keyword.get(opts, :say, &IO.puts/1)
+    result = in_repo(fn -> Workshop.Agents.mint(username, write?) end)
+
+    case result do
+      {:ok, %{username: who, name: name, id: id, token: token}} when write? ->
+        say.(
+          "minted builder agent #{id} #{inspect(name)} for #{who}. Its token, shown this once " <>
+            "(put it in the builder's workshop.env; it is never shown again): #{token}"
+        )
+
+      {:ok, %{username: who, name: name}} ->
+        say.(
+          "dry run: would mint a builder agent #{inspect(name)} for #{who}; the threads #{who} " <>
+            "starts from then on would be its; " <>
+            Keyword.get(opts, :write_hint, "dry_run: false") <> " does it"
+        )
+
+      {:error, reason} ->
+        say.(agent_refusal(reason, username))
+    end
+
+    result
+  end
+
+  @doc """
+  Revoke the agent of the account `username` names. A dry run unless
+  `dry_run: false`. Its token stops at once; its threads are the
+  deployer's from then on.
+
+      bin/my_app rpc 'Workshop.Release.revoke_agent("bo", dry_run: false)'
+      # revoked agent 3 "bo's agent" of bo; its token no longer opens anything, and its 4 threads are the deployer's
+
+  Answers `{:ok, %{username, name, id, threads}}` or `{:error, reason}`.
+  """
+  def revoke_agent(username, opts \\ []) when is_binary(username) and is_list(opts) do
+    write? = Keyword.get(opts, :dry_run, true) == false
+    say = Keyword.get(opts, :say, &IO.puts/1)
+    result = in_repo(fn -> Workshop.Agents.revoke(username, write?) end)
+
+    case result do
+      {:ok, %{username: who, name: name, id: id, threads: n}} ->
+        say.(
+          if write? do
+            "revoked agent #{id} #{inspect(name)} of #{who}; its token no longer opens anything, " <>
+              "and its #{n} threads are the deployer's"
+          else
+            "dry run: would revoke agent #{id} #{inspect(name)} of #{who}; its #{n} threads would be " <>
+              "the deployer's; " <> Keyword.get(opts, :write_hint, "dry_run: false") <> " does it"
+          end
+        )
+
+      {:error, reason} ->
+        say.(agent_refusal(reason, username))
+    end
+
+    result
+  end
+
+  @doc "Every agent ever minted, one line each (`say`), newest first. Reads only."
+  def agents(opts \\ []) do
+    say = Keyword.get(opts, :say, &IO.puts/1)
+    listed = in_repo(&Workshop.Store.agents/0)
+
+    if listed == [], do: say.("no agents minted: the deployer (the configured token) alone")
+
+    for a <- listed do
+      state =
+        cond do
+          a.revoked -> "revoked"
+          a.active -> "active"
+          true -> "inactive (its person holds no role)"
+        end
+
+      say.(
+        "#{a.id} #{inspect(a.name)} #{a.kind} for #{a.person || "a deleted account"}: " <>
+          "#{state}, #{a.threads} threads"
+      )
+    end
+
+    {:ok, listed}
+  end
+
+  defp agent_refusal(:no_such_account, username), do: "No account is called #{username}"
+
+  defp agent_refusal(:no_role, username),
+    do: "#{username} holds no Workshop role: grant one first"
+
+  defp agent_refusal(:has_agent, username),
+    do: "#{username} already has an agent: revoke it first"
+
+  defp agent_refusal(:no_agent, username), do: "#{username} has no agent"
+
   defp role_words(nil), do: "no Workshop role"
   defp role_words(role), do: "the Workshop role #{role}"
 

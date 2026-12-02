@@ -1,5 +1,6 @@
 module Workshop.Api exposing
     ( Activity
+    , AgentRef
     , Author(..)
     , Card
     , Image
@@ -15,12 +16,14 @@ module Workshop.Api exposing
     , Status
     , Tag
     , Thread
+    , ThreadAgent
     , ThreadPage
     , ThreadRef
     , Typing
     , activityDecoder
     , answer
     , archive
+    , deployer
     , fetchAll
     , fetchThread
     , fetchThreads
@@ -58,10 +61,14 @@ import Workshop.Config exposing (Config)
 import Workshop.Http as Api
 
 
+{-| An agent's status line. `agent`: the builder that set it (`Nothing`:
+the deployer).
+-}
 type alias Status =
     { state : String
     , text : String
     , expiresAt : Int
+    , agent : Maybe ThreadAgent
     }
 
 
@@ -75,6 +82,16 @@ type alias Thread =
     , needsYou : Bool
     , preview : Maybe Preview
     , archived : Bool
+    , agent : Maybe ThreadAgent
+    }
+
+
+{-| The agent a thread belongs to, when it is a builder (someone's own
+agent): its id and name. `Nothing` is the deployer, the Workshop's agent.
+-}
+type alias ThreadAgent =
+    { id : Int
+    , name : String
     }
 
 
@@ -94,7 +111,23 @@ type alias Preview =
 
 type Author
     = Person { id : String, name : String, role : Maybe String }
-    | Agent
+    | Agent AgentRef
+
+
+{-| Which agent wrote: `id` is `Nothing` for the deployer (named "Agent"),
+a builder's id otherwise, its name the server's.
+-}
+type alias AgentRef =
+    { id : Maybe Int
+    , name : String
+    }
+
+
+{-| The deployer, as its messages name it.
+-}
+deployer : AgentRef
+deployer =
+    { id = Nothing, name = "Agent" }
 
 
 type alias Card =
@@ -121,6 +154,7 @@ type alias Image =
 agent never reads it); `tags`: whom, their name now, and the tag as it was
 written; `reactions`: people's, in the set's order; `refs`: the threads
 its words reference (`#12`) that exist, each titled as it is now.
+`handoverRef`: a builder's handover (`kind` "handover"), the work it names.
 -}
 type alias Message =
     { id : Int
@@ -137,6 +171,7 @@ type alias Message =
     , tags : List Tag
     , reactions : List Reaction
     , refs : List ThreadRef
+    , handoverRef : Maybe String
     }
 
 
@@ -219,10 +254,11 @@ type alias ThreadPage =
 
 statusDecoder : Decoder Status
 statusDecoder =
-    D.map3 Status
+    D.map4 Status
         (D.field "state" D.string)
         (D.field "text" D.string)
         (D.field "expires_at_ms" D.int)
+        (D.oneOf [ D.field "agent" (D.nullable threadAgentDecoder), D.succeed Nothing ])
 
 
 threadDecoder : Decoder Thread
@@ -236,11 +272,17 @@ threadDecoder =
         (D.oneOf [ D.field "status" (D.nullable statusDecoder), D.succeed Nothing ])
         |> D.andThen
             (\t ->
-                D.map3 t
+                D.map4 t
                     (D.oneOf [ D.field "needs_you" D.bool, D.succeed False ])
                     (D.oneOf [ D.field "preview" (D.nullable previewDecoder), D.succeed Nothing ])
                     (D.oneOf [ D.field "archived" D.bool, D.succeed False ])
+                    (D.oneOf [ D.field "agent" (D.nullable threadAgentDecoder), D.succeed Nothing ])
             )
+
+
+threadAgentDecoder : Decoder ThreadAgent
+threadAgentDecoder =
+    D.map2 ThreadAgent (D.field "id" D.int) (D.field "name" D.string)
 
 
 previewDecoder : Decoder Preview
@@ -260,7 +302,9 @@ authorDecoder =
         |> D.andThen
             (\kind ->
                 if kind == "agent" then
-                    D.succeed Agent
+                    D.map2 (\id name -> Agent { id = id, name = name })
+                        (D.oneOf [ D.field "agent_id" (D.nullable D.int), D.succeed Nothing ])
+                        (D.oneOf [ D.field "name" D.string, D.succeed deployer.name ])
 
                 else
                     D.map3 (\id name role -> Person { id = id, name = name, role = role })
@@ -313,8 +357,9 @@ messageDecoder =
                     (D.oneOf [ D.field "reactions" (D.list reactionDecoder), D.succeed [] ])
                     |> D.andThen
                         (\withReactions ->
-                            D.map withReactions
+                            D.map2 withReactions
                                 (D.oneOf [ D.field "refs" (D.list threadRefDecoder), D.succeed [] ])
+                                (D.oneOf [ D.field "handover_ref" (D.nullable D.string), D.succeed Nothing ])
                         )
             )
 

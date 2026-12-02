@@ -10,6 +10,11 @@ their development agent.
 - **An agent with a token.** A Claude Code session on an owner's laptop
   reads and writes through a bearer-token API, long-polling so it wakes
   only when someone writes (`bin/workshop`).
+- **Builders, optionally.** An operator may mint a person their own
+  builder agent: it hears only the threads that person starts, works them
+  up to a pull request on their own machine and hands over; the server
+  refuses it every door that approves or ships (`docs/workshop.md`,
+  "Agents").
 - **Ship cards.** The agent posts a card naming the exact commit it wants
   to ship; only an owner's tap approves it (any owner's, the first tap
   only), and the agent checks
@@ -67,7 +72,7 @@ end
 ```elixir
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
-  def up, do: Workshop.Migration.up(version: 3)
+  def up, do: Workshop.Migration.up(version: 5)
   def down, do: Workshop.Migration.down(version: 1)
 end
 ```

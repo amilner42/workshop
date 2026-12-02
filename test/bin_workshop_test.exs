@@ -543,5 +543,181 @@ defmodule Workshop.BinWorkshopTest do
       # Another mount path names nothing here.
       assert {_, 4} = live(c, ["threads"], [{"WORKSHOP_API_PATH", "/api/other"}])
     end
+
+    test "a builder: whoami, its own threads, a handover; refused (8) wherever it may not go",
+         c do
+      owner = account("owner")
+      member = account("member")
+      {:ok, %{token: bt, id: bid}} = Workshop.Agents.mint(member.name, true)
+      as_builder = [{"WORKSHOP_TOKEN", bt}]
+
+      {out, 0} = live(c, ["whoami"], as_builder)
+
+      assert %{"agent" => %{"id" => ^bid, "name" => name, "kind" => "builder"}} =
+               Jason.decode!(out)
+
+      assert name == member.name <> "'s agent"
+
+      refute out =~ bt
+      {out, 0} = live(c, ["whoami"])
+      assert Jason.decode!(out)["agent"]["kind"] == "deployer"
+
+      mine =
+        member
+        |> signed_in()
+        |> post("/papi/workshop/threads", %{"text" => "Bigger"})
+        |> json_response(200)
+
+      tb = mine["thread"]["id"]
+      {out, 0} = live(c, ["send", "--new", "Deploys", "--text", "Hi"])
+      td = Jason.decode!(out)["thread"]["id"]
+
+      assert {_, 0} = live(c, ["send", "--thread", "#{tb}", "--text", "On it"], as_builder)
+
+      assert {_, 0} =
+               live(c, ["status", "--thread", "#{tb}", "--state", "building"], as_builder)
+
+      assert {_, 0} =
+               live(c, ["rename", "--thread", "#{tb}", "--title", "bigger-levels"], as_builder)
+
+      ref = "deploy-" <> @sha
+      card = card(td, ref)
+
+      owner
+      |> signed_in()
+      |> post("/papi/workshop/messages/#{card.id}/answer", %{"answer" => "approve"})
+      |> json_response(200)
+
+      refusals = [
+        ["send", "--thread", "#{td}", "--text", "Mine now"],
+        ["status", "--thread", "#{td}", "--state", "building"],
+        ["rename", "--thread", "#{td}", "--title", "mine-now"],
+        ["approval", "--thread", "#{tb}", "--title", "Ship", "--ref", "deploy-x2"],
+        ["spend", "--card", "#{card.id}"],
+        ["withdraw", "--card", "#{card.id}"],
+        ["release", "--version", "v8", "--sha", @sha, "--text", "Shipped."],
+        ["handover", "--thread", "#{td}", "--ref", "pr-1", "--text", "Done"]
+      ]
+
+      for args <- refusals do
+        assert {out, 8} = live(c, args, as_builder), Enum.join(args, " ")
+        assert out =~ "403"
+        refute out =~ bt
+      end
+
+      # The approval check itself is refused: never a verdict for a builder.
+      assert {out, 8} = live(c, ["approved", "--card", "#{card.id}", "--ref", ref], as_builder)
+      assert out =~ "refused"
+      refute out =~ "approved\n"
+      assert Workshop.Store.message(card.id).card.spent_ms == nil
+
+      # The deployer may not hand over; the builder may, in its own thread.
+      assert {_, 8} = live(c, ["handover", "--thread", "#{tb}", "--ref", "pr-1", "--text", "x"])
+
+      {out, 0} =
+        live(
+          c,
+          [
+            "handover",
+            "--thread",
+            "#{tb}",
+            "--ref",
+            "pr-12@#{@sha}",
+            "--text",
+            "Ready for review"
+          ],
+          as_builder
+        )
+
+      assert Jason.decode!(out)["message"]["kind"] == "handover"
+      assert {_, 2} = live(c, ["handover", "--thread", "#{tb}", "--ref", "pr-1"], as_builder)
+    end
+
+    test "each agent keeps its own cursor, so one never makes another skip a line", c do
+      owner = account("owner")
+      member = account("member")
+      {:ok, %{token: bt, id: bid}} = Workshop.Agents.mint(member.name, true)
+      as_builder = [{"WORKSHOP_TOKEN", bt}]
+      start = Workshop.Store.latest_id()
+
+      # Both agents' cursors in one directory, at the same place.
+      File.write!(Path.join(c.config, "workshop.cursor"), "#{start}\n")
+      File.write!(Path.join(c.config, "workshop.builder-#{bid}.cursor"), "#{start}\n")
+
+      member
+      |> signed_in()
+      |> post("/papi/workshop/threads", %{"text" => "For my agent"})
+      |> json_response(200)
+
+      owner
+      |> signed_in()
+      |> post("/papi/workshop/threads", %{"text" => "For the deployer"})
+      |> json_response(200)
+
+      # The deployer reads its line (newer than the builder's) and moves
+      # its own cursor only.
+      {out, 0} = live(c, ["wait"])
+      [line, said] = String.split(out, "\n", trim: true)
+      assert Jason.decode!(line)["text"] == "For the deployer"
+      %{"cursor" => d_cursor} = Jason.decode!(said)
+      assert File.read!(Path.join(c.config, "workshop.cursor")) == "#{d_cursor}\n"
+
+      # The builder still gets its older line.
+      {out, 0} = live(c, ["wait"], as_builder)
+      [line, said] = String.split(out, "\n", trim: true)
+      assert Jason.decode!(line)["text"] == "For my agent"
+      %{"cursor" => b_cursor} = Jason.decode!(said)
+      assert b_cursor < d_cursor
+
+      assert File.read!(Path.join(c.config, "workshop.builder-#{bid}.cursor")) ==
+               "#{b_cursor}\n"
+
+      assert File.read!(Path.join(c.config, "workshop.cursor")) == "#{d_cursor}\n"
+    end
+  end
+
+  defmodule OldServer do
+    @moduledoc false
+    # A server from before there were builders: no whoami; one line in
+    # the inbox.
+    @behaviour Plug
+    import Plug.Conn
+
+    def init(opts), do: opts
+
+    def call(%{request_path: "/papi/workshop/agent/inbox"} = conn, _),
+      do:
+        conn
+        |> put_resp_content_type("application/json")
+        |> send_resp(
+          200,
+          ~s({"ok":true,"messages":[{"id":5,"text":"hi"}],"cursor":5,"latest_id":5})
+        )
+
+    def call(conn, _), do: send_resp(conn, 404, "")
+  end
+
+  test "against a server with no whoami, wait keeps the deployer's cursor file" do
+    {:ok, server} =
+      Bandit.start_link(plug: OldServer, port: 0, ip: :loopback, startup_log: false)
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
+    on_exit(fn -> Process.exit(server, :normal) end)
+    config = dir()
+
+    {out, 0} =
+      System.cmd(@workshop, ["wait", "--after", "0"],
+        env:
+          clean_env([
+            {"WORKSHOP_URL", "http://127.0.0.1:#{port}"},
+            {"WORKSHOP_TOKEN", token()},
+            {"WORKSHOP_CONFIG_DIR", config}
+          ]),
+        stderr_to_stdout: true
+      )
+
+    assert out =~ ~s({"id":5,"text":"hi"})
+    refute out =~ "404"
+    assert File.read!(Path.join(config, "workshop.cursor")) == "5\n"
   end
 end

@@ -2,8 +2,9 @@ defmodule Workshop.Web.AgentController do
   @moduledoc """
   The Workshop's agent API (docs/workshop.md, "The API"), behind
   `Workshop.Web.AgentDoor` (a bearer token, else the unknown answer).
-  Every rule is `Workshop.Handlers.Agent`'s. There is no door here that
-  answers an approval card.
+  Every rule is `Workshop.Handlers.Agent`'s, given the agent the door named
+  (`conn.private.workshop_agent`: the deployer or a builder). There is no
+  door here that answers an approval card.
 
   `inbox` may hold the request up to 25 s: it subscribes to the inbox
   wake-ups (PubSub, every machine) and waits in this request's own
@@ -15,8 +16,12 @@ defmodule Workshop.Web.AgentController do
 
   alias Workshop.Handlers.{Agent, Releases}
 
+  def whoami(conn, _params), do: reply(conn, Agent.whoami_json(agent(conn)))
+
   def inbox(conn, params) do
-    answer = Agent.inbox_json(opt_string(params["after"]), opt_string(params["wait"]))
+    answer =
+      Agent.inbox_json(agent(conn), opt_string(params["after"]), opt_string(params["wait"]))
+
     # A kept-alive connection's process serves the next request too: it
     # stops listening, and nothing heard is left in its mailbox.
     Workshop.Store.unsubscribe_inbox()
@@ -30,7 +35,10 @@ defmodule Workshop.Web.AgentController do
   def post_message(conn, params) do
     files = upload_list(params["images"]) ++ upload_list(params["image"])
     fields = Map.drop(conn.body_params, ["images", "image"])
-    with_files(conn, files, fields, fn bytes -> Agent.post_json(fields, bytes, now()) end)
+
+    with_files(conn, files, fields, fn bytes ->
+      Agent.post_json(agent(conn), fields, bytes, now())
+    end)
   end
 
   @doc "A card, with up to ten `images[]` (or the older single `image`)."
@@ -40,6 +48,7 @@ defmodule Workshop.Web.AgentController do
 
     with_files(conn, files, fields, fn bytes ->
       Agent.approval_json(
+        agent(conn),
         opt_string(to_s(params["thread_id"])),
         opt_string(params["title"]),
         opt_string(params["body"]),
@@ -69,32 +78,43 @@ defmodule Workshop.Web.AgentController do
   defp holds_upload?(list) when is_list(list), do: Enum.any?(list, &holds_upload?/1)
   defp holds_upload?(_), do: false
 
-  def status(conn, _params), do: reply(conn, Agent.status_json(conn.body_params, now()))
+  def status(conn, _params),
+    do: reply(conn, Agent.status_json(agent(conn), conn.body_params, now()))
 
   def threads(conn, params),
-    do: reply(conn, Agent.threads_json(opt_string(params["before"]), now()))
+    do: reply(conn, Agent.threads_json(agent(conn), opt_string(params["before"]), now()))
 
   def thread(conn, %{"id" => id} = params),
-    do: reply(conn, Agent.thread_json(id, opt_string(params["before"]), now()))
+    do: reply(conn, Agent.thread_json(agent(conn), id, opt_string(params["before"]), now()))
+
+  @doc "A builder hands a thread's work to the deployer."
+  def handover(conn, _params),
+    do: reply(conn, Agent.handover_json(agent(conn), conn.body_params, now()))
 
   @doc "The thread's default name, until a person names it."
-  def rename(conn, %{"id" => id}), do: reply(conn, Agent.rename_json(id, conn.body_params, now()))
+  def rename(conn, %{"id" => id}),
+    do: reply(conn, Agent.rename_json(agent(conn), id, conn.body_params, now()))
 
   @doc "A card's facts by its id: the only approval there is."
-  def card(conn, %{"id" => id}), do: reply(conn, Agent.card_json(id))
+  def card(conn, %{"id" => id}), do: reply(conn, Agent.card_json(agent(conn), id))
 
-  def spend(conn, %{"id" => id}), do: reply(conn, Agent.spend_json(id))
+  def spend(conn, %{"id" => id}), do: reply(conn, Agent.spend_json(agent(conn), id))
 
-  def withdraw(conn, %{"id" => id}), do: reply(conn, Agent.withdraw_json(id))
+  def withdraw(conn, %{"id" => id}), do: reply(conn, Agent.withdraw_json(agent(conn), id))
 
-  def file(conn, %{"id" => id}), do: send_image(conn, Agent.file(id))
+  def file(conn, %{"id" => id}), do: send_image(conn, Agent.file(agent(conn), id))
 
   @doc "The releases, newest first."
   def releases(conn, params),
     do: reply(conn, Releases.agent_list_json(opt_string(params["before"])))
 
   @doc "A deploy's entry, written or corrected (an upsert by version)."
-  def post_release(conn, _params), do: reply(conn, Releases.post_json(conn.body_params, now()))
+  def post_release(conn, _params),
+    do: reply(conn, Releases.post_json(agent(conn), conn.body_params, now()))
+
+  # The agent `Workshop.Web.AgentDoor` named; a request that reached here
+  # without one never passed the door, and is nobody.
+  defp agent(conn), do: Map.fetch!(conn.private, :workshop_agent)
 
   defp to_s(value) when is_integer(value), do: Integer.to_string(value)
   defp to_s(value), do: value

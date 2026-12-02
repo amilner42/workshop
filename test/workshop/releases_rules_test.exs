@@ -232,6 +232,7 @@ defmodule Workshop.ReleasesRulesTest do
 
     {:ok, answer} =
       Handler.post_json(
+        Workshop.Agents.deployer(),
         %{
           "version" => "v553",
           "sha" => String.upcase(@sha),
@@ -264,7 +265,8 @@ defmodule Workshop.ReleasesRulesTest do
           %{good | "sha" => 1},
           "not json"
         ] do
-      assert {:error, {:invalid, "validation_failed", _}} = Handler.post_json(fields, @now),
+      assert {:error, {:invalid, "validation_failed", _}} =
+               Handler.post_json(Workshop.Agents.deployer(), fields, @now),
              inspect(fields)
     end
   end

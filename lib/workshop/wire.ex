@@ -23,7 +23,9 @@ defmodule Workshop.Wire do
         object([
           {"state", s.state},
           {"text", s.text},
-          {"expires_at_ms", s.at_ms + Rules.status_ttl_ms()}
+          {"expires_at_ms", s.at_ms + Rules.status_ttl_ms()},
+          # The builder that said it, `{id, name}` (null: the deployer).
+          {"agent", thread_agent_json(Map.get(s, :agent))}
         ])
     end
   end
@@ -36,8 +38,36 @@ defmodule Workshop.Wire do
       {"last_message_ms", thread.last_message_ms},
       {"last_message_id", thread.last_message_id},
       {"unread", unread},
-      {"status", status_json(thread.status, now_ms)}
+      {"status", status_json(thread.status, now_ms)},
+      {"agent", thread_agent_json(Map.get(thread, :agent))}
     ]
+  end
+
+  # The agent a thread belongs to: null for the deployer, `{id, name}` for
+  # a builder that owns it now.
+  defp thread_agent_json(%{id: id, name: name}), do: object([{"id", id}, {"name", name}])
+  defp thread_agent_json(_), do: nil
+
+  @doc """
+  An agent as `whoami` says it: `{id, name, kind}` (`id` null and `name`
+  "Agent" for the deployer).
+  """
+  def agent_json(%{kind: kind, id: id, name: name}),
+    do: object([{"id", id}, {"name", name}, {"kind", kind}])
+
+  # Who signs an agent's message: its builder's name, else the deployer's.
+  defp agent_name(message) do
+    case Map.get(message, :agent) do
+      %{name: name} when is_binary(name) -> name
+      _ -> Workshop.Store.agent_label()
+    end
+  end
+
+  defp agent_id(message) do
+    case Map.get(message, :agent) do
+      %{id: id} -> id
+      _ -> nil
+    end
   end
 
   def thread_json(thread, unread, now_ms), do: object(thread_fields(thread, unread, now_ms))
@@ -47,13 +77,24 @@ defmodule Workshop.Wire do
   this reader's answer: true for every owner, never a member), `pending_card` and
   `preview`.
   """
-  def listed_json(listed, now_ms, needs_you?) do
+  def listed_json(listed, now_ms, needs_you?, opts \\ []) do
+    # `card_facts: false` (a builder's list): no pending flag and no card
+    # state in the preview.
+    facts? = Keyword.get(opts, :card_facts, true)
+
+    preview =
+      case {listed.preview, facts?} do
+        {nil, _} -> nil
+        {p, true} -> p
+        {p, false} -> %{p | card_state: nil}
+      end
+
     object(
       thread_fields(listed.thread, listed.unread, now_ms) ++
         [
           {"needs_you", needs_you? and listed.pending},
-          {"pending_card", listed.pending},
-          {"preview", listed.preview && preview_json(listed.preview)}
+          {"pending_card", facts? and listed.pending},
+          {"preview", preview && preview_json(preview)}
         ]
     )
   end
@@ -77,7 +118,7 @@ defmodule Workshop.Wire do
   def preview_of(message) do
     {agent, user_id, name} =
       case message.author do
-        :agent -> {true, nil, "Agent"}
+        :agent -> {true, nil, agent_name(message)}
         %{user_id: id, name: name} -> {false, id, name}
       end
 
@@ -89,16 +130,26 @@ defmodule Workshop.Wire do
 
     case {message.kind, message.card, Map.get(message, :answer_of)} do
       {"status", _, _} -> nil
+      {"handover", _, _} -> nil
       {"approval", %{} = card, _} -> preview.(card.title, card.state)
       {"answer", _, %{} = of} -> preview.(words, of.card && of.card.state)
       _ -> preview.(words, nil)
     end
   end
 
-  defp author_json(:agent),
-    do: object([{"kind", "agent"}, {"id", nil}, {"name", "Agent"}, {"role", nil}])
+  # An agent's author: its name (a builder's, else "Agent"), and which
+  # agent (`agent_id`: null for the deployer) so a page tells two apart.
+  defp author_json(%{author: :agent} = message),
+    do:
+      object([
+        {"kind", "agent"},
+        {"id", nil},
+        {"name", agent_name(message)},
+        {"role", nil},
+        {"agent_id", agent_id(message)}
+      ])
 
-  defp author_json(%{user_id: id, name: name, role: role}),
+  defp author_json(%{author: %{user_id: id, name: name, role: role}}),
     do:
       object([
         {"kind", "user"},
@@ -176,7 +227,7 @@ defmodule Workshop.Wire do
       {"id", message.id},
       {"thread_id", message.thread_id},
       {"kind", message.kind},
-      {"author", author_json(message.author)},
+      {"author", author_json(message)},
       {"body", message.body},
       {"replies", message.replies},
       {"card", card_json(message.card)},
@@ -192,7 +243,8 @@ defmodule Workshop.Wire do
        )},
       {"reactions", reactions_json(Map.get(message, :reactions, []))},
       {"refs",
-       Enum.map(Map.get(message, :refs, []), &object([{"id", &1.id}, {"title", &1.title}]))}
+       Enum.map(Map.get(message, :refs, []), &object([{"id", &1.id}, {"title", &1.title}]))},
+      {"handover_ref", Map.get(message, :handover_ref)}
     ])
   end
 
@@ -260,21 +312,34 @@ defmodule Workshop.Wire do
   @doc """
   A message as the agent reads it (inbox and threads): who wrote it and in
   what role, its thread, its words, its file ids, and for an answer the
-  card's verified outcome. Never an aside (the store's agent reads leave
-  them out), and nothing of tags or reactions.
+  card's verified outcome; `ref` a handover's ref (else null) and `agent`
+  which agent wrote it (`{id, name, kind}`; null for a person's). Never an
+  aside (the store's agent reads leave them out), and nothing of tags or
+  reactions.
+
+  `card_facts: false` (a builder's reads): no approval object at all; a
+  card is a plain line whose text is its title and its body.
   """
-  def agent_message_json(message, thread_title) do
+  def agent_message_json(message, thread_title, opts \\ []) do
+    facts? = Keyword.get(opts, :card_facts, true)
+
     {author_kind, author_id, name, role} =
       case message.author do
-        :agent -> {"agent", nil, "Agent", nil}
+        :agent -> {"agent", nil, agent_name(message), nil}
         %{user_id: id, name: name, role: role} -> {"user", id, name, Rules.role_from_string(role)}
       end
 
     approval =
-      case {message.kind, Map.get(message, :answer_of)} do
-        {"answer", %{} = card} -> approval_fact_json(card)
-        {"approval", _} -> approval_fact_json(message)
+      case {facts?, message.kind, Map.get(message, :answer_of)} do
+        {true, "answer", %{} = card} -> approval_fact_json(card)
+        {true, "approval", _} -> approval_fact_json(message)
         _ -> nil
+      end
+
+    text =
+      case {facts?, message.kind, message.card} do
+        {false, "approval", %{title: title}} -> title <> "\n\n" <> message.body
+        _ -> message.body
       end
 
     object([
@@ -286,11 +351,22 @@ defmodule Workshop.Wire do
       {"author_id", author_id},
       {"name", name},
       {"role", role},
-      {"text", message.body},
+      {"text", text},
       {"replies", message.replies},
       {"file_ids", Enum.map(message.images, & &1.id)},
       {"approval", approval},
-      {"at_ms", message.inserted_ms}
+      {"at_ms", message.inserted_ms},
+      {"ref", Map.get(message, :handover_ref)},
+      {"agent", writer_json(message)}
     ])
   end
+
+  defp writer_json(%{author: :agent} = message) do
+    case Map.get(message, :agent) do
+      %{id: id, name: name} -> object([{"id", id}, {"name", name}, {"kind", "builder"}])
+      _ -> agent_json(Workshop.Agents.deployer())
+    end
+  end
+
+  defp writer_json(_), do: nil
 end
