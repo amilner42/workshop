@@ -3238,7 +3238,19 @@ pinToggle thread =
             )
         , E.onClick (TogglePin thread.id (not thread.pinned))
         ]
-        [ Icon.icon "pin" Icon.S16 ]
+        [ pinIcon thread.pinned Icon.S16 ]
+
+
+{-| The pin's state is its shape: a filled pushpin while pinned, the
+outline while not (the same box, so nothing moves as it flips).
+-}
+pinIcon : Bool -> Icon.Size -> Html msg
+pinIcon pinned size =
+    if pinned then
+        Icon.icon "pin-solid" size
+
+    else
+        Icon.icon "pin" size
 
 
 {-| A thread pinned or unpinned for the reader: its row, in its place
@@ -3623,7 +3635,7 @@ headView model =
                         )
                     , E.onClick (TogglePin t.id (not t.pinned))
                     ]
-                    [ Icon.icon "pin" Icon.S20 ]
+                    [ pinIcon t.pinned Icon.S20 ]
 
             Nothing ->
                 Html.span [ class "ws-icon-btn is-blank" ] []

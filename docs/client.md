@@ -239,8 +239,10 @@ Each row has the reader's own pin (docs/workshop.md, "The list", Pins): a
 toggle at the end of its first line (`ws-pin-<thread id>`, beside the
 row's link, never inside it; the line keeps its room, so nothing moves),
 quiet until the row is hovered or focused, faint but there on a touch
-screen, and lit while the thread is pinned: the mark that says why it
-leads. The thread's head has the same toggle beside Archive
+screen. Its shape is its state: a filled pushpin while the thread is
+pinned (the mark that says why it leads), the outline while it is not
+(`.ws-ico-pin-solid` and `.ws-ico-pin`, one box, so nothing moves as it
+flips). The thread's head has the same toggle beside Archive
 (`#ws-head-pin`, its room always kept). Both say "Pin" or "Unpin" in their
 tip and `aria-pressed`, and work from the keyboard. A pin moves the row at
 once (pins first, a waiting card's first among them, then the other
