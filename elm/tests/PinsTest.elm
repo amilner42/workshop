@@ -60,6 +60,8 @@ suite =
                 in
                 Expect.all
                     [ \_ -> pinOf 1 |> Query.has [ class "is-on", attribute (Html.Attributes.attribute "data-tip" "Unpin"), attribute (Html.Attributes.attribute "aria-pressed" "true") ]
+                    , \_ -> pinOf 1 |> Query.find [ class "ws-ico" ] |> Query.has [ class "ws-ico-pin-solid" ]
+                    , \_ -> pinOf 2 |> Query.find [ class "ws-ico" ] |> Expect.all [ Query.has [ class "ws-ico-pin" ], Query.hasNot [ class "ws-ico-pin-solid" ] ]
                     , \_ -> pinOf 2 |> Query.has [ attribute (Html.Attributes.attribute "data-tip" "Pin"), attribute (Html.Attributes.attribute "aria-pressed" "false") ]
                     , \_ -> pinOf 2 |> Query.hasNot [ class "is-on" ]
                     , \_ -> pinOf 2 |> Event.simulate Event.click |> Event.expect (TogglePin 2 True)
@@ -110,7 +112,9 @@ suite =
                 in
                 Expect.all
                     [ \_ -> head (opened False) |> Query.has [ attribute (Html.Attributes.attribute "data-tip" "Pin") ]
-                    , \_ -> head (opened True) |> Query.has [ class "is-on", attribute (Html.Attributes.attribute "data-tip" "Unpin") ]
+                    , \_ -> head (opened True) |> Query.has [ class "is-on", attribute (Html.Attributes.attribute "data-tip" "Unpin"), attribute (Html.Attributes.attribute "aria-pressed" "true") ]
+                    , \_ -> head (opened True) |> Query.find [ class "ws-ico" ] |> Query.has [ class "ws-ico-pin-solid", class "is-20" ]
+                    , \_ -> head (opened False) |> Query.find [ class "ws-ico" ] |> Expect.all [ Query.has [ class "ws-ico-pin", class "is-20" ], Query.hasNot [ class "ws-ico-pin-solid" ] ]
                     , \_ -> head (opened False) |> Event.simulate Event.click |> Event.expect (TogglePin 1 True)
                     , \_ -> head (opened False |> step (TogglePin 1 True)) |> Query.has [ class "is-on" ]
                     ]
