@@ -20,6 +20,8 @@ defmodule Workshop.Web.DoorTest do
         {:get, "/papi/workshop/bell"},
         {:post, "/papi/workshop/bell/read"},
         {:post, "/papi/workshop/messages/1/react"},
+        {:post, "/papi/workshop/threads/1/pin"},
+        {:post, "/papi/workshop/threads/1/unpin"},
         {:get, "/papi/workshop/agent/inbox"},
         {:post, "/papi/workshop/agent/messages"},
         {:post, "/papi/workshop/agent/threads/1/title"},

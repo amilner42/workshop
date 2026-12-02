@@ -388,6 +388,7 @@ migration"):
 | `workshop_reactions` | v3: `(message_id, user_id, reaction)` (the key: one of a kind per person per message) and `inserted_at`; goes with its message and with the account |
 | `workshop_files` | `message_id`, sniffed `content_type`, `size`, `width`, `height`, `bytes` |
 | `workshop_reads` | `(user_id, thread_id) -> last_read_message_id` (it only moves forward) |
+| `workshop_pins` | v8: `(user_id, thread_id)` (the key) and `pinned_at`: a thread a person pinned for themselves; goes with the account and with the thread |
 | `workshop_releases` | one row per deploy: `version` (`v553`, unique) and its `number`, `sha` (40 hex), `body`, `thread_ids` (bigint[]), `shipped_at`, `inserted_at`, `updated_at` |
 
 An owner's answer is a row of its own (`kind = 'answer'`, body "Ship it"
@@ -523,7 +524,9 @@ lands, and when their socket leaves (`typing: false`).
   when their read marks move (`POST threads/:id/read`, `POST bell/read`;
   `workshop_reader:<user id>` on the PubSub), and `note` (`{thread_ids}`)
   when someone reacts to their text or takes it back ("The bell"), so
-  each bell asks its count again. All through the PubSub, so every machine hears them. There is
+  each bell asks its count again, and `pinned` (`{thread_id, pinned}`)
+  when they pin or unpin a thread ("The list", Pins), so each of their
+  pages moves it at once. All through the PubSub, so every machine hears them. There is
   no per-node state.
 - The channel asks the rule again every minute, before every push, and at
   once when the account's role changes (`workshop_role:<id>` on the
@@ -572,6 +575,41 @@ first to write first, with their name now; never the agent). They are
 aggregates in the list's own query (a subquery each over the thread's
 rows, by the `(thread_id, id)` index), so a page costs no query per row.
 The agent's list carries none of them.
+
+**Pins.** Any role-holder pins any thread for themselves (`POST
+threads/:id/pin`, `/unpin`; idempotent; one act of their minute). A pin
+is the reader's alone (`workshop_pins`, v8): nobody else's list changes,
+nobody else reads it, and the agent has none and sees none (its list is
+byte for byte what it was). On the reader's list their pins come first,
+among themselves in the list's own order (newest activity first), then
+everything else as before. With the waiting cards, the reader's first
+page is: their pinned threads whose card waits for an owner, their other
+pins, the other threads whose card waits (an owner's, as above), then
+the rest. **The filter wins:** a pin counts only inside the list being
+shown. With archived threads hidden, an archived pinned thread is not
+there (if its card waits, it is in the waiting block as any owner's,
+unpinned there); with `?archived=all` or `?archived=1` the pins (archived
+or not) lead that view. Archiving keeps the pin: the thread leads the
+archived views, and the open list again once unarchived. Each line says
+`pinned` (people's list only), and a thread's answer `pinned` beside its
+`thread`.
+
+Paging stays a keyset: a person's order is (pinned, activity, id) and
+their cursor `<pinned 0|1>_<us>_<id>` (the agent's stays `<us>_<id>`; a
+two-part cursor on a person's list reads as past their pins). With no
+change between pages every thread is on exactly one page. A pin added
+between pages to a thread already shown puts it behind the cursor (never
+shown twice); one added to a thread not yet shown puts it behind the
+cursor too, and the reader's pages learn it from the live `pinned` line
+(the list inserts it at the top, or asks the first page again). A pin
+taken off between pages can show its thread again on a later page; the
+client keeps one row a thread. The waiting cards stay one block on the
+first page only. More than a page of pins: the waiting block comes after
+the pins on the first page.
+
+Said live only to the reader's own lobby channels (`pinned`, `{thread_id,
+pinned}`, as `read`): nobody else hears it, and no unread count or bell
+changes.
 
 **Archived threads.** Archiving (the thread's maker or an owner) takes a
 thread out of everyone's list; un-archiving (the same people) puts it
@@ -640,16 +678,17 @@ People, under `path` (default `/papi/workshop`); every answer is
 
 | | |
 |---|---|
-| `GET /?before=` | `{role, me, shortcuts, threads, more, people}`: a page of 30 threads not archived, newest activity first; `more` is the next page's cursor (`<us>_<id>`) or null; `people` the role-holders a message may tag (`[{id, name}]`). Each thread `{id, title, archived, last_message_ms, last_message_id, unread, status, needs_you, pending_card, preview, messages, releases, participants}` ("The list"); `preview` is `{agent, author_id, name, text, images, card}` |
+| `GET /?before=` | `{role, me, shortcuts, threads, more, people}`: a page of 30 threads not archived, newest activity first; `more` is the next page's cursor (`<pinned>_<us>_<id>`; "The list", Pins) or null; `people` the role-holders a message may tag (`[{id, name}]`). Each thread `{id, title, archived, last_message_ms, last_message_id, unread, status, needs_you, pending_card, preview, messages, releases, participants, pinned}` ("The list"); `preview` is `{agent, author_id, name, text, images, card}` |
 | `GET /?archived=all&before=` | the same shape (`archived: "all"`): open and archived together, an owner's pins first |
 | `GET /?archived=1&before=` | the same shape (`archived: true`), archived only, no pins |
 | `POST /threads` | a new thread and its first message (`text`, `title?`, `client_ref?`, plus `images[]` as multipart; words alone as JSON): `{message, thread}` |
-| `GET /threads/:id?before=` | `{role, me, thread, shortcuts, messages, more, people, reactions}`: fifty a page, oldest first; `more` a boolean; `people` as the list's; `reactions` the set (`[{reaction, glyph, label}]`) |
+| `GET /threads/:id?before=` | `{role, me, thread, shortcuts, messages, more, people, reactions, pinned}` (`pinned`: the reader's own pin): fifty a page, oldest first; `more` a boolean; `people` as the list's; `reactions` the set (`[{reaction, glyph, label}]`) |
 | `POST /threads/:id/messages` | a message (as above) |
 | `POST /threads/:id/title` | `{title}`: `{thread}` (the maker or an owner); the thread is named by a person from then on ("Thread names") |
 | `POST /threads/:id/archive` | `{}` (the maker or an owner) |
 | `POST /threads/:id/unarchive` | `{thread}` (the maker or an owner) |
 | `POST /threads/:id/read` | `{message_id}`: the reader's mark moves forward |
+| `POST /threads/:id/pin`, `POST /threads/:id/unpin` | `{}`: the reader's own pin on or off, idempotent; any role-holder; one act; a thread that is not there 404. `{thread_id, pinned}` ("The list", Pins) |
 | `POST /messages/:id/answer` | `{answer: approve\|decline}`: an owner only (any owner); once, whoever answers (409 after, for every owner); a withdrawn card is 409 "That card was withdrawn." `{card}` |
 | `POST /messages/:id/react` | `{reaction}`: the reader's reaction of that kind on a text or a card, on, or off when it is there (any role-holder); a kind outside the set is 422; any other message, or none, 404. One act. `{message_id, reactions}` |
 | `GET /files/:id` | an image |

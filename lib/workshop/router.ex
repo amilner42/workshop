@@ -123,6 +123,8 @@ defmodule Workshop.Router do
         post "/threads/:id/archive", Workshop.Web.PeopleController, :archive
         post "/threads/:id/unarchive", Workshop.Web.PeopleController, :unarchive
         post "/threads/:id/read", Workshop.Web.PeopleController, :read
+        post "/threads/:id/pin", Workshop.Web.PeopleController, :pin
+        post "/threads/:id/unpin", Workshop.Web.PeopleController, :unpin
         post "/messages/:id/answer", Workshop.Web.PeopleController, :answer
         post "/messages/:id/react", Workshop.Web.PeopleController, :react
         get "/files/:id", Workshop.Web.PeopleController, :file

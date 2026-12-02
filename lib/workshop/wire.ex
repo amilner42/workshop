@@ -137,9 +137,13 @@ defmodule Workshop.Wire do
           {"needs_you", needs_you? and listed.pending},
           {"pending_card", facts? and listed.pending},
           {"preview", preview && preview_json(preview)}
-        ] ++ facts
+        ] ++ facts ++ pinned_json(Map.get(listed, :pinned))
     )
   end
+
+  # The reader's own pin, on people's list only (the agent's has none).
+  defp pinned_json(nil), do: []
+  defp pinned_json(pinned), do: [{"pinned", pinned}]
 
   @doc "`{agent, author_id, name, text, images, card}`: `card` is the card's state for a card or an answer."
   def preview_json(p) do

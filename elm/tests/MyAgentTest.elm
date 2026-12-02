@@ -31,7 +31,7 @@ bo =
 
 thread : Maybe W.ThreadAgent -> Maybe W.ThreadAgent -> W.Thread
 thread agent starter =
-    { id = 7, title = "Louder", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = agent, startedBy = Just "bo", starterAgent = starter, messages = 0, releases = 0, participants = [] }
+    { id = 7, title = "Louder", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = agent, startedBy = Just "bo", starterAgent = starter, messages = 0, releases = 0, participants = [], pinned = False }
 
 
 opened : String -> String -> W.Thread -> List Message -> Page.Model

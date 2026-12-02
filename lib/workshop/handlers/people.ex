@@ -8,6 +8,7 @@ defmodule Workshop.Handlers.People do
       GET    /threads/:id?before=    a thread, its messages paged back
       POST   /threads/:id/messages   a message (text, images)
       POST   /threads/:id/title      {title}
+      POST   /threads/:id/pin, /unpin  the reader's own pin
       POST   /threads/:id/archive
       POST   /threads/:id/unarchive
       POST   /threads/:id/read       {message_id}
@@ -75,36 +76,82 @@ defmodule Workshop.Handlers.People do
     pinned_page(reader, pin?, before, &@store.threads(&1, &2, &3, opts))
   end
 
-  defp pinned_page(reader, pin?, before, fetch) do
-    pinned = if pin?, do: @store.pending_threads(reader), else: []
+  # The first page: the reader's own pins first (docs/workshop.md, "Pins":
+  # within them, the ones whose card waits for an owner lead, then the
+  # rest by activity), then the other threads whose card waits for an
+  # owner (`pin?`), then the rest. The waiting cards are one block on the
+  # first page only and never on a keyset page; a pin counts only inside
+  # the list's filter (`archived?`: archived threads are in this view).
+  defp pinned_page(reader, pin?, before, fetch, archived? \\ false) do
+    waiting = if pin?, do: @store.pending_threads(reader), else: []
     page = fetch.(reader, before, list_page_size() + 1)
     more? = length(page) > list_page_size()
     page = Enum.take(page, list_page_size())
     next = next_cursor(more?, page)
-    pinned_ids = Enum.map(pinned, & &1.thread.id)
-    rest = Enum.reject(page, &(&1.thread.id in pinned_ids))
-    shown = if before == nil, do: pinned ++ rest, else: rest
+    waiting_ids = Enum.map(waiting, & &1.thread.id)
+    rest = Enum.reject(page, &(&1.thread.id in waiting_ids))
+
+    shown =
+      if before == nil do
+        {mine, others} =
+          Enum.split_with(
+            waiting,
+            &(&1[:pinned] == true and (archived? or not &1.thread.archived))
+          )
+
+        {pins, unpinned} = Enum.split_with(rest, &(&1[:pinned] == true))
+        mine ++ pins ++ Enum.map(others, &unpinned_here/1) ++ unpinned
+      else
+        rest
+      end
+
     {shown, next}
   end
 
+  # A waiting card's thread pinned but outside the filter (archived, while
+  # archived threads are not shown) does not wear its pin here.
+  defp unpinned_here(%{pinned: true} = listed), do: %{listed | pinned: false}
+  defp unpinned_here(listed), do: listed
+
   defp next_cursor(true, [_ | _] = page) do
     last = List.last(page)
-    {last.order_us, last.thread.id}
+
+    case last[:pinned] do
+      nil -> {last.order_us, last.thread.id}
+      pinned -> {if(pinned, do: 1, else: 0), last.order_us, last.thread.id}
+    end
   end
 
   defp next_cursor(_, _), do: nil
 
-  @doc "A page cursor on the wire: `<order_us>_<id>`."
+  @doc """
+  A page cursor on the wire: `<order_us>_<id>` (the agent's), or
+  `<pinned 0|1>_<order_us>_<id>` (a person's, whose pins lead).
+  """
   def cursor_to_string({us, id}), do: "#{us}_#{id}"
+  def cursor_to_string({p, us, id}), do: "#{p}_#{us}_#{id}"
 
   @doc "A cursor from the wire; anything else is the first page (nil)."
   def parse_cursor(raw) when is_binary(raw) do
-    with [us, id] <- Workshop.Text.split(raw, "_"),
-         {:ok, us} <- Rules.parse_bounded(us),
-         {:ok, id} when id > 0 <- Rules.parse_bounded(id) do
-      {us, id}
-    else
-      _ -> nil
+    case Workshop.Text.split(raw, "_") do
+      [us, id] ->
+        with {:ok, us} <- Rules.parse_bounded(us),
+             {:ok, id} when id > 0 <- Rules.parse_bounded(id) do
+          {us, id}
+        else
+          _ -> nil
+        end
+
+      [p, us, id] when p in ["0", "1"] ->
+        with {:ok, us} <- Rules.parse_bounded(us),
+             {:ok, id} when id > 0 <- Rules.parse_bounded(id) do
+          {String.to_integer(p), us, id}
+        else
+          _ -> nil
+        end
+
+      _ ->
+        nil
     end
   end
 
@@ -174,9 +221,13 @@ defmodule Workshop.Handlers.People do
       owner? = role == "owner"
 
       {shown, next} =
-        pinned_page(user_id, owner?, parse_cursor(before), fn r, b, l ->
-          @store.threads(r, b, l, archived: :all)
-        end)
+        pinned_page(
+          user_id,
+          owner?,
+          parse_cursor(before),
+          fn r, b, l -> @store.threads(r, b, l, archived: :all) end,
+          true
+        )
 
       {:ok,
        ok([
@@ -237,7 +288,8 @@ defmodule Workshop.Handlers.People do
          {"messages", Enum.map(page, &Wire.message_json(&1, nil))},
          {"more", more?},
          {"people", people_json()},
-         {"reactions", Wire.reaction_kinds_json()}
+         {"reactions", Wire.reaction_kinds_json()},
+         {"pinned", @store.pinned?(user_id, thread.id)}
        ])}
     end
   end
@@ -512,6 +564,24 @@ defmodule Workshop.Handlers.People do
       )
 
       {:ok, ok([{"thread", Wire.thread_json(thread, 0, now_ms)}])}
+    end
+  end
+
+  @doc """
+  `POST /threads/:id/pin` and `/unpin` (`pin?`): the reader's own pin on a
+  thread, on or off, idempotent (docs/workshop.md, "Pins"). Any
+  role-holder, on any thread they can open; one act of their minute. Said
+  only to the reader's own lobby channels (`pinned`, `{thread_id,
+  pinned}`): nobody else's news, no unread, no bell. `{thread_id, pinned}`.
+  """
+  def pin_json(reader, raw_id, pin?) do
+    with {:ok, {user_id, _}} <- Rules.enter(reader),
+         :ok <- acting(user_id),
+         {:ok, thread} <- find_thread(raw_id) do
+      @store.set_pin(user_id, thread.id, pin?)
+      payload = [{"thread_id", thread.id}, {"pinned", pin?}]
+      @store.announce({:reader, user_id, "pinned", object(payload)})
+      {:ok, ok(payload)}
     end
   end
 

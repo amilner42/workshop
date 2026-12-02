@@ -233,6 +233,21 @@ people (`people` on the list's and a thread's answer) in the order of
 their ids, so up to six never share one and each keeps theirs while the
 roles stay as they are; someone no longer among them, a hash of the id.
 
+### Pins
+
+Each row has the reader's own pin (docs/workshop.md, "The list", Pins): a
+toggle at the end of its first line (`ws-pin-<thread id>`, beside the
+row's link, never inside it; the line keeps its room, so nothing moves),
+quiet until the row is hovered or focused, faint but there on a touch
+screen, and lit while the thread is pinned: the mark that says why it
+leads. The thread's head has the same toggle beside Archive
+(`#ws-head-pin`, its room always kept). Both say "Pin" or "Unpin" in their
+tip and `aria-pressed`, and work from the keyboard. A pin moves the row at
+once (pins first, a waiting card's first among them, then the other
+waiting cards, then the rest, each by activity); the server says it to the
+reader's other tabs (`pinned` on the lobby), which move it too. A refused
+pin asks the list again.
+
 ### Thread references and names
 
 - **The picker.** One picker serves `@` and `#`
@@ -396,7 +411,7 @@ must not declare ports with these names.**
 | `workshopFocus : String -> Cmd msg` | Elm to JS: focus an element by id | `Workshop.Page` |
 | `workshopTyping : () -> Cmd msg` | Elm to JS: the reader is typing in the open thread (`typing` up its channel) | `Workshop.Page` |
 | `workshopViewer : String -> Cmd msg` | Elm to JS: the viewer's history entry, `open`, `close`, `forget` | `Workshop.Page` |
-| `workshopIn : (Value -> msg) -> Sub msg` | JS to Elm: `{type, payload}` for channel events (`reactions` and `typing` among them), `joined`, `scrolled`, `pasted`, `viewer-back`, `connection`, `react-who` (a long press on a reaction chip, or null) | `Workshop.Page` |
+| `workshopIn : (Value -> msg) -> Sub msg` | JS to Elm: `{type, payload}` for channel events (`reactions` and `typing` among them), the lobby's `activity` and the reader's own `pinned`, `joined`, `scrolled`, `pasted`, `viewer-back`, `connection`, `react-who` (a long press on a reaction chip, or null) | `Workshop.Page` |
 | `workshopCameraAnswer : (Value -> msg) -> Sub msg` | JS to Elm: the clipboard read's answer | `Workshop.Camera` |
 | `workshopBell : Bool -> Cmd msg` | Elm to JS: the bell listens to the lobby (`True`) or stops | `Workshop.Bell` |
 | `workshopCopy : String -> Cmd msg` | Elm to JS: put the panel's token on the clipboard, on the reader's tap | `Workshop.AgentPanel` |
@@ -548,7 +563,7 @@ The JS finds the page by these ids and classes, which the Elm draws:
 (the page), `#nav-camera` (the camera), `ws-thumb-<id>` (a thumbnail, for
 focus), and `<workshop-zoom>` (the viewer's stage). The page also draws
 `#ws-typing`, `#ws-aside-warn`, `#ws-mentions` (inside `.ws-input-box`),
-`#ws-rename-open`, `#ws-who`, `#ws-react-pick`,
+`#ws-rename-open`, `#ws-who`, `#ws-head-pin`, `ws-pin-<thread id>`, `#ws-react-pick`,
 `ws-react-<message id>` (a message's reaction control), `#ws-head-agent`
 (who is listening), `#ws-move` (move the thread), `#ws-agent-open`,
 `#ws-agent-panel` and the `#ws-agent-*`, `#ws-route-*` and `#ws-req-*`
@@ -567,6 +582,7 @@ request with `x-csrf-token`:
 | `GET threads/:id?before=` | a thread |
 | `POST threads`, `POST threads/:id/messages` | a message: JSON `{text, client_ref}`, or multipart (`text`, `client_ref`, `images[]`) when it carries images |
 | `POST threads/:id/read`, `/title`, `/archive`, `/unarchive` | |
+| `POST threads/:id/pin`, `/unpin` | the reader's own pin |
 | `POST messages/:id/answer` | `{answer: approve \| decline}` (any owner; the first answer stands) |
 | `POST messages/:id/react` | `{reaction}`: the reader's reaction on or off |
 | `GET releases?before=` | the releases |
@@ -574,7 +590,7 @@ request with `x-csrf-token`:
 | `POST bell/read` | `{items: [{kind, subject, at_ms}]}`: what the bell's panel showed, read |
 
 The socket joins `workshop:lobby` (`activity`, and the reader's own
-`read`) and `workshop:<id>` (`message`, `card`, `status`, `thread`,
+`read`, `note` and `pinned`) and `workshop:<id>` (`message`, `card`, `status`, `thread`,
 `reactions`, `typing`), and sends `typing` up the thread's channel. Images are fetched by the `url`
 each message carries.
 

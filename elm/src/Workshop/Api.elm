@@ -30,6 +30,7 @@ module Workshop.Api exposing
     , markRead
     , messageDecoder
     , moveThread
+    , pin
     , post
     , postEncoding
     , postJson
@@ -92,6 +93,10 @@ type alias Thread =
     , messages : Int
     , releases : Int
     , participants : List Named
+
+    -- The reader pinned it for themselves (people's list, and a thread's
+    -- answer); nobody else's
+    , pinned : Bool
     }
 
 
@@ -299,6 +304,7 @@ threadDecoder =
                                 (D.oneOf [ D.field "messages" D.int, D.succeed 0 ])
                                 (D.oneOf [ D.field "releases" D.int, D.succeed 0 ])
                                 (D.oneOf [ D.field "participants" (D.list personDecoder), D.succeed [] ])
+                                |> D.andThen (\withFacts -> D.map withFacts (D.oneOf [ D.field "pinned" D.bool, D.succeed False ]))
                         )
             )
 
@@ -502,7 +508,11 @@ fetchThread config id before toMsg =
         (D.map6 ThreadPage
             (D.field "role" D.string)
             (D.field "me" D.string)
-            (D.field "thread" threadDecoder)
+            -- The reader's own pin rides beside the thread, not in it.
+            (D.map2 (\t p -> { t | pinned = p })
+                (D.field "thread" threadDecoder)
+                (D.oneOf [ D.field "pinned" D.bool, D.succeed False ])
+            )
             shortcutsDecoder
             (D.field "messages" (D.list messageDecoder))
             (D.oneOf [ D.field "more" D.bool, D.succeed False ])
@@ -590,6 +600,26 @@ rename config thread title toMsg =
         (config.apiBase ++ "/threads/" ++ String.fromInt thread ++ "/title")
         (E.object [ ( "title", E.string title ) ])
         (D.field "thread" threadDecoder)
+        toMsg
+
+
+{-| The reader's own pin on a thread, on or off.
+-}
+pin : Config -> Int -> Bool -> (Result Api.Error () -> msg) -> Cmd msg
+pin config thread on toMsg =
+    Api.post config
+        (config.apiBase
+            ++ "/threads/"
+            ++ String.fromInt thread
+            ++ (if on then
+                    "/pin"
+
+                else
+                    "/unpin"
+               )
+        )
+        (E.object [])
+        (D.succeed ())
         toMsg
 
 
