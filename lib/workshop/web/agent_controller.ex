@@ -77,6 +77,9 @@ defmodule Workshop.Web.AgentController do
   def thread(conn, %{"id" => id} = params),
     do: reply(conn, Agent.thread_json(id, opt_string(params["before"]), now()))
 
+  @doc "The thread's default name, until a person names it."
+  def rename(conn, %{"id" => id}), do: reply(conn, Agent.rename_json(id, conn.body_params, now()))
+
   @doc "A card's facts by its id: the only approval there is."
   def card(conn, %{"id" => id}), do: reply(conn, Agent.card_json(id))
 

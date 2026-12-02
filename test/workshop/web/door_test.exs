@@ -21,7 +21,8 @@ defmodule Workshop.Web.DoorTest do
         {:post, "/papi/workshop/bell/read"},
         {:post, "/papi/workshop/messages/1/react"},
         {:get, "/papi/workshop/agent/inbox"},
-        {:post, "/papi/workshop/agent/messages"}
+        {:post, "/papi/workshop/agent/messages"},
+        {:post, "/papi/workshop/agent/threads/1/title"}
       ] do
     test "#{method} #{path} for a stranger answers as an unknown address" do
       unknown = fn conn ->

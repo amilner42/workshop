@@ -106,6 +106,7 @@ suite =
                             , aside = False
                             , tags = []
                             , reactions = []
+                            , refs = []
                             }
 
                         thread =

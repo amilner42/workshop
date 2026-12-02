@@ -96,7 +96,7 @@ defmodule Workshop.MigrationTest do
 
     # Running it again is nothing.
     Repo.put_dynamic_repo(pid)
-    assert Workshop.Migration.current_version() == 3
+    assert Workshop.Migration.current_version() == 4
 
     run(pid, [{1, Workshop.UsersMigration}, {2, Workshop.LibraryMigration}], :down, to: 2)
 
@@ -249,5 +249,30 @@ defmodule Workshop.MigrationTest do
     run(db, [{2, Workshop.LibraryMigrationV3}], :down, to: 2)
     assert version(db) == [["2"]]
     assert shape(db) == v2
+  end
+
+  test "v4 adds whether a person named a thread over v3, and its down takes exactly it away" do
+    db = fresh("workshop_test_migration_v4")
+
+    run(
+      db,
+      [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigrationV3}],
+      :up
+    )
+
+    v3 = shape(db)
+    run(db, [{2, Workshop.LibraryMigrationV4}], :up)
+    assert version(db) == [["4"]]
+
+    assert [["named", "boolean", "NO", "false"]] =
+             q(db, """
+             SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
+              WHERE table_name = 'workshop_threads' AND column_name = 'named'
+             """)
+
+    run(db, [{2, Workshop.LibraryMigrationV4}], :up)
+    run(db, [{2, Workshop.LibraryMigrationV4}], :down, to: 2)
+    assert version(db) == [["3"]]
+    assert shape(db) == v3
   end
 end

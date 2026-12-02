@@ -164,7 +164,9 @@ defmodule Workshop.Wire do
   broadcast of it), so its tab swaps the pending one for the real.
   `aside` (it tags someone: never the agent's), `tags` (`[{id, name,
   written}]`: whom, their name now, and the tag as written) and
-  `reactions` are people's alone.
+  `reactions` are people's alone. `refs` (`[{id, title}]`) are the
+  threads its words reference (`#12`) that exist, each titled as it is
+  now (docs/workshop.md, "Thread references").
   """
   def message_json(message, client_ref) do
     base = Workshop.Config.path() <> "/files/"
@@ -188,7 +190,9 @@ defmodule Workshop.Wire do
          Map.get(message, :tags, []),
          &object([{"id", &1.user_id}, {"name", &1.name}, {"written", &1.written}])
        )},
-      {"reactions", reactions_json(Map.get(message, :reactions, []))}
+      {"reactions", reactions_json(Map.get(message, :reactions, []))},
+      {"refs",
+       Enum.map(Map.get(message, :refs, []), &object([{"id", &1.id}, {"title", &1.title}]))}
     ])
   end
 

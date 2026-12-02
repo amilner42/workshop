@@ -66,6 +66,7 @@ defmodule Workshop.Router do
         put "/status", Workshop.Web.AgentController, :status
         get "/threads", Workshop.Web.AgentController, :threads
         get "/threads/:id", Workshop.Web.AgentController, :thread
+        post "/threads/:id/title", Workshop.Web.AgentController, :rename
         get "/files/:id", Workshop.Web.AgentController, :file
         get "/approvals/:id", Workshop.Web.AgentController, :card
         post "/approvals/:id/spend", Workshop.Web.AgentController, :spend

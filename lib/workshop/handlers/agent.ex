@@ -8,6 +8,7 @@ defmodule Workshop.Handlers.Agent do
       POST messages                {thread_id | title, text, replies?, kind?} (+ up to 10 images)
       POST approvals               {thread_id, title, body, ref} (+ up to 10 images)
       PUT  status                  {thread_id, state, text}
+      POST threads/:id/title       {title}: the thread's default name, until a person names it
       GET  threads?before=         a page: cards waiting for an owner first, then newest activity
       GET  threads/:id?before=     a thread's messages, paged back
       GET  files/:id               an image
@@ -150,7 +151,11 @@ defmodule Workshop.Handlers.Agent do
   # (else from the words), made by nobody (the agent).
   defp target(nil, title, text) do
     {:ok,
-     @store.create_thread((title && Rules.check_title(title)) || Rules.title_from(text), nil)}
+     @store.create_thread(
+       (title && Rules.check_title(title)) || Rules.title_from(text),
+       nil,
+       false
+     )}
   end
 
   defp target(id, _title, _text), do: find_thread(id)
@@ -404,6 +409,45 @@ defmodule Workshop.Handlers.Agent do
       {:ok, ok([{"status", said}])}
     end
   end
+
+  @doc """
+  `POST threads/:id/title {title}`: the agent names a thread
+  (docs/workshop.md, "Thread names"), with a title's own rules
+  (`Workshop.Rules.check_title/1`). Only while no person has named it: a
+  thread a person named (a title they typed, or a rename) is 409
+  `named`, and keeps its name. Announced as any rename (the thread's
+  `thread` event, the lobby's `thread` line); it is not a message, so it
+  moves no unread count, no bell and no activity. `{thread}`.
+  """
+  def rename_json(raw_id, body, now_ms) do
+    with {:ok, thread} <- find_thread(parse_int(raw_id, 0)),
+         {:ok, title} <- title_field(body),
+         title when is_binary(title) <-
+           Rules.check_title(title) || {:error, invalid("Give it a name.")},
+         :ok <- agent_rename(thread.id, title) do
+      thread = %{thread | title: title}
+      @store.announce({:thread, thread.id, "thread", Wire.thread_json(thread, 0, now_ms)})
+
+      @store.announce(
+        {:lobby, object([{"thread_id", thread.id}, {"title", title}, {"kind", "thread"}])}
+      )
+
+      {:ok, ok([{"thread", Wire.thread_json(thread, 0, now_ms)}])}
+    end
+  end
+
+  defp title_field(%{"title" => title}) when is_binary(title), do: {:ok, title}
+  defp title_field(_), do: {:error, invalid("That is not a request.")}
+
+  defp agent_rename(id, title) do
+    case @store.agent_rename_thread(id, title) do
+      :ok -> :ok
+      :named -> {:error, {:conflict, "named", named_message()}}
+    end
+  end
+
+  @doc "The agent's rename of a thread a person named."
+  def named_message, do: "A person named this thread."
 
   defp decode_status(%{"thread_id" => id, "state" => state} = body)
        when is_integer(id) and is_binary(state) do
