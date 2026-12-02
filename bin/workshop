@@ -15,6 +15,8 @@
 #                                         24 MB together); the words may be left out when
 #                                         there is an image
 #   bin/workshop status --thread ID --state building --text "the level sheet"
+#   bin/workshop status --thread ID --state queued --text "behind the login work"
+#   bin/workshop status --thread ID --clear   (the same as --state idle)
 #   bin/workshop approval --thread ID --title "Ship <sha>" --body "..." --ref deploy-<sha> [--image path]...
 #                                         prints the new card's message id, alone
 #   bin/workshop approved --card ID --ref REF
@@ -76,7 +78,7 @@ ENV_FILE="$CONFIG_DIR/workshop.env"
 CURSOR_FILE="$CONFIG_DIR/workshop.cursor"
 
 die() { echo "workshop: $2" >&2; exit "$1"; }
-usage() { sed -n '2,70p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,72p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 PREFIX="${WORKSHOP_ENV_PREFIX:-}"
 [[ "$PREFIX" =~ ^[A-Za-z0-9_]*$ ]] || die 2 "WORKSHOP_ENV_PREFIX is letters, digits and _ only"
@@ -454,7 +456,8 @@ case "$cmd" in
   status)
     thread="" state="" text=""
     while (($#)); do case "$1" in
-      --thread) thread="$2"; shift 2 ;; --state) state="$2"; shift 2 ;; --text) text="$2"; shift 2 ;; *) usage ;;
+      --thread) thread="$2"; shift 2 ;; --state) state="$2"; shift 2 ;; --text) text="$2"; shift 2 ;;
+      --clear) state="idle"; shift ;; *) usage ;;
     esac; done
     [[ -n "$thread" && -n "$state" ]] || usage
     tmp="$(mktemp)"; json_build thread_id n "$thread" state s "$state" text s "$text" >"$tmp"

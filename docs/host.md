@@ -194,6 +194,7 @@ migration calling `up(version: N)`.
 | 1 | `users.workshop_role` (its check, and a unique partial index `users_one_workshop_owner`: one owner at most), the Workshop's tables |
 | 2 | any number of owners: drops `users_one_workshop_owner` where it exists. `down(version: 2)` makes it again only while at most one account is an owner, and otherwise raises with a sentence saying so and changes nothing |
 | 3 | people to people: `workshop_messages.aside` (boolean, not null, default false, with a check: a person's text only), `workshop_tags` and `workshop_reactions` (docs/workshop.md, "The rows"). `down(version: 3)` drops the two tables and the column |
+| 5 | reaction notes: `workshop_reads.reactions_seen_at` (timestamp, not null, its default the moment of the migration, so every reaction before it counts as seen; docs/workshop.md, "The bell"). `down(version: 5)` drops the column |
 | 4 | thread names: `workshop_threads.named` (boolean, not null, default false: a person has named the thread; docs/workshop.md, "Thread names"). `down(version: 4)` drops the column |
 | 5 | agents: `workshop_agents`, `workshop_threads.agent_id`, `workshop_messages.agent_id` and `handover_ref` (all nullable), a handover among an agent's kinds (v1's author check replaced by the same rule plus `handover`, a relaxation) and two checks of its own (docs/workshop.md, "The rows"). `down(version: 5)` drops the checks, the handovers, the columns and the table, and puts v1's author check back |
 

@@ -47,6 +47,13 @@
   --success-fg: #1f7a45;
   --success-soft: #e4f4e9;
   --info-soft: #e6f3ff;
+  --person-0: #f27ba1;
+  --person-1: #62c370;
+  --person-2: #b79cff;
+  --person-3: #f7a877;
+  --person-4: #6ec1ff;
+  --person-5: #7fd3db;
+  --fg-on-person: #23243a;
   --skeleton: rgba(35, 36, 58, 0.07);
   --code-bg: #eaedf1;
   --code-fg: #23243a;
@@ -87,6 +94,13 @@
     --success-fg: light-dark(#1f7a45, #7ad9a2);
     --success-soft: light-dark(#e4f4e9, rgba(122, 217, 162, 0.12));
     --info-soft: light-dark(#e6f3ff, rgba(143, 176, 255, 0.12));
+    --person-0: light-dark(#f27ba1, #f27ba1);
+    --person-1: light-dark(#62c370, #62c370);
+    --person-2: light-dark(#b79cff, #b79cff);
+    --person-3: light-dark(#f7a877, #f7a877);
+    --person-4: light-dark(#6ec1ff, #6ec1ff);
+    --person-5: light-dark(#7fd3db, #7fd3db);
+    --fg-on-person: light-dark(#23243a, #23243a);
     --skeleton: light-dark(rgba(35, 36, 58, 0.07), rgba(188, 194, 216, 0.08));
     --code-bg: light-dark(#eaedf1, #10152a);
     --code-fg: light-dark(#23243a, #b4bacf);

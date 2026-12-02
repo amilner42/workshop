@@ -28,7 +28,7 @@ bo =
 
 thread : Maybe W.ThreadAgent -> W.Thread
 thread agent =
-    { id = 7, title = "Bigger levels", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = agent }
+    { id = 7, title = "Bigger levels", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = agent, messages = 0, releases = 0, participants = [] }
 
 
 message : Int -> Author -> String -> Message
@@ -189,8 +189,8 @@ suite =
                             Just { id = 3, name = "Bo's agent" }
                     in
                     Expect.all
-                        [ \_ -> withStatus bosThread bosThread |> Query.has [ text "Bo's agent: Building" ]
-                        , \_ -> withStatus bosThread Nothing |> Query.has [ text "Agent: Building" ]
+                        [ \_ -> withStatus bosThread bosThread |> Query.has [ text "Bo's agent: Working" ]
+                        , \_ -> withStatus bosThread Nothing |> Query.has [ text "Agent: Working" ]
                         , \_ -> withStatus Nothing Nothing |> Query.hasNot [ text "Agent:" ]
                         ]
                         ()

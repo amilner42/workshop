@@ -727,6 +727,33 @@ defmodule Workshop.Web.AgentsTest do
     end
   end
 
+  describe "work in hand keeps the status's rules" do
+    test "a builder queues and clears only in its own thread, and its queued is its" do
+      member = account("member")
+      owner = account("owner")
+      b = mint(member, "Bo")
+      tb = people_post(member, "/threads", %{"text" => "Bigger"})["thread"]["id"]
+      td = people_post(owner, "/threads", %{"text" => "Menu"})["thread"]["id"]
+
+      set = fn thread, state ->
+        put(agent(guest(), b.token), "/papi/workshop/agent/status", %{
+          "thread_id" => thread,
+          "state" => state,
+          "text" => "behind the menu"
+        })
+      end
+
+      said = json_response(set.(tb, "queued"), 200)["status"]
+      assert said["state"] == "queued"
+      assert said["expires_at_ms"] == nil
+      assert said["agent"] == %{"id" => b.id, "name" => "Bo's agent"}
+
+      assert set.(td, "queued").status == 403
+      assert set.(td, "idle").status == 403
+      assert json_response(set.(tb, "idle"), 200)["status"] == nil
+    end
+  end
+
   describe "minting and revoking" do
     test "a dry run writes nothing; the write shows the token once and keeps only its hash" do
       member = account("member")

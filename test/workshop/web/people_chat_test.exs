@@ -510,7 +510,7 @@ defmodule Workshop.Web.PeopleChatTest do
       assert react(owner, status["message"]["id"], "up") |> json_response(404)
     end
 
-    test "live for everyone with the thread open; never the agent's, the bell's or an unread count" do
+    test "live for everyone with the thread open; never the agent's, the reactor's bell or an unread count" do
       owner = named("owner", unique("Own"))
       member = named("member", unique("Mem"))
       thread = new_thread(owner, "Live")["thread"]["id"]
@@ -522,7 +522,7 @@ defmodule Workshop.Web.PeopleChatTest do
         |> socket("u", %{user_id: member.id})
         |> subscribe_and_join(Workshop.Channel, "workshop:#{thread}")
 
-      bell = Workshop.Bell.unread(owner.id)
+      bell = Workshop.Bell.unread(member.id)
       list = owner |> signed_in() |> get("/papi/workshop") |> json_response(200)
       unread = Enum.find(list["threads"], &(&1["id"] == thread))["unread"]
       Phoenix.PubSub.subscribe(Workshop.TestPubSub, "workshop_inbox")
@@ -533,7 +533,8 @@ defmodule Workshop.Web.PeopleChatTest do
       assert id == m["id"]
       refute_received :workshop_inbox
 
-      assert Workshop.Bell.unread(owner.id) == bell
+      # The reactor's bell is quiet (the author's note: reaction_notes_test).
+      assert Workshop.Bell.unread(member.id) == bell
       list = owner |> signed_in() |> get("/papi/workshop") |> json_response(200)
       assert Enum.find(list["threads"], &(&1["id"] == thread))["unread"] == unread
 

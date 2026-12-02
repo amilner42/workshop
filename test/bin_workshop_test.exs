@@ -416,6 +416,13 @@ defmodule Workshop.BinWorkshopTest do
       {out, 0} = live(c, ["thread", "#{thread}"])
       assert Jason.decode!(out)["thread"]["title"] == "Uploads"
 
+      {out, 0} =
+        live(c, ["status", "--thread", "#{thread}", "--state", "queued", "--text", "behind x"])
+
+      assert Jason.decode!(out)["status"]["state"] == "queued"
+      {out, 0} = live(c, ["status", "--thread", "#{thread}", "--clear"])
+      assert Jason.decode!(out)["status"] == nil
+
       assert {_, 4} = live(c, ["rename", "--thread", "999999", "--title", "nothing-there"])
       assert {_, 2} = live(c, ["rename", "--thread", "#{thread}"])
     end

@@ -211,10 +211,25 @@ type alias Model =
     , mentionAt : Int
     , mentionShut : Bool
 
+    -- Who reacted, held open by a long press on a reaction chip (a touch
+    -- screen; `workshop.js`): the chip and where it is on screen
+    , who : Maybe Who
+
     -- The `#` picker's threads beyond the list's (the open and archived
     -- ones together, asked once, the first time `#` is typed)
     , refThreads : List Thread
     , refAsked : Bool
+    }
+
+
+type alias Who =
+    { messageId : Int
+    , reaction : String
+    , x : Float
+    , right : Float
+    , top : Float
+    , bottom : Float
+    , vw : Float
     }
 
 
@@ -301,6 +316,7 @@ init config at =
             , mentionShut = False
             , refThreads = []
             , refAsked = False
+            , who = Nothing
             }
     in
     ( model
@@ -366,6 +382,7 @@ open at model =
                     , viewer = Nothing
                     , typing = []
                     , reacting = Nothing
+                    , who = Nothing
                     , pending = List.filter .failed model.pending
 
                     -- a camera's new thread left for another one is thrown
@@ -1091,7 +1108,7 @@ updatePage msg model =
                 closeViewer True model
 
             else
-                ( { model | renaming = Nothing, reacting = Nothing }, Cmd.none, NoOut )
+                ( { model | renaming = Nothing, reacting = Nothing, who = Nothing }, Cmd.none, NoOut )
 
         Jump ->
             ( { model | below = 0, atBottom = True }, Cmd.batch [ workshopScroll "smooth", markNewest model ], NoOut )
@@ -1556,6 +1573,9 @@ upsertThread thread threads =
         ({ thread
             | unread = Maybe.map .unread old |> Maybe.withDefault 0
             , needsYou = Maybe.map .needsYou old |> Maybe.withDefault False
+            , messages = Maybe.map .messages old |> Maybe.withDefault thread.messages
+            , releases = Maybe.map .releases old |> Maybe.withDefault thread.releases
+            , participants = Maybe.map .participants old |> Maybe.withDefault thread.participants
             , preview =
                 case thread.preview of
                     Just p ->
@@ -1813,8 +1833,33 @@ incoming value model =
 
         Ok ( "activity", payload ) ->
             if D.decodeValue (D.field "kind" D.string) payload == Ok "release" then
-                -- The agent wrote a deploy up: the tag and the releases again.
-                ( model, R.fetch model.config Nothing GotReleases, NoOut )
+                -- The agent wrote a deploy up: the tag and the releases
+                -- again, and the list (its rows count the releases).
+                ( model, Cmd.batch [ R.fetch model.config Nothing GotReleases, fetchList model Nothing ], NoOut )
+
+            else if D.decodeValue (D.field "kind" D.string) payload == Ok "status" then
+                -- The agent's status on a thread the list holds: its row
+                -- shows it (working, queued) without the thread open.
+                case D.decodeValue W.statusEventDecoder payload of
+                    Ok e ->
+                        ( { model
+                            | threads =
+                                List.map
+                                    (\t ->
+                                        if t.id == e.threadId then
+                                            { t | status = e.status }
+
+                                        else
+                                            t
+                                    )
+                                    model.threads
+                          }
+                        , Cmd.none
+                        , NoOut
+                        )
+
+                    Err _ ->
+                        ( model, Cmd.none, NoOut )
 
             else
                 activityLine payload model
@@ -1837,6 +1882,30 @@ incoming value model =
             -- The browser's Back closed the viewer (its history entry is
             -- spent already: nothing to go back over).
             closeViewer False model
+
+        -- A long press on a reaction chip (or null: a press elsewhere
+        -- put the list away).
+        Ok ( "react-who", payload ) ->
+            ( { model
+                | who =
+                    D.decodeValue
+                        (D.nullable
+                            (D.map7 Who
+                                (D.field "message_id" D.int)
+                                (D.field "reaction" D.string)
+                                (D.field "x" D.float)
+                                (D.field "right" D.float)
+                                (D.field "top" D.float)
+                                (D.field "bottom" D.float)
+                                (D.field "vw" D.float)
+                            )
+                        )
+                        payload
+                        |> Result.withDefault Nothing
+              }
+            , Cmd.none
+            , NoOut
+            )
 
         Ok ( "scrolled", payload ) ->
             case D.decodeValue (D.field "at_bottom" D.bool) payload of
@@ -1878,13 +1947,40 @@ reactionsLanded r model =
 
             else
                 m
+
+        -- On the reader's own words, seen here: their bell's reaction
+        -- note is read (the mark at the newest message, the reactions
+        -- seen now).
+        mine =
+            model.current
+                |> Maybe.map .messages
+                |> Maybe.withDefault []
+                |> List.any
+                    (\m ->
+                        m.id
+                            == r.messageId
+                            && (case m.author of
+                                    Person p ->
+                                        p.id == model.me
+
+                                    Agent _ ->
+                                        False
+                               )
+                    )
     in
     ( { model | current = Maybe.map (\o -> { o | messages = List.map set o.messages }) model.current }
-    , if model.atBottom then
-        workshopScroll "bottom"
+    , Cmd.batch
+        [ if model.atBottom then
+            workshopScroll "bottom"
 
-      else
-        Cmd.none
+          else
+            Cmd.none
+        , if mine then
+            markNewest model
+
+          else
+            Cmd.none
+        ]
     , NoOut
     )
 
@@ -2117,6 +2213,7 @@ activity a model =
             )
 
         "status" ->
+            -- (The row's status: `listStatus`, before this.)
             ( model, Cmd.none, NoOut )
 
         "thread" ->
@@ -2152,6 +2249,23 @@ activity a model =
 
                                                 else
                                                     t.unread
+                                            , messages =
+                                                if kind == "text" then
+                                                    t.messages + 1
+
+                                                else
+                                                    t.messages
+                                            , participants =
+                                                case ( kind, a.authorId, a.preview ) of
+                                                    ( "text", Just author, Just p ) ->
+                                                        if p.agent || List.any (\w -> w.id == author) t.participants then
+                                                            t.participants
+
+                                                        else
+                                                            t.participants ++ [ { id = author, name = p.name } ]
+
+                                                    _ ->
+                                                        t.participants
                                             , lastMessageMs = Maybe.withDefault t.lastMessageMs a.at
                                             , lastMessageId = Maybe.withDefault t.lastMessageId a.messageId
                                             , preview =
@@ -2392,8 +2506,94 @@ view model =
         ]
         [ listView model
         , paneView model
+        , whoView model
         , viewerView model
         ]
+
+
+{-| Who reacted, after a long press on a reaction chip (a touch screen
+has no hover for the chip's tip): the kind, then the names (eight, then
+"+N more"), floating just over the chip (under it near the top of the
+screen), inside the screen. A press anywhere else, or Escape, puts it
+away (`workshop.js`); the press itself never toggled the reaction.
+-}
+whoView : Model -> Html Msg
+whoView model =
+    case model.who of
+        Just w ->
+            let
+                found =
+                    model.current
+                        |> Maybe.map .messages
+                        |> Maybe.withDefault []
+                        |> List.filter (\m -> m.id == w.messageId)
+                        |> List.concatMap .reactions
+                        |> List.filter (\r -> r.reaction == w.reaction)
+                        |> List.head
+
+                label =
+                    model.reactionKinds
+                        |> List.filter (\k -> k.reaction == w.reaction)
+                        |> List.head
+                        |> Maybe.map (\k -> k.glyph ++ " " ++ k.label)
+                        |> Maybe.withDefault w.reaction
+
+                below =
+                    w.top < 140
+            in
+            case found of
+                Just r ->
+                    Html.div
+                        [ class "ws-who"
+                        , id "ws-who"
+                        , classList [ ( "is-below", below ) ]
+                        , A.attribute "role" "status"
+
+                        -- Lined up with the chip: its left edge on the chip's
+                        -- in the screen's left half, its right edge on the
+                        -- chip's in the right half; 8px inside the screen.
+                        , if w.x + w.right < w.vw then
+                            A.style "left" (String.fromFloat (max 8 w.x) ++ "px")
+
+                          else
+                            A.style "right" (String.fromFloat (max 8 (w.vw - w.right)) ++ "px")
+                        , A.style "top"
+                            (String.fromFloat
+                                (if below then
+                                    w.bottom
+
+                                 else
+                                    w.top
+                                )
+                                ++ "px"
+                            )
+                        ]
+                        [ Html.p [ class "ws-who-kind" ] [ Html.text label ]
+                        , Html.ul [ class "ws-who-names" ]
+                            (List.map (\p -> Html.li [] [ Html.text (nameOf model p) ]) (List.take 8 r.by)
+                                ++ (if List.length r.by > 8 then
+                                        [ Html.li [ class "ws-who-more" ] [ Html.text ("+" ++ String.fromInt (List.length r.by - 8) ++ " more") ] ]
+
+                                    else
+                                        []
+                                   )
+                            )
+                        ]
+
+                Nothing ->
+                    Html.text ""
+
+        Nothing ->
+            Html.text ""
+
+
+nameOf : Model -> W.Named -> String
+nameOf model p =
+    if p.id == model.me then
+        "You"
+
+    else
+        p.name
 
 
 {-| The two tabs, Inbox and Releases, head the list's column (on a phone,
@@ -2624,10 +2824,25 @@ threadItem model thread =
                     Html.text ""
                 , case live of
                     Just s ->
-                        statusLine thread.agent s
+                        if workState s then
+                            Html.span [ class "ws-item-preview" ] [ Html.text (previewWords model thread.preview) ]
+
+                        else
+                            statusLine thread.agent s
 
                     Nothing ->
                         Html.span [ class "ws-item-preview" ] [ Html.text (previewWords model thread.preview) ]
+                , case live of
+                    Just s ->
+                        if workState s then
+                            workChip s
+
+                        else
+                            Html.text ""
+
+                    Nothing ->
+                        Html.text ""
+                , facts model.people thread
                 , Html.span [ class "ws-badge", classList [ ( "is-on", thread.unread > 0 ) ] ]
                     [ Html.text
                         (if thread.unread > 9 then
@@ -2642,6 +2857,105 @@ threadItem model thread =
                     ]
                 ]
             ]
+        ]
+
+
+{-| Work the agent has in hand for a thread: `building` (being done now)
+or `queued` (taken on, held behind other work). A row shows it as a small
+mark and one word, keeping the newest message's line; the agent's other
+states take that line as ever.
+-}
+workState : W.Status -> Bool
+workState s =
+    s.state == "building" || s.state == "queued"
+
+
+{-| "Working" with a pulsing dot (still under reduced motion), or
+"Queued" with a pause mark; the agent's words in the tip. A narrow row
+keeps the mark and drops the word.
+-}
+workChip : W.Status -> Html msg
+workChip s =
+    let
+        words =
+            stateWord s.state
+                ++ (if s.text == "" then
+                        ""
+
+                    else
+                        " · " ++ s.text
+                   )
+    in
+    Html.span
+        [ class ("ws-work is-" ++ s.state)
+        , A.attribute "data-tip" words
+        , A.attribute "aria-label" words
+        ]
+        [ if s.state == "queued" then
+            Icon.icon "pause-circle" Icon.S12
+
+          else
+            Html.span [ class "ws-status-dot", A.attribute "aria-hidden" "true" ] []
+        , Html.span [ class "ws-work-word" ] [ Html.text (stateWord s.state) ]
+        ]
+
+
+{-| What happened in a thread, on its second line, quiet: who has
+written (their discs, four at most, then "+N"; the names in the tip),
+how many messages, and how many releases named it (its room kept while
+there are none). Nothing wraps: a narrow list drops the discs (the CSS).
+-}
+facts : List W.Named -> Thread -> Html msg
+facts people thread =
+    let
+        shown =
+            List.take 4 thread.participants
+
+        more =
+            List.length thread.participants - List.length shown
+
+        names =
+            String.join ", " (List.map .name thread.participants)
+
+        count icon n words =
+            Html.span
+                [ class "ws-fact"
+                , classList [ ( "is-none", n == 0 ) ]
+                , A.attribute "data-tip" (String.fromInt n ++ " " ++ words)
+                , A.attribute "aria-label" (String.fromInt n ++ " " ++ words)
+                ]
+                [ Icon.icon icon Icon.S12, Html.span [ class "ws-fact-n" ] [ Html.text (String.fromInt n) ] ]
+    in
+    Html.span [ class "ws-facts" ]
+        [ if shown == [] then
+            Html.text ""
+
+          else
+            Html.span [ class "ws-facts-people", A.attribute "data-tip" names, A.attribute "aria-label" names ]
+                (List.map (personAv people) shown
+                    ++ (if more > 0 then
+                            [ Html.span [ class "ws-facts-more" ] [ Html.text ("+" ++ String.fromInt more) ] ]
+
+                        else
+                            []
+                       )
+                )
+        , count "chat-bubble-left-right"
+            thread.messages
+            (if thread.messages == 1 then
+                "message"
+
+             else
+                "messages"
+            )
+        , count "rocket-launch"
+            thread.releases
+            (if thread.releases == 1 then
+                "release"
+
+             else
+                "releases"
+            )
         ]
 
 
@@ -2672,7 +2986,7 @@ previewWords model preview =
                         p.name |> String.words |> List.head |> Maybe.withDefault p.name
 
                 words =
-                    p.text |> String.words |> String.join " "
+                    Text.oneLine p.text
 
                 said =
                     case p.card of
@@ -2763,7 +3077,10 @@ stateWord state =
             "Thinking"
 
         "building" ->
-            "Building"
+            "Working"
+
+        "queued" ->
+            "Queued"
 
         "gate" ->
             "Gate"
@@ -3025,7 +3342,7 @@ rowView model row =
                         [ Html.span [ class "ws-time" ] [ Html.text (clock model.zone g.at) ] ]
 
                      else
-                        [ avatar g.author
+                        [ avatar model.people g.author
                         ]
                             ++ (case g.author of
                                     -- The AGENT chip comes from the author's
@@ -3057,14 +3374,49 @@ rowView model row =
                 ]
 
 
-avatar : Author -> Html msg
-avatar author =
+avatar : List W.Named -> Author -> Html msg
+avatar people author =
     case author of
         Agent _ ->
             Html.span [ class "ws-av is-agent", A.attribute "aria-hidden" "true" ] [ Icon.icon "sparkles" Icon.S16 ]
 
         Person p ->
-            Html.span [ class "ws-av", A.attribute "aria-hidden" "true" ] [ Html.text (String.left 1 p.name |> String.toUpper) ]
+            personAv people p
+
+
+{-| A person's disc: the first letter of their name now, in their own
+colour, the same everywhere (the thread, the `@` picker, the list): one of
+six, picked by account id (never the name, which changes).
+-}
+personAv : List W.Named -> { a | id : String, name : String } -> Html msg
+personAv people p =
+    Html.span [ class ("ws-av is-person is-hue-" ++ String.fromInt (hue people p.id)), A.attribute "aria-hidden" "true" ]
+        [ Html.text (String.left 1 p.name |> String.toUpper) ]
+
+
+{-| 0 to 5 for an account id: its place among the Workshop's people in
+the order of their ids (so up to six people never share a colour, and
+each keeps theirs while the roles stay as they are), else, for someone
+no longer among them, a hash of the id.
+-}
+hue : List W.Named -> String -> Int
+hue people id =
+    let
+        place =
+            people
+                |> List.map .id
+                |> List.sort
+                |> List.indexedMap Tuple.pair
+                |> List.filter (\( _, i ) -> i == id)
+                |> List.head
+                |> Maybe.map Tuple.first
+    in
+    case place of
+        Just i ->
+            modBy 6 i
+
+        Nothing ->
+            String.foldl (\c acc -> modBy 1000003 (acc * 31 + Char.toCode c)) 7 id |> modBy 6
 
 
 {-| A person's role as they wrote: OWNER or MEMBER (nothing for no role).
@@ -3131,17 +3483,15 @@ reactionsView model m =
                         mine =
                             List.any (\p -> p.id == model.me) r.by
 
+                        -- Eight names, then "+N": a tip stays a few lines.
                         who =
-                            r.by
-                                |> List.map
-                                    (\p ->
-                                        if p.id == model.me then
-                                            "You"
+                            (r.by |> List.take 8 |> List.map (nameOf model) |> String.join ", ")
+                                ++ (if List.length r.by > 8 then
+                                        " +" ++ String.fromInt (List.length r.by - 8)
 
-                                        else
-                                            p.name
-                                    )
-                                |> String.join ", "
+                                    else
+                                        ""
+                                   )
 
                         kind =
                             model.reactionKinds
@@ -3154,6 +3504,7 @@ reactionsView model m =
                         , class "ws-react"
                         , classList [ ( "is-mine", mine ) ]
                         , A.attribute "data-reaction" r.reaction
+                        , A.attribute "data-message" (String.fromInt m.id)
                         , A.attribute "aria-pressed"
                             (if mine then
                                 "true"
@@ -3734,7 +4085,7 @@ mentionView model =
                                 ]
                                 (case c of
                                     ChoosePerson p ->
-                                        [ Html.span [ class "ws-av", A.attribute "aria-hidden" "true" ] [ Html.text (String.left 1 p.name |> String.toUpper) ]
+                                        [ personAv model.people p
                                         , Html.span [ class "ws-mention-name" ] [ Html.text p.name ]
                                         ]
 

@@ -83,6 +83,12 @@ type alias Thread =
     , preview : Maybe Preview
     , archived : Bool
     , agent : Maybe ThreadAgent
+
+    -- People's list only (0, 0, [] elsewhere): the thread's texts and
+    -- cards, the releases that name it, who has written in it
+    , messages : Int
+    , releases : Int
+    , participants : List Named
     }
 
 
@@ -257,7 +263,8 @@ statusDecoder =
     D.map4 Status
         (D.field "state" D.string)
         (D.field "text" D.string)
-        (D.field "expires_at_ms" D.int)
+        -- `queued` does not expire (null): never, as far as a page lives.
+        (D.field "expires_at_ms" (D.oneOf [ D.int, D.null 9007199254740991 ]))
         (D.oneOf [ D.field "agent" (D.nullable threadAgentDecoder), D.succeed Nothing ])
 
 
@@ -277,6 +284,13 @@ threadDecoder =
                     (D.oneOf [ D.field "preview" (D.nullable previewDecoder), D.succeed Nothing ])
                     (D.oneOf [ D.field "archived" D.bool, D.succeed False ])
                     (D.oneOf [ D.field "agent" (D.nullable threadAgentDecoder), D.succeed Nothing ])
+                    |> D.andThen
+                        (\withAgent ->
+                            D.map3 withAgent
+                                (D.oneOf [ D.field "messages" D.int, D.succeed 0 ])
+                                (D.oneOf [ D.field "releases" D.int, D.succeed 0 ])
+                                (D.oneOf [ D.field "participants" (D.list personDecoder), D.succeed [] ])
+                        )
             )
 
 

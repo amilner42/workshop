@@ -209,9 +209,31 @@ defmodule Workshop.Store do
     #{thread_cols(view)}, #{unread},
     EXISTS (SELECT 1 FROM workshop_messages p WHERE p.thread_id = t.id AND p.approval_state = 'pending'),
     (extract(epoch from #{activity(view)}) * 1000000)::bigint,
-    last.author_kind, last.user_id, last.text, last.images, last.card_state, last.agent_name
+    last.author_kind, last.user_id, last.text, last.images, last.card_state, last.agent_name,
+    #{facts_cols(view)}
     """
   end
+
+  # A row's facts, for people's list only (the agent's is NULLs): how many
+  # texts and cards the thread holds (a person sees them all, asides
+  # included; never a status line, an answer or a reaction), how many
+  # releases name it, and the people who have written a text in it, in
+  # the order they first did. One aggregate each over the thread's own
+  # rows (`workshop_messages (thread_id, id)`), so a page of 30 is 30
+  # index ranges, never a query per row; the releases are one row per
+  # deploy.
+  defp facts_cols(:people) do
+    """
+    (SELECT count(*) FROM workshop_messages c WHERE c.thread_id = t.id AND c.kind IN ('text', 'approval')),
+    (SELECT count(*) FROM workshop_releases r WHERE t.id = ANY(r.thread_ids)),
+    (SELECT array_agg(w.user_id ORDER BY w.first)
+       FROM (SELECT c.user_id::text AS user_id, min(c.id) AS first FROM workshop_messages c
+              WHERE c.thread_id = t.id AND c.author_kind = 'user' AND c.kind = 'text'
+              GROUP BY c.user_id) w)
+    """
+  end
+
+  defp facts_cols(:agent), do: "NULL::bigint, NULL::bigint, NULL::text[]"
 
   # `no_cards`: a builder's list, whose previews never show a card's state
   # nor an owner's answer (`Workshop.Handlers.Agent`, a builder reads no
@@ -302,7 +324,12 @@ defmodule Workshop.Store do
     split = Enum.map(rows, &Enum.split(&1, 14))
 
     named =
-      names(for {_, [_, _, _, "user", user_id | _]} <- split, user_id != nil, do: user_id)
+      names(
+        Enum.uniq(
+          for({_, [_, _, _, "user", user_id | _]} <- split, user_id != nil, do: user_id) ++
+            Enum.flat_map(split, fn {_, row} -> List.last(row) || [] end)
+        )
+      )
 
     Enum.map(split, fn {cols,
                         [
@@ -314,7 +341,10 @@ defmodule Workshop.Store do
                           text,
                           images,
                           card,
-                          agent_name
+                          agent_name,
+                          messages,
+                          releases,
+                          people
                         ]} ->
       preview =
         if author_kind do
@@ -332,12 +362,23 @@ defmodule Workshop.Store do
           }
         end
 
+      facts =
+        if messages do
+          %{
+            messages: messages,
+            releases: releases,
+            participants:
+              Enum.map(people || [], &%{user_id: &1, name: name_or_someone(named, &1)})
+          }
+        end
+
       %{
         thread: thread_map(cols),
         unread: count,
         pending: pending,
         order_us: order_us,
-        preview: preview
+        preview: preview,
+        facts: facts
       }
     end)
   end
@@ -948,12 +989,23 @@ defmodule Workshop.Store do
   end
 
   @doc "Move the reader's mark in a thread forward to a message id (never back)."
-  def mark_read(user_id, thread_id, message_id) do
+  def mark_read(user_id, thread_id, message_id),
+    do: mark_read(user_id, thread_id, message_id, nil)
+
+  @doc """
+  The reader's mark: the message id only moves forward, and so does the
+  moment they saw the reactions on their texts (`seen_ms`, epoch ms,
+  exclusive; nil: now).
+  """
+  def mark_read(user_id, thread_id, message_id, seen_ms) do
     query!(
-      "INSERT INTO workshop_reads (user_id, thread_id, last_read_message_id) VALUES ($1::text::uuid, $2, $3) " <>
+      "INSERT INTO workshop_reads (user_id, thread_id, last_read_message_id, reactions_seen_at) " <>
+        "VALUES ($1::text::uuid, $2, $3, coalesce(to_timestamp($4::double precision / 1000) AT TIME ZONE 'UTC', " <>
+        "(clock_timestamp() AT TIME ZONE 'UTC'))) " <>
         "ON CONFLICT (user_id, thread_id) DO UPDATE SET last_read_message_id = " <>
-        "GREATEST(workshop_reads.last_read_message_id, EXCLUDED.last_read_message_id)",
-      [user_id, thread_id, message_id]
+        "GREATEST(workshop_reads.last_read_message_id, EXCLUDED.last_read_message_id), " <>
+        "reactions_seen_at = GREATEST(workshop_reads.reactions_seen_at, EXCLUDED.reactions_seen_at)",
+      [user_id, thread_id, message_id, seen_ms]
     )
 
     :ok
@@ -1002,7 +1054,7 @@ defmodule Workshop.Store do
            "WITH gone AS (DELETE FROM workshop_reactions WHERE message_id = $1 " <>
              "AND user_id = $2::text::uuid AND reaction = $3 RETURNING 1) " <>
              "INSERT INTO workshop_reactions (message_id, user_id, reaction, inserted_at) " <>
-             "SELECT $1, $2::text::uuid, $3, (now() AT TIME ZONE 'UTC') WHERE NOT EXISTS (SELECT 1 FROM gone) " <>
+             "SELECT $1, $2::text::uuid, $3, (clock_timestamp() AT TIME ZONE 'UTC') WHERE NOT EXISTS (SELECT 1 FROM gone) " <>
              "ON CONFLICT DO NOTHING RETURNING 1",
            [message_id, user_id, reaction]
          ).num_rows do
@@ -1226,67 +1278,116 @@ defmodule Workshop.Store do
 
   # ---------- The bell ----------
 
-  # A thread's news for one reader: the agent's newest text or card, and
-  # the newest aside by someone else that tags the reader (a note); the
-  # entry is the newer of the two. An archived thread keeps its entry for
-  # an owner while the agent's newest is a card still waiting, and for
-  # anyone while a note in it is unread.
+  # A thread's news for one reader: the agent's newest text or card; the
+  # newest aside by someone else that tags the reader (a note); and the
+  # newest reaction by someone else on a text the reader wrote (a reaction
+  # note; with how many people and messages reacted since the reader last
+  # saw them, `reactions_seen_at`). The entry is the newest of the three by
+  # its moment (a reaction is no message, so the three meet on time). An
+  # archived thread keeps its entry for an owner while the agent's newest
+  # is a card still waiting, and for anyone while a note or a reaction in
+  # it is unread. A reaction taken back is simply gone from the rows: its
+  # note goes with it.
+  @mine_reacted "FROM workshop_reactions y JOIN workshop_messages n ON n.id = y.message_id " <>
+                  "WHERE n.thread_id = t.id AND n.user_id = u.id AND n.kind = 'text' AND y.user_id <> u.id"
+
   @bell_news """
   FROM workshop_threads t
   JOIN users u ON u.id = $1::text::uuid AND u.workshop_role IS NOT NULL
   LEFT JOIN workshop_reads r ON r.user_id = u.id AND r.thread_id = t.id
   LEFT JOIN LATERAL (
-    SELECT m.id, m.kind, m.inserted_at, m.approval_state FROM workshop_messages m
+    SELECT m.id, m.kind, m.inserted_at, m.approval_state, m.body, m.approval_title FROM workshop_messages m
      WHERE m.thread_id = t.id AND m.author_kind = 'agent' AND m.kind IN ('text', 'approval')
      ORDER BY m.id DESC LIMIT 1
   ) agent ON true
   LEFT JOIN LATERAL (
-    SELECT m.id, m.inserted_at, m.user_id FROM workshop_messages m
+    SELECT m.id, m.inserted_at, m.user_id, m.body FROM workshop_messages m
       JOIN workshop_tags g ON g.message_id = m.id AND g.user_id = u.id
      WHERE m.thread_id = t.id AND m.aside AND m.user_id IS DISTINCT FROM u.id
      ORDER BY m.id DESC LIMIT 1
   ) note ON true
+  LEFT JOIN LATERAL (
+    SELECT y.inserted_at, y.user_id, y.reaction, n.body #{@mine_reacted}
+     ORDER BY y.inserted_at DESC LIMIT 1
+  ) rx ON true
+  LEFT JOIN LATERAL (
+    SELECT count(DISTINCT y.user_id) AS people, count(DISTINCT y.message_id) AS messages
+      #{@mine_reacted} AND y.inserted_at >= coalesce(r.reactions_seen_at, '-infinity'::timestamp)
+  ) fresh ON true
   CROSS JOIN LATERAL (
     SELECT (note.id IS NOT NULL AND (agent.id IS NULL OR note.id > agent.id)) AS is_note,
            GREATEST(agent.id, note.id) AS id
   ) newest
-  WHERE newest.id IS NOT NULL
+  CROSS JOIN LATERAL (
+    SELECT rx.inserted_at IS NOT NULL
+           AND rx.inserted_at >= coalesce(CASE WHEN newest.is_note THEN note.inserted_at ELSE agent.inserted_at END,
+                                          '-infinity'::timestamp) AS is_rx,
+           ((newest.id > coalesce(r.last_read_message_id, 0)) IS TRUE OR fresh.people > 0) AS unread
+  ) what
+  WHERE (newest.id IS NOT NULL OR rx.inserted_at IS NOT NULL)
     AND (t.archived_at IS NULL
          OR (u.workshop_role = 'owner' AND agent.approval_state = 'pending')
-         OR note.id > coalesce(r.last_read_message_id, 0))
+         OR note.id > coalesce(r.last_read_message_id, 0)
+         OR fresh.people > 0)
   """
 
-  @bell_at "(extract(epoch from CASE WHEN newest.is_note THEN note.inserted_at ELSE agent.inserted_at END) * 1000)::bigint"
+  @bell_at "(extract(epoch from CASE WHEN what.is_rx THEN rx.inserted_at WHEN newest.is_note THEN note.inserted_at ELSE agent.inserted_at END) * 1000)::bigint"
 
   @doc """
   The bell's entries: threads whose news (the agent's newest text or card,
-  or the newest aside tagging the reader by someone else) is after the
+  the newest aside tagging the reader by someone else, or the newest
+  reaction by someone else on the reader's own text) is after the
   reader's mark, newest first, older than `before_ms` (0: now; clamped by
   `Workshop.Bell`; compared as the `latest_ms` each entry carries, so a
   page's last entry is never on the next), at most `limit`. Nothing for an
   account with no role. `approval` is true only for a card still waiting
   (and the entry not a newer note); `note_by` is the name of who left the
-  note, when the entry is one.
+  note, when the entry is one; for a reaction, `reacted_by`, `reaction`
+  (its key), `reactors` (how many people reacted since the reader last saw
+  them, at least 1) and `reacted_messages` (on how many of their texts);
+  `words`, the words of what rang (the agent's text or the card's title,
+  the note, or the text reacted to), at most 600 characters.
   """
   def bell_notes(user_id, before_ms, limit) do
     query!(
       "SELECT t.id, t.title, #{@bell_at}, " <>
-        "NOT newest.is_note AND agent.kind = 'approval' AND agent.approval_state IS NOT DISTINCT FROM 'pending', " <>
-        "newest.id > coalesce(r.last_read_message_id, 0), " <>
-        "CASE WHEN newest.is_note THEN coalesce((SELECT w.name FROM users w WHERE w.id = note.user_id), 'Someone') END " <>
+        "NOT what.is_rx AND NOT newest.is_note AND agent.kind = 'approval' AND agent.approval_state IS NOT DISTINCT FROM 'pending', " <>
+        "what.unread, " <>
+        "CASE WHEN newest.is_note AND NOT what.is_rx THEN coalesce((SELECT w.name FROM users w WHERE w.id = note.user_id), 'Someone') END, " <>
+        "CASE WHEN what.is_rx THEN coalesce((SELECT w.name FROM users w WHERE w.id = rx.user_id), 'Someone') END, " <>
+        "rx.reaction, fresh.people, fresh.messages, " <>
+        "CASE WHEN what.is_rx THEN left(rx.body, 600) WHEN newest.is_note THEN left(note.body, 600) " <>
+        "WHEN agent.kind = 'approval' THEN agent.approval_title ELSE left(agent.body, 600) END " <>
         @bell_news <>
         " AND ($2::bigint = 0 OR #{@bell_at} < $2::bigint) " <>
-        "ORDER BY newest.id DESC LIMIT $3",
+        "ORDER BY #{@bell_at} DESC, t.id DESC LIMIT $3",
       [user_id, before_ms, limit]
     ).rows
-    |> Enum.map(fn [id, title, ms, approval, unread, note_by] ->
+    |> Enum.map(fn [
+                     id,
+                     title,
+                     ms,
+                     approval,
+                     unread,
+                     note_by,
+                     reacted_by,
+                     reaction,
+                     people,
+                     msgs,
+                     words
+                   ] ->
       %{
         thread_id: id,
         title: title,
         latest_ms: ms,
         approval: approval == true,
         unread: unread,
-        note_by: note_by
+        note_by: note_by,
+        reacted_by: reacted_by,
+        reaction: reacted_by && reaction,
+        reactors: max(people || 0, 1),
+        reacted_messages: max(msgs || 0, 1),
+        words: words || ""
       }
     end)
   end
@@ -1295,21 +1396,24 @@ defmodule Workshop.Store do
   def bell_unread(user_id) do
     [[n]] =
       query!(
-        "SELECT count(*) " <> @bell_news <> " AND newest.id > coalesce(r.last_read_message_id, 0)",
+        "SELECT count(*) " <> @bell_news <> " AND what.unread",
         [user_id]
       ).rows
 
     n
   end
 
-  @doc "Mark a thread read up to its newest message at or before `at_ms`."
+  @doc """
+  Mark a thread read up to its newest message at or before `at_ms`, and
+  its reactions on the reader's texts seen up to the same moment.
+  """
   def bell_mark(user_id, thread_id, at_ms) do
     case query!(
            "SELECT max(id) FROM workshop_messages WHERE thread_id = $1 " <>
              "AND inserted_at < (to_timestamp(($2::bigint + 1)::double precision / 1000) AT TIME ZONE 'UTC')",
            [thread_id, at_ms]
          ).rows do
-      [[id]] when is_integer(id) -> mark_read(user_id, thread_id, id)
+      [[id]] when is_integer(id) -> mark_read(user_id, thread_id, id, at_ms + 1)
       _ -> :ok
     end
   end

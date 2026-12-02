@@ -1,4 +1,4 @@
-module Workshop.Text exposing (Marks, Run(..), mentionQuery, pickQuery, refQuery, tagged, tokens, tokensMarked, tokensWith, view, viewMarked, viewWith)
+module Workshop.Text exposing (Marks, Run(..), mentionQuery, oneLine, pickQuery, refQuery, tagged, tokens, tokensMarked, tokensWith, view, viewMarked, viewWith)
 
 {-| A Workshop message's words, drawn as text and never as markup
 (docs/client.md): `backticked` spans in the mono face, and http(s)
@@ -221,6 +221,15 @@ endsWord s =
 
         Nothing ->
             False
+
+
+{-| Words as one line, as a list shows them (the threads' previews, the
+bell's excerpts): every run of spaces and line breaks one space; the CSS
+cuts the rest with an ellipsis.
+-}
+oneLine : String -> String
+oneLine words =
+    words |> String.words |> String.join " "
 
 
 {-| A tag being typed at the end of the words: what follows its `@`
