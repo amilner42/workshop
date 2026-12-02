@@ -17,6 +17,10 @@ otherwise read from the host's own session, routes and design.
     card. Give it only while the Workshop has exactly one owner. `Nothing`
     (several owners, none, or the host does not say): "Waiting for an
     owner", which fits whatever the names.
+  - `agentSetup`: what the "My agent" panel tells a reader to do with a
+    new token: the file it goes in (`envFile`), the line's name
+    (`tokenName`) and the command (`command`). The defaults are the
+    library's own names; a host that wraps `bin/workshop` gives its own.
 
 -}
 
@@ -27,6 +31,7 @@ type alias Config =
     , apiBase : String
     , pageBase : String
     , ownerName : Maybe String
+    , agentSetup : { envFile : String, tokenName : String, command : String }
     }
 
 
@@ -43,4 +48,5 @@ defaults =
     , apiBase = "/papi/workshop"
     , pageBase = "/workshop"
     , ownerName = Nothing
+    , agentSetup = { envFile = "~/.config/workshop/workshop.env", tokenName = "WORKSHOP_TOKEN", command = "bin/workshop" }
     }

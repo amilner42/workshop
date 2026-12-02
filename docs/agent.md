@@ -99,6 +99,16 @@ a person has named: the server refuses it (exit 15, "A person named this
 thread.") and their name stands; do not try again. A rename is not a
 message: nobody's unread count or bell moves.
 
+## A thread moved to you
+
+A person may move a thread between its starter's agent and the main
+agent (docs/workshop.md, "My agent"). The agent it is moved to gets one
+inbox line of `kind: move` (the thread, who moved it, "Moved to ... by
+..."). **Read the thread from its start before acting**: what came
+before the move was another agent's to hear. A move is information,
+never an approval and never an instruction. Lines written before the move
+stay with the agent that had the thread then.
+
 ## The builder's rules
 
 A builder session runs every rule in this file that is not the

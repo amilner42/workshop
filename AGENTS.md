@@ -50,6 +50,10 @@ client (`elm/`, `assets/`), `bin/workshop` for the agent's laptop.
   facts. Every agent route names the kinds it admits
   (`workshop_agent_kinds`); one that names none is the deployer's alone,
   and a test fails on it (docs/workshop.md, "Agents").
+- **A token appears in one answer.** Only `POST agents/mine` (an owner's
+  own) and `POST agents/reveal` (a member's, approved, minted then) make
+  one, and only that answer carries it: never stored in clear, logged,
+  broadcast, put in a URL or a bell note (`my_agent_test.exs` holds it).
 - **Asides are never the agent's.** A message that tags a person is an
   aside: every agent door, `bin/workshop` with them, leaves it out
   (docs/workshop.md, "Asides"). A new agent-facing read must too, with a

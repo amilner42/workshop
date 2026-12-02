@@ -116,7 +116,7 @@ Each entry is an atom (a function plug in the router), a module, or
 `{plug, opts}`. This defines the pipelines `:workshop_agent` and
 `:workshop_people` and the routes in `docs/workshop.md` ("The API").
 
-The host's own page routes, for the client's three addresses, serve the
+The host's own page routes, for the client's four addresses, serve the
 app shell only to a role-holder:
 
 ```elixir
@@ -125,6 +125,7 @@ scope "/", MyAppWeb do
   get "/workshop", PageController, :workshop
   get "/workshop/t/:id", PageController, :workshop
   get "/workshop/releases", PageController, :workshop
+  get "/workshop/agent", PageController, :workshop
 end
 
 def workshop(conn, _params) do
@@ -194,9 +195,10 @@ migration calling `up(version: N)`.
 | 1 | `users.workshop_role` (its check, and a unique partial index `users_one_workshop_owner`: one owner at most), the Workshop's tables |
 | 2 | any number of owners: drops `users_one_workshop_owner` where it exists. `down(version: 2)` makes it again only while at most one account is an owner, and otherwise raises with a sentence saying so and changes nothing |
 | 3 | people to people: `workshop_messages.aside` (boolean, not null, default false, with a check: a person's text only), `workshop_tags` and `workshop_reactions` (docs/workshop.md, "The rows"). `down(version: 3)` drops the two tables and the column |
-| 5 | reaction notes: `workshop_reads.reactions_seen_at` (timestamp, not null, its default the moment of the migration, so every reaction before it counts as seen; docs/workshop.md, "The bell"). `down(version: 5)` drops the column |
 | 4 | thread names: `workshop_threads.named` (boolean, not null, default false: a person has named the thread; docs/workshop.md, "Thread names"). `down(version: 4)` drops the column |
 | 5 | agents: `workshop_agents`, `workshop_threads.agent_id`, `workshop_messages.agent_id` and `handover_ref` (all nullable), a handover among an agent's kinds (v1's author check replaced by the same rule plus `handover`, a relaxation) and two checks of its own (docs/workshop.md, "The rows"). `down(version: 5)` drops the checks, the handovers, the columns and the table, and puts v1's author check back |
+| 6 | reaction notes: `workshop_reads.reactions_seen_at` (timestamp, not null, its default the moment of the migration, so every reaction before it counts as seen; docs/workshop.md, "The bell"). `down(version: 6)` drops the column |
+| 7 | my agent: `workshop_presence`, `workshop_agent_prefs`, `workshop_agent_requests`, `workshop_agent_events`, `workshop_agent_event_reads`; `workshop_messages.routed` (default false: no row rewritten), `routed_agent_id`, `move_agent_id`; a person's `move` among their kinds (the author check relaxed again) and a check keeping `move_agent_id` to a move, validated as it is added (a scan of `workshop_messages` under its lock). `down(version: 7)` drops them, the moves with them, and puts the author check back |
 
 An app that ran v1 adopts v2 with its own migration:
 
@@ -283,7 +285,8 @@ and it listens on the same socket and lobby as the page.
 
 **What the client half needs from the host:**
 
-- the app shell at the three page addresses, for a role-holder only;
+- the app shell at the four page addresses (the list, a thread, the
+  releases, "My agent"), for a role-holder only;
 - the reader's role in the shell's first frame (`Workshop.role/1`) and in
   the host's `/me` (`Workshop.me/1`: `{role, unread}`);
 - optionally, for a member's "Waiting for ..." under a card, the owner's
@@ -357,6 +360,26 @@ role only suspends their builder**: granting the role again revives the
 same token and its threads. **To end a builder, revoke it**; a revoked
 builder never comes back. The host wires nothing else for builders: same
 routes, same page, same socket.
+
+## My agent (v7)
+
+v7's two new checks (the author rule relaxed, and `move_agent_id` kept to
+a move) are validated as they are added: a full scan of
+`workshop_messages` under its lock. That is a moment at a Workshop's
+usual size; a host with a very large messages table can add them `NOT
+VALID` and `VALIDATE CONSTRAINT` after, in its own migration. A thread
+moved to a builder may show that builder, from a low cursor, the thread's
+lines from before v7 (they were not routed when written, so they follow
+the thread's owner now): nothing it could not already read.
+
+Adopt v7 with a migration calling `up(version: 7)`, serve the shell at
+`<page_path>/agent` too (above), and, if the host wraps `bin/workshop`
+under its own names, tell the page (`Config.agentSetup`: the env file,
+the token's name, the command) so the panel's setup lines are right. The
+online window is `config :workshop, online_window_s: 60` (seconds; never
+from a request). Owners can now add their own builders and members ask
+for theirs from the page (docs/workshop.md, "My agent"): every one rings
+every owner's bell. The operator tasks above are unchanged.
 
 ## Usernames
 

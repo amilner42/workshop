@@ -145,4 +145,69 @@ defmodule Workshop.Agents do
        }}
     end
   end
+
+  @doc "The routing choices a person may make for the threads they start."
+  def routes, do: ~w(auto mine main)
+
+  @doc """
+  Which agent owns a thread a person starts (docs/workshop.md, "My
+  agent"), from their choice (`auto`, `mine`, `main`), their active
+  builder's id (nil: none) and whether it is online: the builder's id, or
+  nil for the deployer. Without a builder it is always the deployer;
+  `main` is the deployer; `mine` the builder; `auto` (and anything else)
+  the builder while it is online, else the deployer.
+  """
+  def route(_pref, nil, _online?), do: nil
+  def route("main", _builder_id, _online?), do: nil
+  def route("mine", builder_id, _online?), do: builder_id
+  def route(_auto, builder_id, true), do: builder_id
+  def route(_auto, _builder_id, _offline), do: nil
+
+  @doc """
+  The one place a new thread's owner is decided, for the person starting
+  it (`user_id`) at `now_ms`: `route/3` over their stored choice, their
+  active builder and its last check-in.
+  """
+  def route_for(user_id, now_ms, store \\ Store) do
+    case store.builder_of(user_id) do
+      nil ->
+        nil
+
+      builder ->
+        route(
+          store.route_pref(user_id),
+          builder.id,
+          Workshop.Presence.online?(builder.seen_ms, now_ms)
+        )
+    end
+  end
+
+  @doc """
+  Mint a builder for the account `user_id` from the Workshop's own panel
+  (an owner adding their own): `{:ok, %{agent, token}}` or `{:error,
+  :has_agent}`. The token is in this answer alone.
+  """
+  def mint_for(user_id) when is_binary(user_id) do
+    token = new_token()
+
+    case Store.insert_agent(user_id, "builder", hash(token)) do
+      {:ok, agent} -> {:ok, %{agent: Map.delete(agent, :token_hash), token: token}}
+      {:error, :person_has_one} -> {:error, :has_agent}
+    end
+  end
+
+  @doc """
+  Reveal a member's approved request: mint now, re-checking under the
+  request's row lock that it is approved, its approver is an owner now and
+  the member holds a role now. `{:ok, %{agent, token}}` or `{:error,
+  reason}`. No token exists until this moment.
+  """
+  def reveal_for(user_id) when is_binary(user_id) do
+    token = new_token()
+
+    case Store.reveal_request(user_id, hash(token)) do
+      {:ok, agent} -> {:ok, %{agent: Map.delete(agent, :token_hash), token: token}}
+      {:error, reason} -> {:error, reason}
+    end
+  end
 end

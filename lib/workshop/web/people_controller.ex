@@ -9,7 +9,7 @@ defmodule Workshop.Web.PeopleController do
 
   import Workshop.Web.Reply
 
-  alias Workshop.Handlers.{People, Releases}
+  alias Workshop.Handlers.{MyAgent, People, Releases}
 
   defp reader(conn), do: Workshop.Config.host().reader(conn)
 
@@ -77,6 +77,31 @@ defmodule Workshop.Web.PeopleController do
 
   def react(conn, %{"id" => id}),
     do: reply(conn, People.react_json(reader(conn), id, conn.body_params))
+
+  # My agent (`Workshop.Handlers.MyAgent`): the panel and its acts, and
+  # moving a thread. The token is only ever in the answers of `mine` and
+  # `reveal`, sent `private, no-store` like every answer here.
+  def agents(conn, _params), do: reply(conn, MyAgent.panel_json(reader(conn), now()))
+  def agent_mine(conn, _params), do: reply(conn, MyAgent.mine_json(reader(conn)))
+  def agent_ask(conn, _params), do: reply(conn, MyAgent.ask_json(reader(conn)))
+
+  def agent_approve(conn, %{"id" => id}),
+    do: reply(conn, MyAgent.decide_json(reader(conn), id, "approved"))
+
+  def agent_decline(conn, %{"id" => id}),
+    do: reply(conn, MyAgent.decide_json(reader(conn), id, "declined"))
+
+  def agent_cancel(conn, %{"id" => id}), do: reply(conn, MyAgent.cancel_json(reader(conn), id))
+
+  def agent_reveal(conn, _params), do: reply(conn, MyAgent.reveal_json(reader(conn)))
+  def agent_revoke_mine(conn, _params), do: reply(conn, MyAgent.revoke_mine_json(reader(conn)))
+  def agent_revoke(conn, %{"id" => id}), do: reply(conn, MyAgent.revoke_json(reader(conn), id))
+
+  def agent_route(conn, _params),
+    do: reply(conn, MyAgent.route_json(reader(conn), conn.body_params))
+
+  def move(conn, %{"id" => id}),
+    do: reply(conn, MyAgent.move_json(reader(conn), id, conn.body_params, now()))
 
   def file(conn, %{"id" => id}), do: send_image(conn, People.file(reader(conn), id))
 

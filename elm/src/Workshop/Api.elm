@@ -29,6 +29,7 @@ module Workshop.Api exposing
     , fetchThreads
     , markRead
     , messageDecoder
+    , moveThread
     , post
     , postEncoding
     , postJson
@@ -83,6 +84,8 @@ type alias Thread =
     , preview : Maybe Preview
     , archived : Bool
     , agent : Maybe ThreadAgent
+    , startedBy : Maybe String
+    , starterAgent : Maybe ThreadAgent
 
     -- People's list only (0, 0, [] elsewhere): the thread's texts and
     -- cards, the releases that name it, who has written in it
@@ -92,12 +95,16 @@ type alias Thread =
     }
 
 
-{-| The agent a thread belongs to, when it is a builder (someone's own
-agent): its id and name. `Nothing` is the deployer, the Workshop's agent.
+{-| A builder (someone's own agent): its id, its name and whether its loop
+is checking in (`online`). As a thread's `agent`, the one that owns it
+(`Nothing`: the deployer, the Workshop's main agent); as its
+`starterAgent`, the active builder of the person who started it (whom a
+move to "their agent" names).
 -}
 type alias ThreadAgent =
     { id : Int
     , name : String
+    , online : Bool
     }
 
 
@@ -279,11 +286,13 @@ threadDecoder =
         (D.oneOf [ D.field "status" (D.nullable statusDecoder), D.succeed Nothing ])
         |> D.andThen
             (\t ->
-                D.map4 t
+                D.map6 t
                     (D.oneOf [ D.field "needs_you" D.bool, D.succeed False ])
                     (D.oneOf [ D.field "preview" (D.nullable previewDecoder), D.succeed Nothing ])
                     (D.oneOf [ D.field "archived" D.bool, D.succeed False ])
                     (D.oneOf [ D.field "agent" (D.nullable threadAgentDecoder), D.succeed Nothing ])
+                    (D.oneOf [ D.field "started_by" (D.nullable D.string), D.succeed Nothing ])
+                    (D.oneOf [ D.field "starter_agent" (D.nullable threadAgentDecoder), D.succeed Nothing ])
                     |> D.andThen
                         (\withAgent ->
                             D.map3 withAgent
@@ -296,7 +305,10 @@ threadDecoder =
 
 threadAgentDecoder : Decoder ThreadAgent
 threadAgentDecoder =
-    D.map2 ThreadAgent (D.field "id" D.int) (D.field "name" D.string)
+    D.map3 ThreadAgent
+        (D.field "id" D.int)
+        (D.field "name" D.string)
+        (D.oneOf [ D.field "online" D.bool, D.succeed False ])
 
 
 previewDecoder : Decoder Preview
@@ -599,6 +611,22 @@ unarchive config thread toMsg =
         (config.apiBase ++ "/threads/" ++ String.fromInt thread ++ "/unarchive")
         (E.object [])
         (D.field "thread" threadDecoder)
+        toMsg
+
+
+{-| Move a thread between its starter's own agent (`mine`) and the main
+agent (`main`): its starter or an owner (the server decides). The move's
+line and the thread as it is now.
+-}
+moveThread : Config -> Int -> String -> (Result Api.Error { message : Message, thread : Thread } -> msg) -> Cmd msg
+moveThread config thread to toMsg =
+    Api.post config
+        (config.apiBase ++ "/threads/" ++ String.fromInt thread ++ "/agent")
+        (E.object [ ( "to", E.string to ) ])
+        (D.map2 (\m t -> { message = m, thread = t })
+            (D.field "message" messageDecoder)
+            (D.field "thread" threadDecoder)
+        )
         toMsg
 
 

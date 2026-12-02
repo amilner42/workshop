@@ -26,7 +26,7 @@ defmodule Workshop.Wire do
           {"expires_at_ms",
            if(s.state == "queued", do: nil, else: s.at_ms + Rules.status_ttl_ms())},
           # The builder that said it, `{id, name}` (null: the deployer).
-          {"agent", thread_agent_json(Map.get(s, :agent))}
+          {"agent", agent_ref_json(Map.get(s, :agent))}
         ])
     end
   end
@@ -40,14 +40,27 @@ defmodule Workshop.Wire do
       {"last_message_id", thread.last_message_id},
       {"unread", unread},
       {"status", status_json(thread.status, now_ms)},
-      {"agent", thread_agent_json(Map.get(thread, :agent))}
+      {"agent", thread_agent_json(Map.get(thread, :agent), now_ms)},
+      {"started_by", Map.get(thread, :created_by)}
     ]
   end
 
-  # The agent a thread belongs to: null for the deployer, `{id, name}` for
-  # a builder that owns it now.
-  defp thread_agent_json(%{id: id, name: name}), do: object([{"id", id}, {"name", name}])
-  defp thread_agent_json(_), do: nil
+  # A builder as a thread names it: `{id, name, online}` (whether its loop
+  # checked in within the online window). Null for the deployer: as the
+  # owner, the deployer's thread; as the starter's, no builder.
+  defp thread_agent_json(%{id: id, name: name} = agent, now_ms),
+    do:
+      object([
+        {"id", id},
+        {"name", name},
+        {"online", Workshop.Presence.online?(Map.get(agent, :seen_ms), now_ms)}
+      ])
+
+  defp thread_agent_json(_, _now_ms), do: nil
+
+  # The builder that set a status: `{id, name}`, or null for the deployer.
+  defp agent_ref_json(%{id: id, name: name}), do: object([{"id", id}, {"name", name}])
+  defp agent_ref_json(_), do: nil
 
   @doc """
   An agent as `whoami` says it: `{id, name, kind}` (`id` null and `name`
@@ -71,7 +84,19 @@ defmodule Workshop.Wire do
     end
   end
 
-  def thread_json(thread, unread, now_ms), do: object(thread_fields(thread, unread, now_ms))
+  @doc """
+  A thread. With `starter: true` (only for a reader who may move it: its
+  starter or an owner) it also says its starter's active builder
+  (`starter_agent`); nobody else, and no agent, is told that.
+  """
+  def thread_json(thread, unread, now_ms, opts \\ []) do
+    starter =
+      if Keyword.get(opts, :starter, false),
+        do: [{"starter_agent", thread_agent_json(Map.get(thread, :starter_agent), now_ms)}],
+        else: []
+
+    object(thread_fields(thread, unread, now_ms) ++ starter)
+  end
 
   @doc """
   A thread in a list: the thread, plus `needs_you` (a card in it waits for
@@ -148,6 +173,7 @@ defmodule Workshop.Wire do
     case {message.kind, message.card, Map.get(message, :answer_of)} do
       {"status", _, _} -> nil
       {"handover", _, _} -> nil
+      {"move", _, _} -> nil
       {"approval", %{} = card, _} -> preview.(card.title, card.state)
       {"answer", _, %{} = of} -> preview.(words, of.card && of.card.state)
       _ -> preview.(words, nil)

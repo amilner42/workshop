@@ -1,7 +1,8 @@
 module Workshop.Route exposing (Route(..), fromPath, fromUrl, toPath)
 
 {-| Where in the Workshop: the Inbox (`<base>`), one thread
-(`<base>/t/:id`) or the releases (`<base>/releases`). The base is the
+(`<base>/t/:id`), the releases (`<base>/releases`) or the reader's own
+agent's panel (`<base>/agent`). The base is the
 host's (`Config.pageBase`, `/workshop` by default). Any other address
 under the base is no Workshop address (`Nothing`): the host's unknown page.
 -}
@@ -13,6 +14,7 @@ type Route
     = Inbox
     | Thread Int
     | Releases
+    | MyAgent
 
 
 {-| The Workshop address a URL names, if any. The query and the fragment
@@ -41,6 +43,9 @@ fromPath base path =
 
         Just [ "releases" ] ->
             Just Releases
+
+        Just [ "agent" ] ->
+            Just MyAgent
 
         Just [ "t", id ] ->
             String.toInt id |> Maybe.map Thread
@@ -100,3 +105,6 @@ toPath base route =
 
         Releases ->
             root ++ "/releases"
+
+        MyAgent ->
+            root ++ "/agent"

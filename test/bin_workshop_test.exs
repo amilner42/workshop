@@ -556,6 +556,7 @@ defmodule Workshop.BinWorkshopTest do
       owner = account("owner")
       member = account("member")
       {:ok, %{token: bt, id: bid}} = Workshop.Agents.mint(member.name, true)
+      Workshop.Store.put_route_pref(member.id, "mine")
       as_builder = [{"WORKSHOP_TOKEN", bt}]
 
       {out, 0} = live(c, ["whoami"], as_builder)
@@ -644,6 +645,7 @@ defmodule Workshop.BinWorkshopTest do
       owner = account("owner")
       member = account("member")
       {:ok, %{token: bt, id: bid}} = Workshop.Agents.mint(member.name, true)
+      Workshop.Store.put_route_pref(member.id, "mine")
       as_builder = [{"WORKSHOP_TOKEN", bt}]
       start = Workshop.Store.latest_id()
 

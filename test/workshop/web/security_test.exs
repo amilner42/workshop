@@ -94,7 +94,13 @@ defmodule Workshop.Web.SecurityTest do
         {:post, "/papi/workshop/threads/#{thread.id}/read"},
         {:post, "/papi/workshop/messages/#{c.id}/answer"},
         {:get, "/papi/workshop/files/1"},
-        {:get, "/papi/workshop/releases"}
+        {:get, "/papi/workshop/releases"},
+        {:get, "/papi/workshop/agents"},
+        {:post, "/papi/workshop/agents/mine"},
+        {:post, "/papi/workshop/agents/requests"},
+        {:post, "/papi/workshop/agents/reveal"},
+        {:post, "/papi/workshop/agents/route"},
+        {:post, "/papi/workshop/threads/#{thread.id}/agent"}
       ]
 
       for {method, path} <- doors do

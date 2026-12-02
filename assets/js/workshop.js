@@ -286,6 +286,16 @@ export const installWorkshop = (app, csrfToken, opts = {}) => {
     );
   });
 
+  // "My agent": the reader's tap on Copy puts the token on the clipboard.
+  // It is never logged or kept here; a browser without the clipboard API
+  // selects the field instead, for the reader to copy by hand.
+  app.ports.workshopCopy?.subscribe((text) => {
+    const field = document.getElementById("ws-agent-token");
+    const select = () => { if (field) { field.focus(); field.select(); } };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(select);
+    else select();
+  });
+
   app.ports.workshopFocus?.subscribe((id) => {
     requestAnimationFrame(() => {
       const el = document.getElementById(id);

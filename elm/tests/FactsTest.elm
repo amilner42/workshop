@@ -35,7 +35,7 @@ bo =
 
 thread : Int -> List W.Named -> Int -> Int -> W.Thread
 thread n people messages releases =
-    { id = n, title = "T" ++ String.fromInt n, lastMessageMs = 1000 * n, lastMessageId = n, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, messages = messages, releases = releases, participants = people }
+    { id = n, title = "T" ++ String.fromInt n, lastMessageMs = 1000 * n, lastMessageId = n, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = messages, releases = releases, participants = people }
 
 
 listed : List W.Thread -> Page.Model

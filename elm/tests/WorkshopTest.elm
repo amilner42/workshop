@@ -40,7 +40,7 @@ config =
 
 thread : W.Thread
 thread =
-    { id = 7, title = "The level sheet", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, messages = 0, releases = 0, participants = [] }
+    { id = 7, title = "The level sheet", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [] }
 
 
 message : Int -> Author -> String -> Message

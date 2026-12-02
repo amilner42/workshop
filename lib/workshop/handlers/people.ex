@@ -231,7 +231,8 @@ defmodule Workshop.Handlers.People do
        ok([
          {"role", role},
          {"me", user_id},
-         {"thread", Wire.thread_json(thread, 0, now_ms)},
+         {"thread",
+          Wire.thread_json(thread, 0, now_ms, starter: may_move?(user_id, role, thread))},
          {"shortcuts", shortcuts_json(role)},
          {"messages", Enum.map(page, &Wire.message_json(&1, nil))},
          {"more", more?},
@@ -240,6 +241,10 @@ defmodule Workshop.Handlers.People do
        ])}
     end
   end
+
+  @doc "Whether the reader may move this thread between agents: its starter, or an owner."
+  def may_move?(user_id, role, thread),
+    do: role == "owner" or (thread.created_by != nil and thread.created_by == user_id)
 
   defp people_json do
     Enum.map(@store.role_holders(), fn {id, name} -> object([{"id", id}, {"name", name}]) end)
@@ -374,12 +379,12 @@ defmodule Workshop.Handlers.People do
   it out). A new thread whose first message is an aside, given no title,
   is titled `Workshop.Rules.aside_title/0`, never from its words.
 
-  A new thread is owned by the writer's active builder agent when they
-  have one (`Workshop.Store.active_builder/1`: its inbox hears it, and only
-  it), else by the deployer.
+  A new thread's owner is decided in one place,
+  `Workshop.Agents.route_for/3`: the writer's routing choice (`auto`,
+  `mine`, `main`) over their active builder and whether it is online.
   """
   def post_json(reader, thread, text, title, client_ref, files, now_ms) do
-    with {:ok, {user_id, _role}} <- Rules.enter(reader),
+    with {:ok, {user_id, role}} <- Rules.enter(reader),
          {:ok, existing} <- existing_thread(thread),
          # The cheap refusals first: the minute's and hour's posts are spent
          # before any image is looked at.
@@ -398,14 +403,22 @@ defmodule Workshop.Handlers.People do
       # rename it); one made from the words is a default.
       named = title && Rules.check_title(title)
 
+      title_for =
+        named || if(aside?, do: Rules.aside_title(), else: Rules.title_from(text))
+
+      named? = named != nil
+
+      # The builder chosen was revoked before the row was written: the
+      # thread is the deployer's, and the person's words are never lost.
       thread =
         existing ||
           @store.create_thread(
-            named || if(aside?, do: Rules.aside_title(), else: Rules.title_from(text)),
+            title_for,
             user_id,
-            named != nil,
-            @store.active_builder(user_id)
-          )
+            named?,
+            Workshop.Agents.route_for(user_id, now_ms, @store)
+          ) ||
+          @store.create_thread(title_for, user_id, named?, nil)
 
       draft = %{
         thread_id: thread.id,
@@ -431,7 +444,8 @@ defmodule Workshop.Handlers.People do
           {:ok,
            ok([
              {"message", Wire.message_json(message, client_ref)},
-             {"thread", Wire.thread_json(thread, 0, now_ms)}
+             {"thread",
+              Wire.thread_json(thread, 0, now_ms, starter: may_move?(user_id, role, thread))}
            ])}
 
         {:error, sentence} ->
@@ -760,7 +774,8 @@ defmodule Workshop.Handlers.People do
       ids =
         for {subject, _} <- marks, {:ok, id} <- [Rules.parse_bounded(subject)], uniq: true, do: id
 
-      if ids != [], do: tell_read(user_id, ids)
+      agents? = Enum.any?(marks, fn {subject, _} -> String.starts_with?(subject, "agent-") end)
+      if ids != [] or agents?, do: tell_read(user_id, ids)
       {:ok, ok([{"unread", Workshop.Bell.unread(reader)}])}
     end
   end
