@@ -341,6 +341,34 @@ defmodule Workshop.Rules do
   defp word_char?(""), do: false
   defp word_char?(g), do: Regex.match?(~r/^[\p{L}\p{N}_]/u, g)
 
+  @doc "The most thread references one message resolves."
+  def max_refs, do: 20
+
+  @doc """
+  The threads a message's words reference (docs/workshop.md, "Thread
+  references"): `#` and a thread's id, as digits without a leading zero
+  (`#12`). The `#` starts the text or follows a character that is not a
+  letter, digit or `_`, and the digits end the text or are followed by one
+  that is not (so `a#12` and `#12b` are plain text, as are `#0`, `#012`
+  and a number past `max_number/0`). The ids, each once, in the order
+  first written, at most `max_refs/0`. Whether a thread by that id exists
+  is the store's to say; a reference is never a tag, an aside or a note.
+  """
+  def refs(text) when is_binary(text) do
+    ~r/(?<![\p{L}\p{N}_])#([1-9][0-9]{0,18})(?![\p{L}\p{N}_])/u
+    |> Regex.scan(text, capture: :all_but_first)
+    |> Enum.flat_map(fn [digits] ->
+      case parse_bounded(digits) do
+        {:ok, id} -> [id]
+        :error -> []
+      end
+    end)
+    |> Enum.uniq()
+    |> Enum.take(max_refs())
+  end
+
+  def refs(_), do: []
+
   @reactions [
     {"up", "\u{1F44D}", "Thumbs up"},
     {"down", "\u{1F44E}", "Thumbs down"},

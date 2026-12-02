@@ -396,6 +396,30 @@ defmodule Workshop.BinWorkshopTest do
       assert {_, 4} = live(c, ["file", "#{hidden_file}", "--out", Path.join(dir(), "x.png")])
     end
 
+    test "rename names a thread until a person does; then 15 and the person's name stands", c do
+      owner = account("owner")
+      {out, 0} = live(c, ["send", "--new", "Can uploads go faster", "--text", "Can it?"])
+      thread = Jason.decode!(out)["thread"]["id"]
+
+      {out, 0} = live(c, ["rename", "--thread", "#{thread}", "--title", "upload-speed"])
+      assert Jason.decode!(out)["thread"]["title"] == "upload-speed"
+      {out, 0} = live(c, ["rename", "--thread", "#{thread}", "--title", "upload-retry-button"])
+      assert Jason.decode!(out)["thread"]["title"] == "upload-retry-button"
+
+      owner
+      |> signed_in()
+      |> post("/papi/workshop/threads/#{thread}/title", %{"title" => "Uploads"})
+      |> json_response(200)
+
+      assert {out, 15} = live(c, ["rename", "--thread", "#{thread}", "--title", "other-name"])
+      assert out =~ "A person named this thread."
+      {out, 0} = live(c, ["thread", "#{thread}"])
+      assert Jason.decode!(out)["thread"]["title"] == "Uploads"
+
+      assert {_, 4} = live(c, ["rename", "--thread", "999999", "--title", "nothing-there"])
+      assert {_, 2} = live(c, ["rename", "--thread", "#{thread}"])
+    end
+
     test "the loop: send, wait, a card, its answer, approved, spend, withdraw, a release", c do
       owner = account("owner")
       member = account("member")

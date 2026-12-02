@@ -1,4 +1,4 @@
-module Workshop.Text exposing (Run(..), mentionQuery, tagged, tokens, tokensWith, view, viewWith)
+module Workshop.Text exposing (Marks, Run(..), mentionQuery, pickQuery, refQuery, tagged, tokens, tokensMarked, tokensWith, view, viewMarked, viewWith)
 
 {-| A Workshop message's words, drawn as text and never as markup
 (docs/client.md): `backticked` spans in the mono face, and http(s)
@@ -6,7 +6,8 @@ addresses as links that open apart (`rel="noopener noreferrer"`).
 Everything is tokenised here and drawn with `Html.text`, so nothing a
 message says can become HTML; line breaks are kept by the style. A tag
 (`@name`, as the server recorded it) is drawn as a small chip with the
-person's name now.
+person's name now, and a thread reference (`#12`, one the server
+resolved) as a small chip with the thread's title now, a link to it.
 -}
 
 import Html exposing (Html)
@@ -18,6 +19,16 @@ type Run
     | Code String
     | Link String
     | Tag String
+    | Ref Int String
+
+
+{-| What the server resolved in a message's words: its tags (`( written,
+name now )`) and the threads it references (`( id, title now )`).
+-}
+type alias Marks =
+    { tags : List ( String, String )
+    , refs : List ( Int, String )
+    }
 
 
 {-| The runs, with each tag the server recorded (`( written, name now )`)
@@ -25,17 +36,109 @@ as a `Tag` run wherever its written words stand outside code and links.
 -}
 tokensWith : List ( String, String ) -> String -> List Run
 tokensWith tags text =
+    tokensMarked { tags = tags, refs = [] } text
+
+
+{-| The runs, with each thread reference the server resolved as a `Ref`
+run (`#` and the id, by `Workshop.Rules.refs/1`'s rule: the `#` at the
+start or after a character that is not a letter, digit or `_`, digits
+without a leading zero, not running on into a word) and each tag as a
+`Tag` run, wherever they stand outside code and links. A `#` and digits
+the server did not resolve (no such thread) stay words.
+-}
+tokensMarked : Marks -> String -> List Run
+tokensMarked marks text =
     tokens text
         |> List.concatMap
             (\run ->
                 case run of
                     Plain words ->
-                        List.foldl splitTag [ Plain words ] tags
+                        splitRefs marks.refs True words
+                            |> List.concatMap
+                                (\r ->
+                                    case r of
+                                        Plain w ->
+                                            List.foldl splitTag [ Plain w ] marks.tags
+
+                                        _ ->
+                                            [ r ]
+                                )
 
                     _ ->
                         [ run ]
             )
         |> List.filter ((/=) (Plain ""))
+
+
+{-| `startsClear`: whatever stands before the words is not a word's
+character (the start of a run; not right after a reference's digits).
+-}
+splitRefs : List ( Int, String ) -> Bool -> String -> List Run
+splitRefs refs startsClear words =
+    if refs == [] then
+        [ Plain words ]
+
+    else
+        case nextRef refs startsClear words (String.indexes "#" words) of
+            Just ( before, ( id, title ), after ) ->
+                Plain before :: Ref id title :: splitRefs refs False after
+
+            Nothing ->
+                [ Plain words ]
+
+
+nextRef : List ( Int, String ) -> Bool -> String -> List Int -> Maybe ( String, ( Int, String ), String )
+nextRef refs startsClear words at =
+    case at of
+        [] ->
+            Nothing
+
+        i :: more ->
+            let
+                clear =
+                    if i == 0 then
+                        startsClear
+
+                    else
+                        not (endsWord (String.slice (i - 1) i words))
+
+                digits =
+                    String.dropLeft (i + 1) words
+                        |> String.toList
+                        |> takeWhile Char.isDigit
+                        |> String.fromList
+
+                n =
+                    String.length digits
+
+                found =
+                    if clear && n > 0 && n <= 19 && not (String.startsWith "0" digits) && not (endsWord (String.slice (i + 1 + n) (i + 2 + n) words)) then
+                        String.toInt digits
+                            |> Maybe.andThen (\id -> List.filter (\( r, _ ) -> r == id) refs |> List.head)
+
+                    else
+                        Nothing
+            in
+            case found of
+                Just ref ->
+                    Just ( String.left i words, ref, String.dropLeft (i + 1 + n) words )
+
+                Nothing ->
+                    nextRef refs startsClear words more
+
+
+takeWhile : (a -> Bool) -> List a -> List a
+takeWhile ok list =
+    case list of
+        x :: rest ->
+            if ok x then
+                x :: takeWhile ok rest
+
+            else
+                []
+
+        [] ->
+            []
 
 
 splitTag : ( String, String ) -> List Run -> List Run
@@ -120,28 +223,74 @@ endsWord s =
             False
 
 
-{-| A tag being typed at the end of the words: what follows its `@` (the
-`@` at the start or after a space or a line break; at most 40 characters,
-on one line). The composer's picker filters by it.
+{-| A tag being typed at the end of the words: what follows its `@`
+(`pickQuery`). The composer's `@` picker filters by it.
 -}
 mentionQuery : String -> Maybe String
 mentionQuery text =
-    case List.reverse (String.indexes "@" text) of
-        i :: _ ->
-            let
-                query =
-                    String.dropLeft (i + 1) text
+    case pickQuery text of
+        Just ( '@', query ) ->
+            Just query
 
-                before =
-                    String.slice (i - 1) i text
-            in
-            if (i == 0 || before == " " || before == "\n") && not (String.contains "\n" query) && String.length query <= 40 then
-                Just query
+        _ ->
+            Nothing
+
+
+{-| A thread reference being typed at the end of the words: what follows
+its `#` (`pickQuery`). The composer's `#` picker filters by it.
+-}
+refQuery : String -> Maybe String
+refQuery text =
+    case pickQuery text of
+        Just ( '#', query ) ->
+            Just query
+
+        _ ->
+            Nothing
+
+
+{-| What the composer's picker offers for, at the end of the words: the
+last `@` or `#` that starts the words or follows a character that is not
+a letter, digit or `_` (the server's rule for tags and references), and
+what follows it (on one line, at most 40 characters). The later of the
+two, when both would do.
+-}
+pickQuery : String -> Maybe ( Char, String )
+pickQuery text =
+    let
+        last mark =
+            String.indexes (String.fromChar mark) text
+                |> List.reverse
+                |> List.filter (\i -> i == 0 || not (endsWord (String.slice (i - 1) i text)))
+                |> List.head
+                |> Maybe.andThen
+                    (\i ->
+                        let
+                            query =
+                                String.dropLeft (i + 1) text
+                        in
+                        if not (String.contains "\n" query) && String.length query <= 40 then
+                            Just ( i, ( mark, query ) )
+
+                        else
+                            Nothing
+                    )
+    in
+    case ( last '@', last '#' ) of
+        ( Just ( a, at ), Just ( h, hash ) ) ->
+            if a > h then
+                Just at
 
             else
-                Nothing
+                Just hash
 
-        [] ->
+        ( Just ( _, at ), Nothing ) ->
+            Just at
+
+        ( Nothing, Just ( _, hash ) ) ->
+            Just hash
+
+        ( Nothing, Nothing ) ->
             Nothing
 
 
@@ -266,7 +415,17 @@ view text =
 -}
 viewWith : List ( String, String ) -> String -> List (Html msg)
 viewWith tags text =
-    tokensWith tags text
+    viewMarked (\_ -> "") { tags = tags, refs = [] } text
+
+
+{-| The words with their tags and thread references as chips; `path`
+gives a thread's address (a plain link, which the host's `onUrlRequest`
+pushes: no reload). A reference's chip is `#` and the title, cut with an
+ellipsis, the whole title its tooltip.
+-}
+viewMarked : (Int -> String) -> Marks -> String -> List (Html msg)
+viewMarked path marks text =
+    tokensMarked marks text
         |> List.map
             (\run ->
                 case run of
@@ -281,6 +440,10 @@ viewWith tags text =
 
                     Tag name ->
                         Html.span [ class "ws-tag", attribute "data-tip" ("Tagged: " ++ name) ] [ Html.text ("@" ++ name) ]
+
+                    Ref id title ->
+                        Html.a [ href (path id), class "ws-ref", attribute "data-tip" title, attribute "data-thread" (String.fromInt id) ]
+                            [ Html.text ("#" ++ title) ]
             )
 
 

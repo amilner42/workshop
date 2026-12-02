@@ -230,3 +230,10 @@ defmodule Workshop.LibraryMigrationV3 do
   def up, do: Workshop.Migration.up(version: 3)
   def down, do: Workshop.Migration.down(version: 3)
 end
+
+defmodule Workshop.LibraryMigrationV4 do
+  @moduledoc false
+  use Ecto.Migration
+  def up, do: Workshop.Migration.up(version: 4)
+  def down, do: Workshop.Migration.down(version: 4)
+end

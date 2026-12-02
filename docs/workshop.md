@@ -160,12 +160,13 @@ The page: `docs/client.md`.
 ## The rows
 
 `Workshop.Migration` v1, v2 (which only drops v1's one-owner index) and
-v3 (asides, tags and reactions; docs/host.md, "The migration"):
+v3 (asides, tags and reactions) and v4 (thread names; docs/host.md, "The
+migration"):
 
 | table | what |
 |---|---|
 | `users.workshop_role` | `owner` \| `member` \| null (a check); any number of owners since v2 (v1 had a one-owner index) |
-| `workshop_threads` | title, `created_by` (null: the agent), `archived_at`, `last_message_at`, the agent's status (`status_state`, `status_text`, `status_at`) |
+| `workshop_threads` | title, `created_by` (null: the agent), `archived_at`, `last_message_at`, the agent's status (`status_state`, `status_text`, `status_at`), `named` (v4: a person named it) |
 | `workshop_messages` | the id is the cursor; `author_kind` user\|agent (`user_id` null for the agent); `author_role`; `kind` text\|status\|approval\|answer; `body`; `replies` (up to 4, each at most 40 characters, agent only); card fields (`approval_title`, `approval_ref`, `approval_state` pending\|approved\|declined\|withdrawn, `answered_by`, `answered_at`, `answered_role`, `spent_at`, `withdrawn_at`); `answer_of` (an answer's card); `aside` (v3: a person's text that tags someone; a check keeps it to those) |
 | `workshop_tags` | v3: `(message_id, user_id)` (the key) and `written`, the tag as it stands in the words; goes with its message and with the account |
 | `workshop_reactions` | v3: `(message_id, user_id, reaction)` (the key: one of a kind per person per message) and `inserted_at`; goes with its message and with the account |
@@ -217,6 +218,50 @@ The tagged person's bell rings ("`<name>` left you a note", the thread's
 title under it; "The bell"). Others' unread counts in the list count an
 aside like any message in the thread (it is people's to read); their
 bells do not ring for it.
+
+## Thread references
+
+`#` followed by a thread's id (`#12`) in a message's words is a
+**reference** to that thread (`Workshop.Rules.refs/1`): the `#` at the
+start of the words or after a character that is not a letter, digit or
+`_`, the id's digits without a leading zero and not running on into a
+word (`a#12`, `#12b`, `#0`, `#012` are plain text), at most twenty a
+message. The stored form is the id, never the title: titles change and
+hold spaces and punctuation; `#12` survives plain text, copy and paste,
+and can be typed by hand.
+
+On people's wire each text carries `refs`: `[{id, title}]` for each
+referenced thread that exists (archived or not), its title as it is now,
+read with the message (so a rename shows on the next read, and live on
+open pages). A reference to no thread is not in `refs`, and stays words.
+People's client draws each as a chip with the title, a link to the
+thread.
+
+A reference is words and nothing more: it is not a tag, so it never makes
+an aside (an aside that holds one is still an aside), rings no bell and
+moves no unread count anywhere. The agent reads the words as written
+(`text` holds `#12`; its wire carries no `refs`), and reads thread 12 by
+`GET agent/threads/12` (`bin/workshop thread 12`), which is 404 for a
+thread holding only asides, as ever.
+
+## Thread names
+
+A thread's title is its name. A new thread is titled as typed, else from
+its first words (cut with an ellipsis), else "Aside". The agent gives it a
+better one, by convention a short slug (two to four lowercase words joined
+with hyphens, `dark-mode-contrast`; docs/agent.md), and people rename
+it as they like; a name is any title `Workshop.Rules.check_title/1` allows
+(one line, at most 80 characters).
+
+**People's names win.** A thread remembers whether a person has named it
+(`named`): a title typed when making it, or a rename (`POST
+threads/:id/title`: the thread's maker or an owner, as before). The
+agent's rename (`POST agent/threads/:id/title`, `bin/workshop rename`) is
+refused once it is set: 409 `named`, "A person named this thread.", the
+name unchanged (exit 15). Either rename is said live as a rename is
+(`thread` on the thread's channel, a `thread` line on the lobby); neither
+is a message, so neither moves an unread count, a bell, the activity or
+the agent's cursor.
 
 ## Reactions
 
@@ -326,7 +371,7 @@ People, under `path` (default `/papi/workshop`); every answer is
 | `POST /threads` | a new thread and its first message (`text`, `title?`, `client_ref?`, plus `images[]` as multipart; words alone as JSON): `{message, thread}` |
 | `GET /threads/:id?before=` | `{role, me, thread, shortcuts, messages, more, people, reactions}`: fifty a page, oldest first; `more` a boolean; `people` as the list's; `reactions` the set (`[{reaction, glyph, label}]`) |
 | `POST /threads/:id/messages` | a message (as above) |
-| `POST /threads/:id/title` | `{title}`: `{thread}` (the maker or an owner) |
+| `POST /threads/:id/title` | `{title}`: `{thread}` (the maker or an owner); the thread is named by a person from then on ("Thread names") |
 | `POST /threads/:id/archive` | `{}` (the maker or an owner) |
 | `POST /threads/:id/unarchive` | `{thread}` (the maker or an owner) |
 | `POST /threads/:id/read` | `{message_id}`: the reader's mark moves forward |
@@ -341,7 +386,7 @@ A message on the people's wire is `{id, thread_id, kind, author: {kind,
 id, name, role}, body, replies, card: {title, ref, state, answered_by,
 answered_at_ms, withdrawn_at_ms, deploy, live_in}, answer_of, images: [{id, url, type,
 size, width, height}], at_ms, client_ref, aside, tags: [{id, name, written}],
-reactions: [{reaction, count, by: [{id, name}]}]}` (`reactions` in the
+reactions: [{reaction, count, by: [{id, name}]}], refs: [{id, title}]}` (`reactions` in the
 set's order, only kinds left at least once). A shortcut is `{label,
 action: send|attach}`. Errors are `{ok: false, error: {code, message,
 retry_after_s?}}` with 404, 409, 415, 422, 429 or 400.
@@ -355,6 +400,7 @@ The agent, under `<path>/agent`:
 | `POST approvals` | `thread_id, title, body, ref`, plus up to ten `images[]` |
 | `PUT status` | `{thread_id, state: idle\|thinking\|building\|gate\|deploying\|waiting, text}` |
 | `GET threads?before=`, `GET threads/:id?before=` | a page (pins first, then newest activity), and a thread in the inbox's shape; never an aside, nor a thread holding only asides ("Asides") |
+| `POST threads/:id/title` | `{title}`: the thread's name, while no person has named it (else 409 `named`, "A person named this thread."); a title's rules (422 "Give it a name."); a thread holding only asides is 404. Not a message. `{thread}` ("Thread names") |
 | `GET approvals/:message_id` | a card's facts only: `{approval: {id, thread_id, ref, state, approved_by_owner, answered_by: {id, name, role_at_answer}, answered_at_ms, spent, spent_at_ms, withdrawn, withdrawn_at_ms}}`; anything else 404 |
 | `POST approvals/:message_id/spend` | `spent_at` set once; only a card an owner approved (else 409) |
 | `POST approvals/:message_id/withdraw` | a pending card taken back, once; an answered card is 409; not a card 404 |
@@ -392,6 +438,7 @@ or `http://` only to `localhost` or `127.0.0.1`.
     bin/workshop approved --card ID --ref REF
     bin/workshop spend --card ID
     bin/workshop withdraw --card ID
+    bin/workshop rename --thread ID --title "dark-mode-contrast"
     bin/workshop thread ID [--before ID]
     bin/workshop threads [--before CURSOR]
     bin/workshop file ID --out path
@@ -423,6 +470,7 @@ backoff (1, 2, 4, 8, 16 s).
 | 12 | `approved`: invalid (not a card, another ref, any error) |
 | 13 | `approved`: spent |
 | 14 | `approved`: withdrawn |
+| 15 | `rename`: refused, a person named the thread (theirs stands) |
 
 `bin/workshop --verdict ID REF` is a test hook, never an approval: it
 prints the word for whatever facts are on its stdin, and runs only with

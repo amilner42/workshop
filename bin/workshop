@@ -20,6 +20,9 @@
 #                                         14 withdrawn (taken back: never an approval)
 #   bin/workshop spend --card ID          mark an approved card used, once the deploy starts
 #   bin/workshop withdraw --card ID       take back a pending card (superseded, not wanted)
+#   bin/workshop rename --thread ID --title "dark-mode-contrast"
+#                                         name a thread (its default name); exit 15, and
+#                                         nothing changes, once a person has named it
 #   bin/workshop thread ID [--before ID]
 #   bin/workshop threads [--before CURSOR]
 #                                         a page: cards waiting for an owner first, then
@@ -48,8 +51,9 @@
 # 5 the request was refused (4xx, its message on stderr); 6 the network or
 # the server failed after retries; 7 an --image that is missing, not a
 # file, unreadable, over 6 MB, or the images over 24 MB together (nothing
-# sent). Needs bash, curl, and jq or python3; `approved` always needs
-# python3 (its verdict is read in one place, by python3).
+# sent); 15 `rename` refused: a person named the thread (theirs stands).
+# Needs bash, curl, and jq or python3; `approved` always needs python3
+# (its verdict is read in one place, by python3).
 set -euo pipefail
 
 CONFIG_DIR="${WORKSHOP_CONFIG_DIR:-$HOME/.config/workshop}"
@@ -57,7 +61,7 @@ ENV_FILE="$CONFIG_DIR/workshop.env"
 CURSOR_FILE="$CONFIG_DIR/workshop.cursor"
 
 die() { echo "workshop: $2" >&2; exit "$1"; }
-usage() { sed -n '2,52p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,56p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 PREFIX="${WORKSHOP_ENV_PREFIX:-}"
 [[ "$PREFIX" =~ ^[A-Za-z0-9_]*$ ]] || die 2 "WORKSHOP_ENV_PREFIX is letters, digits and _ only"
@@ -217,6 +221,7 @@ except Exception: pass' 2>/dev/null || true
 # api METHOD PATH [curl args...]: prints the body; exits on a refusal.
 # PATH is under the Workshop's mount (WORKSHOP_API_PATH).
 # Retries network errors and 5xx/429 with backoff (1, 2, 4, 8, 16 s).
+CONFLICT_EXIT=""  # a command whose 409 means one thing exits with its own code
 api() {
   local method="$1" path="$API$2"; shift 2
   [[ -n "$URL" ]] || die 2 "no URL: set ${PREFIX}WORKSHOP_URL or write it to $ENV_FILE"
@@ -230,6 +235,8 @@ api() {
     case "$status" in
       2??) cat "$out"; rm -f "$out"; return 0 ;;
       404) rm -f "$out"; die 4 "404 on $method $path: a wrong or missing token, or nothing there" ;;
+      409) if [[ -n "$CONFLICT_EXIT" ]]; then body="$(json_error <"$out")"; rm -f "$out"; die "$CONFLICT_EXIT" "${body:-refused}"; fi
+           body="$(json_error <"$out")"; rm -f "$out"; die 5 "$status on $method $path: ${body:-refused}" ;;
       4??) [[ "$status" == 429 ]] || { body="$(json_error <"$out")"; rm -f "$out"; die 5 "$status on $method $path: ${body:-refused}"; } ;;
     esac
     attempt=$((attempt + 1))
@@ -477,6 +484,21 @@ case "$cmd" in
     while (($#)); do case "$1" in --card) card="$2"; shift 2 ;; *) usage ;; esac; done
     [[ "$card" =~ ^[0-9]+$ ]] || usage
     api POST "/agent/approvals/$card/withdraw" -H 'content-type: application/json' --data-binary '{}' | clean
+    echo
+    ;;
+
+  rename)
+    # The thread's default name (docs/agent.md): two to four lowercase
+    # words joined with hyphens. A person's name stands: refused, 15.
+    thread="" title=""
+    while (($#)); do case "$1" in
+      --thread) thread="$2"; shift 2 ;; --title) title="$2"; shift 2 ;; *) usage ;;
+    esac; done
+    [[ "$thread" =~ ^[0-9]+$ && -n "$title" ]] || usage
+    tmp="$(mktemp)"; json_build title s "$title" >"$tmp"
+    CONFLICT_EXIT=15
+    api POST "/agent/threads/$thread/title" -H 'content-type: application/json' --data-binary "@$tmp" | clean
+    rm -f "$tmp"
     echo
     ;;
 

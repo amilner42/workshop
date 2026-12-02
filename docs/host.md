@@ -178,7 +178,7 @@ more for it.
 ```elixir
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
-  def up, do: Workshop.Migration.up(version: 3)
+  def up, do: Workshop.Migration.up(version: 4)
   def down, do: Workshop.Migration.down(version: 1)
 end
 ```
@@ -194,6 +194,7 @@ migration calling `up(version: N)`.
 | 1 | `users.workshop_role` (its check, and a unique partial index `users_one_workshop_owner`: one owner at most), the Workshop's tables |
 | 2 | any number of owners: drops `users_one_workshop_owner` where it exists. `down(version: 2)` makes it again only while at most one account is an owner, and otherwise raises with a sentence saying so and changes nothing |
 | 3 | people to people: `workshop_messages.aside` (boolean, not null, default false, with a check: a person's text only), `workshop_tags` and `workshop_reactions` (docs/workshop.md, "The rows"). `down(version: 3)` drops the two tables and the column |
+| 4 | thread names: `workshop_threads.named` (boolean, not null, default false: a person has named the thread; docs/workshop.md, "Thread names"). `down(version: 4)` drops the column |
 
 An app that ran v1 adopts v2 with its own migration:
 
@@ -228,6 +229,12 @@ agent an aside written through a machine on the new one. The window is the
 deploy's; an app that runs more than one machine and cares should let the
 deploy finish before people write asides (a single machine has no such
 window).
+
+An app on v3 adopts v4 the same way (`up(version: 4)`, `down(version:
+4)`): one column with a constant default, expand-only. During a rolling
+deploy a person's rename through a machine on v3's library leaves the flag
+unset, so the agent could still rename that thread once; nothing else
+differs.
 
 ## What the host's own pages ask
 

@@ -105,7 +105,7 @@ defmodule Workshop.RulesTest do
     TestStore.stub(:pending_threads, fn _ -> [] end)
     TestStore.stub(:messages, fn _, _, _ -> [] end)
     TestStore.stub(:messages, fn _, _, _, _ -> [] end)
-    TestStore.stub(:create_thread, fn title, _ -> %{thread() | id: 8, title: title} end)
+    TestStore.stub(:create_thread, fn title, _, _ -> %{thread() | id: 8, title: title} end)
   end
 
   defp ctx(c), do: with_workshop("pending", true, c.owner)

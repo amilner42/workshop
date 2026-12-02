@@ -21,6 +21,8 @@ defmodule Workshop.Migration do
       one account is an owner, and raises otherwise).
     * **v3**: asides, tags and reactions (`Workshop.Migrations.V3`):
       `workshop_messages.aside`, `workshop_tags`, `workshop_reactions`.
+    * **v4**: thread names (`Workshop.Migrations.V4`):
+      `workshop_threads.named`, whether a person named the thread.
 
   The version reached is recorded as the comment on `workshop_threads`, so
   `up/1` runs only the versions not yet there and `down/1` only those that
@@ -40,7 +42,7 @@ defmodule Workshop.Migration do
 
   use Ecto.Migration
 
-  @current 3
+  @current 4
 
   @doc "The newest version this release of the library knows."
   def current_version, do: @current
@@ -120,4 +122,5 @@ defmodule Workshop.Migration do
   defp module(1), do: Workshop.Migrations.V1
   defp module(2), do: Workshop.Migrations.V2
   defp module(3), do: Workshop.Migrations.V3
+  defp module(4), do: Workshop.Migrations.V4
 end

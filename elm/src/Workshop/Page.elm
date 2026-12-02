@@ -10,6 +10,7 @@ port module Workshop.Page exposing
     , mentionChoices
     , open
     , outgoing
+    , refChoices
     , rows
     , subscriptions
     , title
@@ -31,7 +32,8 @@ composer, and approval cards only an owner answers (any of them, once).
 People talk to people too: a message that tags a role-holder (`@name`) is
 an aside, drawn with its tags as chips and quietly marked as not sent to
 the agent (the composer says so before it is sent, and offers the
-Workshop's people as `@` is typed); anyone may react to a message with one
+Workshop's people as `@` is typed, and its threads as `#` is typed: a
+reference, `#12`, drawn as a chip with the thread's title, a link to it); anyone may react to a message with one
 of the server's set; and while someone types in the open thread the
 others see their name and three dots over the composer.
 
@@ -208,6 +210,11 @@ type alias Model =
     , reacting : Maybe Int
     , mentionAt : Int
     , mentionShut : Bool
+
+    -- The `#` picker's threads beyond the list's (the open and archived
+    -- ones together, asked once, the first time `#` is typed)
+    , refThreads : List Thread
+    , refAsked : Bool
     }
 
 
@@ -292,6 +299,8 @@ init config at =
             , reacting = Nothing
             , mentionAt = 0
             , mentionShut = False
+            , refThreads = []
+            , refAsked = False
             }
     in
     ( model
@@ -507,6 +516,8 @@ type Msg
     | React Int String
     | Reacted (Result Api.Error W.Reactions)
     | Mention W.Named
+    | Refer Thread
+    | GotRefThreads (Result Api.Error W.Listing)
     | MentionMove Int
     | MentionShut
     | Ignore
@@ -729,12 +740,26 @@ updatePage msg model =
             ( { model | zone = zone }, Cmd.none, NoOut )
 
         DraftChanged text ->
-            ( { model | draft = text, mentionAt = 0, mentionShut = False }
-            , if model.selected /= Nothing && String.trim text /= "" then
-                Task.perform TypedAt Time.now
+            let
+                askRefs =
+                    not model.refAsked && Text.refQuery text /= Nothing
+            in
+            ( { model | draft = text, mentionAt = 0, mentionShut = False, refAsked = model.refAsked || askRefs }
+            , Cmd.batch
+                [ if model.selected /= Nothing && String.trim text /= "" then
+                    Task.perform TypedAt Time.now
 
-              else
-                Cmd.none
+                  else
+                    Cmd.none
+
+                -- The `#` picker's threads: the list's read, open and
+                -- archived together, once.
+                , if askRefs then
+                    W.fetchAll model.config Nothing GotRefThreads
+
+                  else
+                    Cmd.none
+                ]
             , NoOut
             )
 
@@ -814,10 +839,30 @@ updatePage msg model =
                 Nothing ->
                     ( model, Cmd.none, NoOut )
 
+        Refer thread ->
+            case Text.refQuery model.draft of
+                Just query ->
+                    ( { model
+                        | draft = String.dropRight (String.length query + 1) model.draft ++ "#" ++ String.fromInt thread.id ++ " "
+                        , mentionAt = 0
+                      }
+                    , workshopFocus "ws-input"
+                    , NoOut
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        GotRefThreads (Ok listing) ->
+            ( { model | refThreads = listing.threads }, Cmd.none, NoOut )
+
+        GotRefThreads (Err _) ->
+            ( model, Cmd.none, NoOut )
+
         MentionMove by ->
             let
                 n =
-                    List.length (mentionChoices model)
+                    List.length (pickChoices model)
             in
             ( { model | mentionAt = modBy (max 1 n) (model.mentionAt + by) }, Cmd.none, NoOut )
 
@@ -1568,6 +1613,16 @@ retitle id newTitle model =
                         t
                 )
                 model.threads
+        , refThreads =
+            List.map
+                (\t ->
+                    if t.id == id then
+                        { t | title = newTitle }
+
+                    else
+                        t
+                )
+                model.refThreads
         , current =
             Maybe.map
                 (\o ->
@@ -1583,6 +1638,20 @@ retitle id newTitle model =
                 )
                 model.current
     }
+
+
+{-| A referenced thread's title as this page knows it now (a rename heard
+live), else as the server resolved it.
+-}
+liveTitle : Model -> W.ThreadRef -> String
+liveTitle model ref =
+    (Maybe.map .thread model.current |> Maybe.map List.singleton |> Maybe.withDefault [])
+        ++ model.threads
+        ++ model.refThreads
+        |> List.filter (\t -> t.id == ref.id)
+        |> List.head
+        |> Maybe.map .title
+        |> Maybe.withDefault ref.title
 
 
 {-| A message into the open thread, once (by id), in order.
@@ -1850,6 +1919,92 @@ mentionChoices model =
 
             Nothing ->
                 []
+
+
+{-| The `#` picker's threads: while a reference is being typed at the end
+of the words (and Escape has not put the picker away), the Workshop's
+threads but the open one whose titles hold what follows the `#` (any
+case; a hyphen matches a space), or whose id starts with it: the open
+ones first, then the archived, each newest activity first, six at most.
+An id typed in full is a reference already: nothing is offered.
+-}
+refChoices : Model -> List Thread
+refChoices model =
+    if model.mentionShut then
+        []
+
+    else
+        case Text.refQuery model.draft of
+            Just query ->
+                let
+                    plain words =
+                        String.toLower words |> String.replace "-" " "
+
+                    q =
+                        plain query
+
+                    known =
+                        model.threads ++ List.filter (\r -> not (List.any (\t -> t.id == r.id) model.threads)) model.refThreads
+
+                    digits =
+                        query /= "" && String.all Char.isDigit query
+                in
+                if digits && List.any (\t -> String.fromInt t.id == query) known then
+                    []
+
+                else
+                    known
+                        |> List.filter
+                            (\t ->
+                                Just t.id
+                                    /= model.selected
+                                    && (String.contains q (plain t.title) || (digits && String.startsWith query (String.fromInt t.id)))
+                            )
+                        |> List.sortBy
+                            (\t ->
+                                ( if t.archived then
+                                    1
+
+                                  else
+                                    0
+                                , negate t.lastMessageMs
+                                )
+                            )
+                        |> List.take 6
+
+            Nothing ->
+                []
+
+
+{-| One of the composer's picker's choices: a person (`@`) or a thread
+(`#`).
+-}
+type Choice
+    = ChoosePerson W.Named
+    | ChooseThread Thread
+
+
+pickChoices : Model -> List Choice
+pickChoices model =
+    case Text.pickQuery model.draft of
+        Just ( '#', _ ) ->
+            List.map ChooseThread (refChoices model)
+
+        Just _ ->
+            List.map ChoosePerson (mentionChoices model)
+
+        Nothing ->
+            []
+
+
+choose : Choice -> Msg
+choose choice =
+    case choice of
+        ChoosePerson p ->
+            Mention p
+
+        ChooseThread t ->
+            Refer t
 
 
 {-| Who is typing, in words: one name, two, or several.
@@ -2657,17 +2812,29 @@ headView model =
                         [ Html.input [ id "ws-rename", class "ws-rename-input", A.value text, A.maxlength 80, E.onInput RenameChanged, E.onBlur SaveRename, A.attribute "aria-label" "Thread name" ] [] ]
 
                 Nothing ->
-                    Html.button [ A.type_ "button", class "ws-head-title", id "ws-title", E.onClick StartRename, A.attribute "data-tip" "Rename" ]
-                        [ Html.text
-                            (Maybe.map .title thread
-                                |> Maybe.withDefault
-                                    (if model.composing then
-                                        "New thread"
+                    -- The title, and a pencil beside it that keeps its
+                    -- room (only in a thread): both open the name for
+                    -- editing (Enter or leaving the box saves, Escape
+                    -- cancels).
+                    Html.div [ class "ws-head-name" ]
+                        [ Html.button [ A.type_ "button", class "ws-head-title", id "ws-title", E.onClick StartRename, A.attribute "data-tip" "Rename" ]
+                            [ Html.text
+                                (Maybe.map .title thread
+                                    |> Maybe.withDefault
+                                        (if model.composing then
+                                            "New thread"
 
-                                     else
-                                        ""
-                                    )
-                            )
+                                         else
+                                            ""
+                                        )
+                                )
+                            ]
+                        , if thread == Nothing then
+                            Html.text ""
+
+                          else
+                            Html.button [ A.type_ "button", class "ws-head-edit", id "ws-rename-open", A.attribute "data-tip" "Rename", A.attribute "aria-label" "Rename", E.onClick StartRename ]
+                                [ Icon.icon "pencil" Icon.S16 ]
                         ]
             , -- One line under the title, always there: the agent's status
               -- while it works, else when the thread last spoke. The title
@@ -2865,7 +3032,7 @@ messageView model m =
                         []
 
                     else
-                        [ Html.p [ class "ws-text" ] (Text.viewWith (List.map (\t -> ( t.written, t.name )) m.tags) m.body) ]
+                        [ Html.p [ class "ws-text" ] (Text.viewMarked (\id -> pathTo model (Route.Thread id)) { tags = List.map (\t -> ( t.written, t.name )) m.tags, refs = List.map (\r -> ( r.id, liveTitle model r )) m.refs } m.body) ]
                    )
                 ++ imagesView 240 m.images
                 ++ reactionsView model m
@@ -3264,7 +3431,6 @@ footView model =
     Html.footer [ class "ws-foot", id "ws-foot" ]
         [ -- The pill floats just over the foot, whatever its height.
           jumpView model
-        , mentionView model
         , reactPicker model
         , footLine model
         , Html.div
@@ -3343,19 +3509,24 @@ footView model =
         , Html.form [ class "ws-composer", E.onSubmit (Composed True) ]
             [ Html.button [ A.type_ "button", class "ws-icon-btn ws-attach", id "ws-attach", A.attribute "data-tip" "Add images", A.attribute "aria-label" "Add images", E.onClick Pick ]
                 [ Icon.icon "photo" Icon.S20 ]
-            , Html.textarea
-                [ id "ws-input"
-                , class "ws-input"
-                , A.placeholder "Message"
-                , A.value model.draft
-                , A.rows (clamp 1 6 (List.length (String.lines model.draft)))
-                , A.attribute "enterkeyhint" "send"
-                , A.attribute "aria-label" "Message"
-                , E.onInput DraftChanged
-                , E.preventDefaultOn "keydown" (composerKeys model)
-                , E.preventDefaultOn "paste" pastedImages
+            , -- The words' box and its picker, which floats over it, its
+              -- left edge on the box's, never wider than it.
+              Html.div [ class "ws-input-box" ]
+                [ Html.textarea
+                    [ id "ws-input"
+                    , class "ws-input"
+                    , A.placeholder "Message"
+                    , A.value model.draft
+                    , A.rows (clamp 1 6 (List.length (String.lines model.draft)))
+                    , A.attribute "enterkeyhint" "send"
+                    , A.attribute "aria-label" "Message"
+                    , E.onInput DraftChanged
+                    , E.preventDefaultOn "keydown" (composerKeys model)
+                    , E.preventDefaultOn "paste" pastedImages
+                    ]
+                    []
+                , mentionView model
                 ]
-                []
             , Html.button
                 [ A.type_ "submit", class "ws-send", id "ws-send", classList [ ( "is-ready", ready ) ], A.attribute "aria-label" "Send", A.attribute "data-tip" "Send" ]
                 [ Icon.icon "arrow-up" Icon.S20 ]
@@ -3393,20 +3564,47 @@ footLine model =
         ]
 
 
-{-| The `@` picker, floating over the composer while a tag is typed at the
-end of the words: a tap (or Enter or Tab on the chosen one; the arrows
-choose) puts the name in. The words' box keeps the focus.
+{-| The composer's picker, floating just over the words' box while a tag
+(`@`) or a thread reference (`#`) is typed at the end of the words: the
+people, or the threads (an archived one says so). A tap (or Enter or Tab
+on the chosen one; the arrows choose) puts `@<name>` or `#<id>` in. The
+words' box keeps the focus.
 -}
 mentionView : Model -> Html Msg
 mentionView model =
-    case mentionChoices model of
+    case pickChoices model of
         [] ->
             Html.text ""
 
         choices ->
-            Html.ul [ class "ws-mentions", id "ws-mentions", A.attribute "role" "listbox", A.attribute "aria-label" "People to tag" ]
+            let
+                threads =
+                    List.any
+                        (\c ->
+                            case c of
+                                ChooseThread _ ->
+                                    True
+
+                                ChoosePerson _ ->
+                                    False
+                        )
+                        choices
+            in
+            Html.ul
+                [ class "ws-mentions"
+                , classList [ ( "is-threads", threads ) ]
+                , id "ws-mentions"
+                , A.attribute "role" "listbox"
+                , A.attribute "aria-label"
+                    (if threads then
+                        "Threads to reference"
+
+                     else
+                        "People to tag"
+                    )
+                ]
                 (List.indexedMap
-                    (\i p ->
+                    (\i c ->
                         Html.li [ A.attribute "role" "presentation" ]
                             [ Html.button
                                 [ A.type_ "button"
@@ -3421,11 +3619,24 @@ mentionView model =
                                         "false"
                                     )
                                 , E.preventDefaultOn "mousedown" (D.succeed ( Ignore, True ))
-                                , E.onClick (Mention p)
+                                , E.onClick (choose c)
                                 ]
-                                [ Html.span [ class "ws-av", A.attribute "aria-hidden" "true" ] [ Html.text (String.left 1 p.name |> String.toUpper) ]
-                                , Html.span [ class "ws-mention-name" ] [ Html.text p.name ]
-                                ]
+                                (case c of
+                                    ChoosePerson p ->
+                                        [ Html.span [ class "ws-av", A.attribute "aria-hidden" "true" ] [ Html.text (String.left 1 p.name |> String.toUpper) ]
+                                        , Html.span [ class "ws-mention-name" ] [ Html.text p.name ]
+                                        ]
+
+                                    ChooseThread t ->
+                                        [ Html.span [ class "ws-mention-hash", A.attribute "aria-hidden" "true" ] [ Html.text "#" ]
+                                        , Html.span [ class "ws-mention-name", A.attribute "data-thread" (String.fromInt t.id) ] [ Html.text t.title ]
+                                        , if t.archived then
+                                            Html.span [ class "ws-mention-note" ] [ Html.text "Archived" ]
+
+                                          else
+                                            Html.text ""
+                                        ]
+                                )
                             ]
                     )
                     choices
@@ -3474,13 +3685,13 @@ reactPicker model =
             Html.text ""
 
 
-{-| The composer's keys: while the `@` picker is up, the arrows choose,
-Enter or Tab puts the name in and Escape puts the picker away; otherwise
-as `enterSends`.
+{-| The composer's keys: while the picker is up (`@` or `#`), the arrows
+choose, Enter or Tab puts the choice in and Escape puts the picker away;
+otherwise as `enterSends`.
 -}
 composerKeys : Model -> D.Decoder ( Msg, Bool )
 composerKeys model =
-    case mentionChoices model of
+    case pickChoices model of
         [] ->
             enterSends
 
@@ -3488,8 +3699,8 @@ composerKeys model =
             let
                 chosen =
                     case List.drop model.mentionAt choices of
-                        p :: _ ->
-                            ( Mention p, True )
+                        c :: _ ->
+                            ( choose c, True )
 
                         [] ->
                             ( Ignore, False )

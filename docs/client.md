@@ -20,7 +20,7 @@ tooltips. The library never imports a host module.
 | `elm/src/Workshop/Api.elm` | the people's API: decoders, encoders and requests |
 | `elm/src/Workshop/Http.elm` | JSON get and post, the multipart send, the `{ok, error}` envelope, the one CSRF retry |
 | `elm/src/Workshop/Releases.elm` | the releases: decoders, the request, the pane |
-| `elm/src/Workshop/Text.elm` | a message's words as text: backticks mono, http(s) links, tags as chips, never HTML; the composer's guess at whom words tag |
+| `elm/src/Workshop/Text.elm` | a message's words as text: backticks mono, http(s) links, tags and thread references as chips, never HTML; the composer's guess at whom words tag, and what its picker offers for (`pickQuery`) |
 | `elm/src/Workshop/Viewer.elm` | the image viewer's view and its rules |
 | `elm/src/Workshop/Camera.elm` | the optional camera for the host's bar (a port module) |
 | `elm/src/Workshop/Menu.elm` | what the host's menu row needs: the membership decoder and the unread dot |
@@ -200,6 +200,34 @@ The page draws three things people do with each other (docs/workshop.md,
   people"), forgotten five seconds after their last ping, at once when
   their message lands, and when they leave. With reduced motion the dots
   do not bounce. The agent's status keeps its own line under the title.
+
+### Thread references and names
+
+- **The picker.** One picker serves `@` and `#`
+  (`Workshop.Text.pickQuery`: the later of the two at the end of the
+  words, at the start or after a character that is not a letter, digit or
+  `_`). It floats just over the words' box (`.ws-input-box`), its left
+  edge on the box's and never wider than it, at every width (the box is
+  its anchor, not the foot), so it stays over the composer with the
+  on-screen keyboard up. For `#` it lists the Workshop's threads but the
+  open one, whose titles hold what follows the `#` (any case; a hyphen
+  matches a space) or whose id starts with it, the open threads first,
+  then the archived (marked "Archived"), each newest activity first, six
+  at most. The threads are the list's and, the first time `#` is typed,
+  one read of `GET ?archived=all` (the list's own door). A tap, Enter or
+  Tab puts `#<id> ` in; an id typed in full offers nothing (it is a
+  reference already, so Enter sends).
+- **A reference** (`refs` on a message: the threads the server resolved)
+  is a chip, `#` and the title now, cut with an ellipsis, the whole title
+  its tip, a plain link to `<pageBase>/t/<id>` (the host's
+  `onUrlRequest` pushes it: no reload). A rename the page hears (the
+  lobby's `thread` line, the thread's own `thread` event) retitles chips
+  and the picker at once. A `#` and digits the server did not resolve are
+  words.
+- **The name.** A pencil beside the thread's title (it keeps its room)
+  opens the name for editing, as a tap on the title does: Enter or leaving
+  the box saves, Escape cancels. The server decides who may (the thread's
+  maker or an owner).
 
 ### The menu row
 
@@ -410,7 +438,8 @@ Carried over unchanged from the reference: fixed heights for the head, the
 status line, the chip row and the composer; badges and the menu dot keep
 their room; every image box is reserved from its stored size before a byte
 loads; the pill, the viewer, the camera's hint, the drop veil and the
-bell's panel, the `@` picker and the reactions float; the line over the
+bell's panel, the `@` and `#` picker and the reactions float; a
+reference's chip is one line in the words' flow; the line over the
 chips (typing, the aside warning) is always there; the bell's count sits
 over its icon.
 Nothing moves when a control changes. Check a host's integration at 390
@@ -430,7 +459,8 @@ The JS finds the page by these ids and classes, which the Elm draws:
 `keydown` the page reads for the `@` picker), `.ws`
 (the page), `#nav-camera` (the camera), `ws-thumb-<id>` (a thumbnail, for
 focus), and `<workshop-zoom>` (the viewer's stage). The page also draws
-`#ws-typing`, `#ws-aside-warn`, `#ws-mentions`, `#ws-react-pick` and
+`#ws-typing`, `#ws-aside-warn`, `#ws-mentions` (inside `.ws-input-box`),
+`#ws-rename-open`, `#ws-react-pick` and
 `ws-react-<message id>` (a message's reaction control). The bell draws
 `#ws-bell`, `#ws-bell-count`, `#ws-bell-panel` and `#ws-bell-*` inside it. Keep them out of the
 host's own markup.

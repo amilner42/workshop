@@ -16,6 +16,7 @@ module Workshop.Api exposing
     , Tag
     , Thread
     , ThreadPage
+    , ThreadRef
     , Typing
     , activityDecoder
     , answer
@@ -118,7 +119,8 @@ type alias Image =
 
 {-| A message. `aside`: it tags someone, so it is people's alone (the
 agent never reads it); `tags`: whom, their name now, and the tag as it was
-written; `reactions`: people's, in the set's order.
+written; `reactions`: people's, in the set's order; `refs`: the threads
+its words reference (`#12`) that exist, each titled as it is now.
 -}
 type alias Message =
     { id : Int
@@ -134,6 +136,16 @@ type alias Message =
     , aside : Bool
     , tags : List Tag
     , reactions : List Reaction
+    , refs : List ThreadRef
+    }
+
+
+{-| A thread a message's words reference (`#<id>`), as the server
+resolved it: its id and its title now.
+-}
+type alias ThreadRef =
+    { id : Int
+    , title : String
     }
 
 
@@ -299,7 +311,17 @@ messageDecoder =
                     (D.oneOf [ D.field "aside" D.bool, D.succeed False ])
                     (D.oneOf [ D.field "tags" (D.list tagDecoder), D.succeed [] ])
                     (D.oneOf [ D.field "reactions" (D.list reactionDecoder), D.succeed [] ])
+                    |> D.andThen
+                        (\withReactions ->
+                            D.map withReactions
+                                (D.oneOf [ D.field "refs" (D.list threadRefDecoder), D.succeed [] ])
+                        )
             )
+
+
+threadRefDecoder : Decoder ThreadRef
+threadRefDecoder =
+    D.map2 ThreadRef (D.field "id" D.int) (D.field "title" D.string)
 
 
 tagDecoder : Decoder Tag

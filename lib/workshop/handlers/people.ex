@@ -384,12 +384,16 @@ defmodule Workshop.Handlers.People do
       tags = Rules.tags(text, @store.role_holders())
       aside? = tags != []
 
+      # A title the person typed names the thread (the agent will not
+      # rename it); one made from the words is a default.
+      named = title && Rules.check_title(title)
+
       thread =
         existing ||
           @store.create_thread(
-            (title && Rules.check_title(title)) ||
-              if(aside?, do: Rules.aside_title(), else: Rules.title_from(text)),
-            user_id
+            named || if(aside?, do: Rules.aside_title(), else: Rules.title_from(text)),
+            user_id,
+            named != nil
           )
 
       draft = %{

@@ -331,21 +331,37 @@ defmodule Workshop.Store do
     }
   end
 
-  @doc "Make a thread: its title and who made it (nil: the agent)."
-  def create_thread(title, created_by) do
+  @doc """
+  Make a thread: its title, who made it (nil: the agent) and whether a
+  person named it (a title they typed; v4's `named`).
+  """
+  def create_thread(title, created_by, named? \\ false) do
     [[id]] =
       query!(
-        "INSERT INTO workshop_threads (title, created_by, last_message_at, inserted_at) " <>
-          "VALUES ($1, $2::text::uuid, (now() AT TIME ZONE 'UTC'), (now() AT TIME ZONE 'UTC')) RETURNING id",
-        [title, created_by]
+        "INSERT INTO workshop_threads (title, created_by, named, last_message_at, inserted_at) " <>
+          "VALUES ($1, $2::text::uuid, $3, (now() AT TIME ZONE 'UTC'), (now() AT TIME ZONE 'UTC')) RETURNING id",
+        [title, created_by, named?]
       ).rows
 
     thread(id)
   end
 
+  @doc "A person's rename: the title, and the thread is named by a person from now on."
   def rename_thread(id, title) do
-    query!("UPDATE workshop_threads SET title = $2 WHERE id = $1", [id, title])
+    query!("UPDATE workshop_threads SET title = $2, named = true WHERE id = $1", [id, title])
     :ok
+  end
+
+  @doc """
+  The agent's rename: only while no person has named the thread (the
+  write is `WHERE NOT named`, so a person's rename that lands first wins).
+  `:ok`, or `:named` when a person has.
+  """
+  def agent_rename_thread(id, title) do
+    case query!("UPDATE workshop_threads SET title = $2 WHERE id = $1 AND NOT named", [id, title]) do
+      %{num_rows: 1} -> :ok
+      _ -> :named
+    end
   end
 
   def archive_thread(id) do
@@ -505,6 +521,8 @@ defmodule Workshop.Store do
 
     tags = tags_of(ids)
     reactions = reactions_of(ids)
+    referenced = Map.new(raw, fn m -> {m.id, refs_in(m)} end)
+    titles = referenced |> Map.values() |> List.flatten() |> Enum.uniq() |> thread_titles()
 
     Enum.map(raw, fn m ->
       m
@@ -513,7 +531,18 @@ defmodule Workshop.Store do
       |> Map.put(:answer_of, m.answer_of_id && Map.get(cards, m.answer_of_id))
       |> Map.put(:tags, Map.get(tags, m.id, []))
       |> Map.put(:reactions, Map.get(reactions, m.id, []))
+      |> Map.put(:refs, refs_of(Map.fetch!(referenced, m.id), titles))
     end)
+  end
+
+  # The threads a text references (`Workshop.Rules.refs/1`), each titled
+  # as it is now; one that does not exist is left out (its words stay
+  # plain).
+  defp refs_in(%{kind: "text", body: body}) when is_binary(body), do: Workshop.Rules.refs(body)
+  defp refs_in(_), do: []
+
+  defp refs_of(ids, titles) do
+    for id <- ids, title = Map.get(titles, id), title != nil, do: %{id: id, title: title}
   end
 
   # Whom each message tags, with their names as they are now (a rename
