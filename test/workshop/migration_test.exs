@@ -12,7 +12,11 @@ defmodule Workshop.MigrationTest do
 
   alias Workshop.MigrationRepo, as: Repo
 
+  # Each run's own databases: the partition names them, as it names the
+  # test database, so two checkouts running at once never drop each other's.
   defp fresh(db) do
+    db = db <> (System.get_env("MIX_TEST_PARTITION") || "")
+
     config =
       Workshop.TestRepo.config()
       |> Keyword.merge(database: db, pool: DBConnection.ConnectionPool, pool_size: 2)
@@ -96,7 +100,7 @@ defmodule Workshop.MigrationTest do
 
     # Running it again is nothing.
     Repo.put_dynamic_repo(pid)
-    assert Workshop.Migration.current_version() == 4
+    assert Workshop.Migration.current_version() == 5
 
     run(pid, [{1, Workshop.UsersMigration}, {2, Workshop.LibraryMigration}], :down, to: 2)
 
@@ -274,5 +278,94 @@ defmodule Workshop.MigrationTest do
     run(db, [{2, Workshop.LibraryMigrationV4}], :down, to: 2)
     assert version(db) == [["3"]]
     assert shape(db) == v3
+  end
+
+  test "v5 adds agents over v4 without rewriting a row, and its down takes exactly them away" do
+    db = fresh("workshop_test_migration_v5")
+
+    run(
+      db,
+      [
+        {0, Workshop.UsersMigration},
+        {1, Workshop.LibraryMigrationV2},
+        {2, Workshop.LibraryMigrationV3},
+        {3, Workshop.LibraryMigrationV4}
+      ],
+      :up
+    )
+
+    v4 = shape(db)
+
+    # A v4 thread and agent message: read as the deployer's after v5.
+    q(
+      db,
+      "INSERT INTO workshop_threads (title, last_message_at, inserted_at) VALUES ('t', now(), now())"
+    )
+
+    q(
+      db,
+      "INSERT INTO workshop_messages (thread_id, author_kind, kind, body, inserted_at) " <>
+        "SELECT id, 'agent', 'text', 'old', now() FROM workshop_threads"
+    )
+
+    run(db, [{4, Workshop.LibraryMigrationV5}], :up)
+    assert version(db) == [["5"]]
+    assert q(db, "SELECT agent_id FROM workshop_threads") == [[nil]]
+    assert q(db, "SELECT agent_id, handover_ref FROM workshop_messages") == [[nil, nil]]
+
+    q(db, "INSERT INTO users (id, name) VALUES ('00000000-0000-0000-0000-00000000000b', 'bo')")
+
+    insert_agent = fn hash ->
+      q(
+        db,
+        "INSERT INTO workshop_agents (kind, user_id, token_hash, inserted_at) VALUES " <>
+          "('builder', '00000000-0000-0000-0000-00000000000b', decode('#{hash}', 'hex'), now()) RETURNING id"
+      )
+    end
+
+    [[agent_id]] = insert_agent.(String.duplicate("ab", 32))
+
+    # One unrevoked agent a person; only builders are minted; the hash is a sha256.
+    assert_raise Postgrex.Error, fn -> insert_agent.(String.duplicate("cd", 32)) end
+
+    assert_raise Postgrex.Error, fn ->
+      q(
+        db,
+        "INSERT INTO workshop_agents (kind, token_hash, inserted_at) " <>
+          "VALUES ('deployer', decode('#{String.duplicate("ef", 32)}', 'hex'), now())"
+      )
+    end
+
+    assert_raise Postgrex.Error, fn ->
+      q(
+        db,
+        "INSERT INTO workshop_agents (kind, token_hash, inserted_at) VALUES ('builder', 'x', now())"
+      )
+    end
+
+    msg = fn kind, extra ->
+      q(
+        db,
+        "INSERT INTO workshop_messages (thread_id, author_kind, kind, body, agent_id, handover_ref, inserted_at) " <>
+          "SELECT id, 'agent', '#{kind}', 'x', #{extra}, now() FROM workshop_threads"
+      )
+    end
+
+    # A builder's text and handover; never a builder's card, never a
+    # handover without its agent or its ref.
+    msg.("text", "#{agent_id}, NULL")
+    msg.("handover", "#{agent_id}, 'pr-1'")
+    assert_raise Postgrex.Error, fn -> msg.("approval", "#{agent_id}, NULL") end
+    assert_raise Postgrex.Error, fn -> msg.("handover", "NULL, 'pr-1'") end
+    assert_raise Postgrex.Error, fn -> msg.("handover", "#{agent_id}, NULL") end
+    assert_raise Postgrex.Error, fn -> msg.("text", "NULL, 'pr-1'") end
+
+    # Running it again is nothing; down to v4 is v4 exactly.
+    run(db, [{4, Workshop.LibraryMigrationV5}], :up)
+    run(db, [{4, Workshop.LibraryMigrationV5}], :down, to: 4)
+    assert version(db) == [["4"]]
+    assert shape(db) == v4
+
+    assert q(db, "SELECT to_regclass('public.workshop_agents') IS NULL") == [[true]]
   end
 end

@@ -1,5 +1,8 @@
 defmodule Workshop.MixTasksTest do
-  @moduledoc "`mix workshop.grant` and `mix workshop.revoke`: a dry run unless --write."
+  @moduledoc """
+  `mix workshop.grant`, `mix workshop.revoke` and `mix workshop.agent`: a
+  dry run unless --write.
+  """
   use Workshop.DataCase, async: false
 
   setup do
@@ -52,5 +55,34 @@ defmodule Workshop.MixTasksTest do
     assert_received {:mix_shell, :info, [done]}
     assert done =~ "No owner remains: no card can be answered until one is granted"
     assert role_of(second.id) == nil
+  end
+
+  test "mint, list and revoke a builder agent, dry runs first; the token once" do
+    user = account("member")
+    Mix.Tasks.Workshop.Agent.run(["mint", user.name])
+    assert_received {:mix_shell, :info, ["dry run: would mint a builder agent" <> _]}
+    assert Workshop.Store.agents() == []
+
+    Mix.Tasks.Workshop.Agent.run(["mint", user.name, "--write"])
+    assert_received {:mix_shell, :info, [minted]}
+    assert [_, token] = Regex.run(~r/: (wsa_[A-Za-z0-9_-]{43})$/, minted)
+
+    Mix.Tasks.Workshop.Agent.run(["list"])
+    assert_received {:mix_shell, :info, [listed]}
+    assert listed =~ "\"#{user.name}'s agent\" builder for #{user.name}: active"
+    refute listed =~ token
+
+    Mix.Tasks.Workshop.Agent.run(["revoke", user.name])
+    assert_received {:mix_shell, :info, ["dry run: would revoke" <> _]}
+    assert Workshop.Store.unrevoked_agent(user.id)
+    Mix.Tasks.Workshop.Agent.run(["revoke", user.name, "--write"])
+    assert_received {:mix_shell, :info, ["revoked agent " <> _]}
+    refute Workshop.Store.unrevoked_agent(user.id)
+
+    assert_raise Mix.Error, fn ->
+      Mix.Tasks.Workshop.Agent.run(["mint", user.name, "--name", "x"])
+    end
+
+    assert_raise Mix.Error, fn -> Mix.Tasks.Workshop.Agent.run(["bogus"]) end
   end
 end

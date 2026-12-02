@@ -269,15 +269,29 @@ defmodule Workshop.Rules do
 
   @doc "A card's `ref`: 1 to 64 of letters, digits and `-_.:/#@`."
   def check_ref(ref) do
+    if ref_chars?(ref, max_ref()),
+      do: {:ok, ref},
+      else: {:error, "A ref is 1 to 64 letters, digits or -_.:/#@."}
+  end
+
+  @doc "The longest ref a handover may carry (a pull request and a full SHA-256 commit fit)."
+  def max_handover_ref, do: 120
+
+  @doc "A handover's `ref`: 1 to 120 of letters, digits and `-_.:/#@`."
+  def check_handover_ref(ref) do
+    if ref_chars?(ref, max_handover_ref()),
+      do: {:ok, ref},
+      else: {:error, "A handover's ref is 1 to 120 letters, digits or -_.:/#@."}
+  end
+
+  defp ref_chars?(ref, most) when is_binary(ref) do
     len = Text.length(ref)
 
-    if len >= 1 and len <= max_ref() and
-         Enum.all?(Text.graphemes(ref), &Text.contains?(@ref_chars, &1)) do
-      {:ok, ref}
-    else
-      {:error, "A ref is 1 to 64 letters, digits or -_.:/#@."}
-    end
+    len >= 1 and len <= most and
+      Enum.all?(Text.graphemes(ref), &Text.contains?(@ref_chars, &1))
   end
+
+  defp ref_chars?(_ref, _most), do: false
 
   @doc """
   A status as the agent sends it: a known state and a line, as

@@ -65,8 +65,14 @@ defmodule Workshop.Handlers.People do
   page is a keyset on (activity, id), so threads made by the hundred never
   push an older one out of reach: it is a page further.
   """
-  def list_page(reader, pin?, before) do
+  def list_page(reader, pin?, before, opts \\ [])
+
+  def list_page(reader, pin?, before, []) do
     pinned_page(reader, pin?, before, &@store.threads(&1, &2, &3))
+  end
+
+  def list_page(reader, pin?, before, opts) do
+    pinned_page(reader, pin?, before, &@store.threads(&1, &2, &3, opts))
   end
 
   defp pinned_page(reader, pin?, before, fetch) do
@@ -367,6 +373,10 @@ defmodule Workshop.Handlers.People do
   people, and never the agent's (no inbox wake-up; the agent's reads leave
   it out). A new thread whose first message is an aside, given no title,
   is titled `Workshop.Rules.aside_title/0`, never from its words.
+
+  A new thread is owned by the writer's active builder agent when they
+  have one (`Workshop.Store.active_builder/1`: its inbox hears it, and only
+  it), else by the deployer.
   """
   def post_json(reader, thread, text, title, client_ref, files, now_ms) do
     with {:ok, {user_id, _role}} <- Rules.enter(reader),
@@ -393,7 +403,8 @@ defmodule Workshop.Handlers.People do
           @store.create_thread(
             named || if(aside?, do: Rules.aside_title(), else: Rules.title_from(text)),
             user_id,
-            named != nil
+            named != nil,
+            @store.active_builder(user_id)
           )
 
       draft = %{

@@ -104,7 +104,9 @@ defmodule Workshop.Store do
     t.status_state, t.status_text,
     (extract(epoch from t.status_at) * 1000)::bigint,
     (extract(epoch from t.inserted_at) * 1000)::bigint,
-    t.created_by::text
+    t.created_by::text,
+    #{owner_cols()},
+    #{status_agent_cols()}
     """
   end
 
@@ -116,7 +118,49 @@ defmodule Workshop.Store do
     t.status_state, t.status_text,
     (extract(epoch from t.status_at) * 1000)::bigint,
     (extract(epoch from t.inserted_at) * 1000)::bigint,
-    t.created_by::text
+    t.created_by::text,
+    #{owner_cols()},
+    #{status_agent_cols()}
+    """
+  end
+
+  # Whether agent `a` is active: not revoked, and the person it works for
+  # holds a Workshop role now (an account gone, or its role taken, and its
+  # agent is nobody's).
+  @active_agent "a.revoked_at IS NULL AND EXISTS " <>
+                  "(SELECT 1 FROM users u WHERE u.id = a.user_id AND u.workshop_role IS NOT NULL)"
+
+  # What agent `a` is called: it has no name of its own, only the person
+  # it works for, as their username is now ("Bo's agent"), so it follows a
+  # rename and cannot pass for the deployer or for anyone else.
+  @agent_name "(coalesce((SELECT u.name FROM users u WHERE u.id = a.user_id), 'Someone') || '''s agent')"
+
+  @doc "How a builder is called, from its person's username now: `\"<username>'s agent\"`."
+  def builder_name(username) when is_binary(username), do: username <> "'s agent"
+
+  # Agent $n still active and still owning thread `t` (a write's guard,
+  # in the write's own statement).
+  defp owns_sql(n),
+    do:
+      "EXISTS (SELECT 1 FROM workshop_agents a WHERE a.id = $#{n} AND a.id = t.agent_id AND #{@active_agent})"
+
+  # The agent a thread belongs to now: its `agent_id` while that agent is
+  # active, else nobody, which is the deployer. Read so on every query,
+  # never written back, so a revoked agent's threads are the deployer's at
+  # once.
+  defp owner_cols do
+    """
+    (SELECT a.id FROM workshop_agents a WHERE a.id = t.agent_id AND #{@active_agent}),
+    (SELECT #{@agent_name} FROM workshop_agents a WHERE a.id = t.agent_id AND #{@active_agent})
+    """
+  end
+
+  # The builder that set the thread's status line, as messages name their
+  # writer (null: the deployer, or no status).
+  defp status_agent_cols do
+    """
+    t.status_agent_id,
+    (SELECT #{@agent_name} FROM workshop_agents a WHERE a.id = t.status_agent_id)
     """
   end
 
@@ -165,23 +209,30 @@ defmodule Workshop.Store do
     #{thread_cols(view)}, #{unread},
     EXISTS (SELECT 1 FROM workshop_messages p WHERE p.thread_id = t.id AND p.approval_state = 'pending'),
     (extract(epoch from #{activity(view)}) * 1000000)::bigint,
-    last.author_kind, last.user_id, last.text, last.images, last.card_state
+    last.author_kind, last.user_id, last.text, last.images, last.card_state, last.agent_name
     """
   end
 
-  defp listed_from(view) do
+  # `no_cards`: a builder's list, whose previews never show a card's state
+  # nor an owner's answer (`Workshop.Handlers.Agent`, a builder reads no
+  # approval facts).
+  defp listed_from(view, opts) do
+    kinds =
+      if opts[:no_cards], do: "('text', 'approval')", else: "('text', 'approval', 'answer')"
+
     """
     FROM workshop_threads t
     #{if view == :agent, do: @agent_seen, else: ""}
     LEFT JOIN LATERAL (
       SELECT m.author_kind, m.user_id::text AS user_id,
+             (SELECT #{@agent_name} FROM workshop_agents a WHERE a.id = m.agent_id) AS agent_name,
              CASE WHEN m.kind = 'approval' THEN coalesce(m.approval_title, '') ELSE left(m.body, 200) END AS text,
              (SELECT count(*) FROM workshop_files f WHERE f.message_id = m.id) AS images,
              CASE WHEN m.kind = 'approval' THEN m.approval_state
                   WHEN m.kind = 'answer' THEN (SELECT c.approval_state FROM workshop_messages c WHERE c.id = m.answer_of)
              END AS card_state
         FROM workshop_messages m
-       WHERE m.thread_id = t.id AND m.kind IN ('text', 'approval', 'answer')
+       WHERE m.thread_id = t.id AND m.kind IN #{kinds}
              #{if view == :agent, do: "AND NOT m.aside", else: ""}
        ORDER BY m.id DESC LIMIT 1
     ) last ON true
@@ -222,7 +273,7 @@ defmodule Workshop.Store do
       end
 
     query!(
-      "SELECT #{listed_cols(view)} #{listed_from(view)} #{which}" <>
+      "SELECT #{listed_cols(view)} #{listed_from(view, opts)} #{which}" <>
         keyset <>
         " ORDER BY #{activity(view)} DESC, t.id DESC LIMIT $#{length(params) + 1}",
       params ++ [limit]
@@ -239,7 +290,7 @@ defmodule Workshop.Store do
     params = if reader, do: [reader], else: []
 
     query!(
-      "SELECT #{listed_cols(view)} #{listed_from(view)} WHERE t.id IN " <>
+      "SELECT #{listed_cols(view)} #{listed_from(view, [])} WHERE t.id IN " <>
         "(SELECT p.thread_id FROM workshop_messages p WHERE p.approval_state = 'pending') " <>
         "ORDER BY #{activity(view)} DESC, t.id DESC LIMIT 50",
       params
@@ -248,19 +299,33 @@ defmodule Workshop.Store do
   end
 
   defp listed_maps(rows) do
-    split = Enum.map(rows, &Enum.split(&1, 10))
+    split = Enum.map(rows, &Enum.split(&1, 14))
 
     named =
       names(for {_, [_, _, _, "user", user_id | _]} <- split, user_id != nil, do: user_id)
 
     Enum.map(split, fn {cols,
-                        [count, pending, order_us, author_kind, user_id, text, images, card]} ->
+                        [
+                          count,
+                          pending,
+                          order_us,
+                          author_kind,
+                          user_id,
+                          text,
+                          images,
+                          card,
+                          agent_name
+                        ]} ->
       preview =
         if author_kind do
           %{
             agent: author_kind == "agent",
             user_id: user_id,
-            name: if(author_kind == "agent", do: "Agent", else: name_or_someone(named, user_id)),
+            name:
+              if(author_kind == "agent",
+                do: agent_name || agent_label(),
+                else: name_or_someone(named, user_id)
+              ),
             text: text || "",
             images: images,
             card_state: card
@@ -315,9 +380,20 @@ defmodule Workshop.Store do
          text,
          status_ms,
          inserted_ms,
-         by
+         by,
+         agent_id,
+         agent_name,
+         status_agent_id,
+         status_agent_name
        ]) do
-    status = if state, do: %{state: state, text: text || "", at_ms: status_ms || 0}
+    status =
+      if state,
+        do: %{
+          state: state,
+          text: text || "",
+          at_ms: status_ms || 0,
+          agent: status_agent_id && %{id: status_agent_id, name: status_agent_name}
+        }
 
     %{
       id: id,
@@ -327,23 +403,32 @@ defmodule Workshop.Store do
       last_message_id: last_id,
       status: status,
       inserted_ms: inserted_ms,
-      created_by: by
+      created_by: by,
+      agent: agent_id && %{id: agent_id, name: agent_name}
     }
   end
 
-  @doc """
-  Make a thread: its title, who made it (nil: the agent) and whether a
-  person named it (a title they typed; v4's `named`).
-  """
-  def create_thread(title, created_by, named? \\ false) do
-    [[id]] =
-      query!(
-        "INSERT INTO workshop_threads (title, created_by, named, last_message_at, inserted_at) " <>
-          "VALUES ($1, $2::text::uuid, $3, (now() AT TIME ZONE 'UTC'), (now() AT TIME ZONE 'UTC')) RETURNING id",
-        [title, created_by, named?]
-      ).rows
+  @doc "How an agent's words are signed when no minted agent wrote them: the deployer."
+  def agent_label, do: "Agent"
 
-    thread(id)
+  @doc """
+  Make a thread: its title, who made it (nil: an agent), whether a person
+  named it (a title they typed; v4's `named`) and the agent that owns it
+  (nil: the deployer; v5).
+  """
+  def create_thread(title, created_by, named? \\ false, agent_id \\ nil) do
+    # An owning builder must still be active as the row is written (else
+    # nothing is written, and the answer is nil).
+    case query!(
+           "INSERT INTO workshop_threads (title, created_by, named, agent_id, last_message_at, inserted_at) " <>
+             "SELECT $1, $2::text::uuid, $3, $4, (now() AT TIME ZONE 'UTC'), (now() AT TIME ZONE 'UTC') " <>
+             "WHERE $4::bigint IS NULL OR EXISTS " <>
+             "(SELECT 1 FROM workshop_agents a WHERE a.id = $4 AND #{@active_agent}) RETURNING id",
+           [title, created_by, named?, agent_id]
+         ).rows do
+      [[id]] -> thread(id)
+      _ -> nil
+    end
   end
 
   @doc "A person's rename: the title, and the thread is named by a person from now on."
@@ -354,14 +439,29 @@ defmodule Workshop.Store do
 
   @doc """
   The agent's rename: only while no person has named the thread (the
-  write is `WHERE NOT named`, so a person's rename that lands first wins).
-  `:ok`, or `:named` when a person has.
+  write is `WHERE NOT named`, so a person's rename that lands first wins),
+  and for a builder (`agent_id`) only while it is active and owns the
+  thread, in the same statement. `:ok`, `:named` when a person has, or
+  `:gone` when the builder no longer may.
   """
-  def agent_rename_thread(id, title) do
-    case query!("UPDATE workshop_threads SET title = $2 WHERE id = $1 AND NOT named", [id, title]) do
-      %{num_rows: 1} -> :ok
-      _ -> :named
+  def agent_rename_thread(id, title, agent_id \\ nil) do
+    case query!(
+           "UPDATE workshop_threads t SET title = $2 WHERE t.id = $1 AND NOT t.named " <>
+             "AND ($3::bigint IS NULL OR #{owns_sql(3)})",
+           [id, title, agent_id]
+         ) do
+      %{num_rows: 1} ->
+        :ok
+
+      _ ->
+        if agent_id && not owns?(id, agent_id), do: :gone, else: :named
     end
+  end
+
+  @doc "Whether builder `agent_id` is active and owns thread `id`, now."
+  def owns?(id, agent_id) do
+    query!("SELECT 1 FROM workshop_threads t WHERE t.id = $1 AND #{owns_sql(2)}", [id, agent_id]).num_rows ==
+      1
   end
 
   def archive_thread(id) do
@@ -378,24 +478,35 @@ defmodule Workshop.Store do
     :ok
   end
 
-  @doc "Replace the thread's status (nil clears it)."
-  def set_status(id, nil) do
-    query!(
-      "UPDATE workshop_threads SET status_state = NULL, status_text = NULL, status_at = NULL WHERE id = $1",
-      [id]
-    )
+  @doc """
+  Replace the thread's status (nil clears it), saying which builder set it
+  (`agent_id`; nil: the deployer). A builder's write lands only while it is
+  active and owns the thread, in the same statement: `:ok`, or `:gone`.
+  """
+  def set_status(id, status, agent_id \\ nil)
 
-    :ok
+  def set_status(id, nil, agent_id) do
+    guarded(
+      "UPDATE workshop_threads t SET status_state = NULL, status_text = NULL, status_at = NULL, " <>
+        "status_agent_id = NULL WHERE t.id = $1 AND ($2::bigint IS NULL OR #{owns_sql(2)})",
+      [id, agent_id]
+    )
   end
 
-  def set_status(id, %{state: state, text: text, at_ms: at_ms}) do
-    query!(
-      "UPDATE workshop_threads SET status_state = $2, status_text = $3, " <>
-        "status_at = (to_timestamp($4::double precision / 1000) AT TIME ZONE 'UTC') WHERE id = $1",
-      [id, state, text, at_ms]
+  def set_status(id, %{state: state, text: text, at_ms: at_ms}, agent_id) do
+    guarded(
+      "UPDATE workshop_threads t SET status_state = $2, status_text = $3, " <>
+        "status_at = (to_timestamp($4::double precision / 1000) AT TIME ZONE 'UTC'), " <>
+        "status_agent_id = $5 WHERE t.id = $1 AND ($5::bigint IS NULL OR #{owns_sql(5)})",
+      [id, state, text, at_ms, agent_id]
     )
+  end
 
-    :ok
+  defp guarded(sql, params) do
+    case query!(sql, params) do
+      %{num_rows: 1} -> :ok
+      _ -> :gone
+    end
   end
 
   # ---------- Messages ----------
@@ -411,7 +522,8 @@ defmodule Workshop.Store do
     WHERE m.approval_state = 'approved' AND m.approval_ref LIKE 'deploy-%'
       AND r.sha = substr(m.approval_ref, 8)
     ORDER BY r.number LIMIT 1),
-  m.aside
+  m.aside, m.agent_id, (SELECT #{@agent_name} FROM workshop_agents a WHERE a.id = m.agent_id),
+  m.handover_ref
   """
 
   @doc """
@@ -420,7 +532,9 @@ defmodule Workshop.Store do
   aside (a page is still `limit` of the others).
   """
   def messages(thread_id, before, limit, opts \\ []) do
-    hide = if opts[:agent], do: " AND NOT m.aside", else: ""
+    hide =
+      if(opts[:agent], do: " AND NOT m.aside", else: "") <>
+        if opts[:no_answers], do: " AND m.kind <> 'answer'", else: ""
 
     rows =
       if before > 0 do
@@ -448,16 +562,37 @@ defmodule Workshop.Store do
   end
 
   @doc """
-  People's messages (texts and answers) with an id after the cursor,
-  oldest first: the agent's inbox, so never an aside. An aside's id is
-  simply passed over: the next message after it is found by the same
+  An agent's inbox: the lines after the cursor that are its, oldest first,
+  never an aside. An aside's id (and any line that is another agent's) is
+  simply passed over: the next line after it is found by the same
   `id > cursor`, so the cursor never waits on one.
+
+  `nil` is the deployer: people's texts in the threads it owns (no active
+  agent's), every owner's answer to a card (cards are the deployer's
+  alone), and every builder's handover. An agent id is that builder:
+  people's texts in the threads it owns now, nothing else.
   """
-  def inbox(cursor, limit) do
+  def inbox(cursor, limit, agent_id \\ nil)
+
+  def inbox(cursor, limit, nil) do
+    query!(
+      "SELECT #{@message_cols} FROM workshop_messages m WHERE m.id > $1 AND (" <>
+        "(m.author_kind = 'user' AND NOT m.aside AND (m.kind = 'answer' OR NOT EXISTS " <>
+        "(SELECT 1 FROM workshop_threads t JOIN workshop_agents a ON a.id = t.agent_id " <>
+        "WHERE t.id = m.thread_id AND #{@active_agent}))) " <>
+        "OR m.kind = 'handover') ORDER BY m.id LIMIT $2",
+      [cursor, limit]
+    ).rows
+    |> hydrate()
+  end
+
+  def inbox(cursor, limit, agent_id) when is_integer(agent_id) do
     query!(
       "SELECT #{@message_cols} FROM workshop_messages m WHERE m.id > $1 AND m.author_kind = 'user' " <>
-        "AND NOT m.aside ORDER BY m.id LIMIT $2",
-      [cursor, limit]
+        "AND NOT m.aside AND m.kind = 'text' AND EXISTS " <>
+        "(SELECT 1 FROM workshop_threads t JOIN workshop_agents a ON a.id = t.agent_id " <>
+        "WHERE t.id = m.thread_id AND a.id = $3 AND #{@active_agent}) ORDER BY m.id LIMIT $2",
+      [cursor, limit, agent_id]
     ).rows
     |> hydrate()
   end
@@ -609,7 +744,10 @@ defmodule Workshop.Store do
          spent_ms,
          withdrawn_ms,
          live_in,
-         aside
+         aside,
+         agent_id,
+         agent_name,
+         handover_ref
        ]) do
     %{
       id: id,
@@ -636,16 +774,19 @@ defmodule Workshop.Store do
           },
       answer_of_id: answer_of,
       inserted_ms: inserted_ms,
-      aside: aside == true
+      aside: aside == true,
+      agent: agent_id && %{id: agent_id, name: agent_name},
+      handover_ref: handover_ref
     }
   end
 
   @doc """
   Write a message and its images in one transaction and move the thread's
   `last_message_at`; answers the message as read back. `draft` is a map:
-  thread_id, user_id (nil: the agent), kind, body, replies, card
+  thread_id, user_id (nil: an agent), kind, body, replies, card
   (`{title, ref}` or nil), answer_of, uploads (`%{content_type, width,
-  height, bytes}`).
+  height, bytes}`), and optionally tags, `agent_id` (the minted agent that
+  writes it; nil: the deployer) and `handover_ref`.
   """
   def post(draft) do
     {:ok, id} =
@@ -661,9 +802,9 @@ defmodule Workshop.Store do
         [[id]] =
           query!(
             "INSERT INTO workshop_messages (thread_id, author_kind, user_id, author_role, kind, body, replies, " <>
-              "approval_title, approval_ref, approval_state, answer_of, aside, inserted_at) " <>
+              "approval_title, approval_ref, approval_state, answer_of, aside, agent_id, handover_ref, inserted_at) " <>
               "VALUES ($1, $2, $3::text::uuid, (SELECT workshop_role FROM users WHERE id = $3::text::uuid), " <>
-              "$4, $5, $6, $7, $8, $9, $10, $11, (now() AT TIME ZONE 'UTC')) RETURNING id",
+              "$4, $5, $6, $7, $8, $9, $10, $11, $12, $13, (now() AT TIME ZONE 'UTC')) RETURNING id",
             [
               draft.thread_id,
               if(draft.user_id, do: "user", else: "agent"),
@@ -675,7 +816,9 @@ defmodule Workshop.Store do
               ref,
               state,
               draft.answer_of,
-              tags != []
+              tags != [],
+              Map.get(draft, :agent_id),
+              Map.get(draft, :handover_ref)
             ]
           ).rows
 
@@ -727,12 +870,37 @@ defmodule Workshop.Store do
     repo().transaction(fn ->
       query!("SELECT pg_advisory_xact_lock($1)", [:erlang.phash2({:workshop, draft.user_id})])
       if draft.uploads != [], do: query!("SELECT pg_advisory_xact_lock($1)", [@store_lock])
+      held_by_builder!(draft)
 
       case check.(usage(draft.user_id)) do
         :ok -> post(draft)
         {:error, sentence} -> repo().rollback(sentence)
       end
     end)
+  end
+
+  # A builder's message (`agent_id`) lands only while that builder is
+  # active and owns the thread: checked in the write's own transaction,
+  # holding the thread's, the agent's and its person's rows (FOR SHARE), so
+  # a revoke or a role taken waits for the write or wins before it. Else
+  # nothing is written: `{:error, :gone}`.
+  defp held_by_builder!(draft) do
+    case Map.get(draft, :agent_id) do
+      nil ->
+        :ok
+
+      agent_id ->
+        held =
+          query!(
+            "SELECT 1 FROM workshop_threads t JOIN workshop_agents a ON a.id = t.agent_id " <>
+              "JOIN users u ON u.id = a.user_id WHERE t.id = $1 AND a.id = $2 " <>
+              "AND a.revoked_at IS NULL AND u.workshop_role IS NOT NULL FOR SHARE",
+            [draft.thread_id, agent_id]
+          ).num_rows == 1
+
+        if not held, do: repo().rollback(:gone)
+        :ok
+    end
   end
 
   @doc """
@@ -803,12 +971,21 @@ defmodule Workshop.Store do
         else: ""
 
     case query!(
-           "SELECT f.id, f.content_type, f.size, f.width, f.height, f.bytes FROM workshop_files f " <>
+           "SELECT f.id, f.content_type, f.size, f.width, f.height, f.bytes, " <>
+             "(SELECT m.thread_id FROM workshop_messages m WHERE m.id = f.message_id) FROM workshop_files f " <>
              "WHERE f.id = $1 AND f.message_id IS NOT NULL" <> hide,
            [id]
          ).rows do
-      [[id, type, size, w, h, bytes]] ->
-        %{id: id, content_type: type, size: size, width: w, height: h, bytes: bytes}
+      [[id, type, size, w, h, bytes, thread_id]] ->
+        %{
+          id: id,
+          content_type: type,
+          size: size,
+          width: w,
+          height: h,
+          bytes: bytes,
+          thread_id: thread_id
+        }
 
       _ ->
         nil
@@ -864,6 +1041,112 @@ defmodule Workshop.Store do
       end
 
     %{day_messages: messages, day_bytes: bytes, total_bytes: total}
+  end
+
+  # ---------- Agents ----------
+
+  @agent_cols "a.id, #{@agent_name}, a.kind, a.user_id::text, a.token_hash"
+
+  defp agent_map([id, name, kind, user_id, hash]),
+    do: %{id: id, name: name, kind: kind, user_id: user_id, token_hash: hash}
+
+  @doc """
+  The active agent whose token hashes to `hash` (sha256), or nil: never a
+  revoked one, nor one whose person holds no role now.
+  `%{id, name, kind, user_id, token_hash}`.
+  """
+  def agent_by_token_hash(hash) when is_binary(hash) do
+    case query!(
+           "SELECT #{@agent_cols} FROM workshop_agents a WHERE a.token_hash = $1 AND #{@active_agent}",
+           [hash]
+         ).rows do
+      [row] -> agent_map(row)
+      _ -> nil
+    end
+  end
+
+  @doc "The id of the person's active builder, or nil: whose new threads it owns."
+  def active_builder(user_id) when is_binary(user_id) do
+    case query!(
+           "SELECT a.id FROM workshop_agents a WHERE a.user_id = $1::text::uuid " <>
+             "AND a.kind = 'builder' AND #{@active_agent}",
+           [user_id]
+         ).rows do
+      [[id]] -> id
+      _ -> nil
+    end
+  end
+
+  def active_builder(_), do: nil
+
+  @doc "The person's agent not yet revoked (active or not: their role may be gone), or nil."
+  def unrevoked_agent(user_id) when is_binary(user_id) do
+    case query!(
+           "SELECT #{@agent_cols} FROM workshop_agents a WHERE a.user_id = $1::text::uuid AND a.revoked_at IS NULL",
+           [user_id]
+         ).rows do
+      [row] -> agent_map(row)
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Write a new agent: `{:ok, agent}`, or `{:error, :person_has_one}` when
+  the unique index refuses it (a race with another mint).
+  """
+  def insert_agent(user_id, kind, hash) do
+    case repo().query(
+           "INSERT INTO workshop_agents (kind, user_id, token_hash, inserted_at) " <>
+             "VALUES ($1, $2::text::uuid, $3, (now() AT TIME ZONE 'UTC')) RETURNING id",
+           [kind, user_id, hash]
+         ) do
+      {:ok, %{rows: [[id]]}} ->
+        [row] = query!("SELECT #{@agent_cols} FROM workshop_agents a WHERE a.id = $1", [id]).rows
+        {:ok, agent_map(row)}
+
+      {:error, %Postgrex.Error{postgres: %{constraint: "workshop_agents_one_a_person"}}} ->
+        {:error, :person_has_one}
+    end
+  end
+
+  @doc "Revoke an agent: `revoked_at` set once. True when this call wrote it."
+  def revoke_agent(id) when is_integer(id) do
+    query!(
+      "UPDATE workshop_agents SET revoked_at = (now() AT TIME ZONE 'UTC') WHERE id = $1 AND revoked_at IS NULL",
+      [id]
+    ).num_rows == 1
+  end
+
+  @doc "How many threads name this agent as their owner."
+  def agent_thread_count(id) when is_integer(id) do
+    [[n]] = query!("SELECT count(*) FROM workshop_threads WHERE agent_id = $1", [id]).rows
+    n
+  end
+
+  @doc """
+  Every agent ever minted, newest first: `%{id, name, kind, person,
+  active, revoked, threads}` (`person` the account's username now, nil
+  when the account is gone).
+  """
+  def agents do
+    query!(
+      "SELECT a.id, #{@agent_name}, a.kind, (SELECT u.name FROM users u WHERE u.id = a.user_id), " <>
+        "#{@active_agent}, a.revoked_at IS NOT NULL, " <>
+        "(SELECT count(*) FROM workshop_threads t WHERE t.agent_id = a.id) " <>
+        "FROM workshop_agents a ORDER BY a.id DESC",
+      []
+    ).rows
+    |> Enum.map(fn [id, name, kind, person, active, revoked, threads] ->
+      %{
+        id: id,
+        name: name,
+        kind: kind,
+        person: person,
+        active: active,
+        revoked: revoked,
+        threads: threads
+      }
+    end)
   end
 
   # ---------- Broadcasts ----------

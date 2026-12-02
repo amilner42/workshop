@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# The laptop side of the Workshop (docs/agent.md): the agent's session talks to the app's agent API through this.
+# The laptop side of the Workshop (docs/agent.md): an agent's session talks to the app's agent API through this.
 #
-#   bin/workshop wait [--after ID]        long-poll until people write (or answer a card);
-#                                         print one JSON line per message, then
-#                                         {"cursor": N}; exit 0. The cursor is kept in
-#                                         $WORKSHOP_CONFIG_DIR/workshop.cursor.
+#   bin/workshop whoami                   this token's agent: {agent: {id, name, kind}, works_for};
+#                                         kind "deployer" (may ship) or "builder" (may not)
+#   bin/workshop wait [--after ID]        long-poll until this agent's lines arrive (people
+#                                         writing in its threads; for the deployer also card
+#                                         answers and handovers); print one JSON line per
+#                                         message, then {"cursor": N}; exit 0. The cursor is
+#                                         kept per agent in $WORKSHOP_CONFIG_DIR: workshop.cursor
+#                                         for the deployer, workshop.builder-<id>.cursor for a
+#                                         builder.
 #   bin/workshop send (--thread ID | --new "Title") [--text "..."] [--image path]... [--reply "..."]... [--status]
 #                                         up to 10 images (PNG, JPEG, WebP, GIF; 6 MB each,
 #                                         24 MB together); the words may be left out when
@@ -32,6 +37,14 @@
 #                                         after a deploy: its entry (a correction replaces it);
 #                                         information, never an approval
 #   bin/workshop releases [--before N]    the entries, newest first, and what is live
+#   bin/workshop handover --thread ID --ref REF --text "..."
+#                                         a builder hands the thread's work to the deployer
+#                                         (REF: e.g. pr-12@<full head sha>); information,
+#                                         never an approval
+#
+# A builder's token is refused (exit 8) at approval, approved, spend,
+# withdraw and release, and when it writes, sets the status or renames in a
+# thread that is not its own.
 #
 # Environment:
 #   WORKSHOP_URL         the app's origin, https (or http://localhost, http://127.0.0.1); required
@@ -51,9 +64,11 @@
 # 5 the request was refused (4xx, its message on stderr); 6 the network or
 # the server failed after retries; 7 an --image that is missing, not a
 # file, unreadable, over 6 MB, or the images over 24 MB together (nothing
-# sent); 15 `rename` refused: a person named the thread (theirs stands).
-# Needs bash, curl, and jq or python3; `approved` always needs python3
-# (its verdict is read in one place, by python3).
+# sent); 8 refused for this agent's kind (403: a builder at a deployer's
+# door, or in another agent's thread; the sentence on stderr); 15 `rename`
+# refused: a person named the thread (theirs stands). Needs bash, curl,
+# and jq or python3; `approved` always needs python3 (its verdict is read
+# in one place, by python3).
 set -euo pipefail
 
 CONFIG_DIR="${WORKSHOP_CONFIG_DIR:-$HOME/.config/workshop}"
@@ -61,7 +76,7 @@ ENV_FILE="$CONFIG_DIR/workshop.env"
 CURSOR_FILE="$CONFIG_DIR/workshop.cursor"
 
 die() { echo "workshop: $2" >&2; exit "$1"; }
-usage() { sed -n '2,56p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,70p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 PREFIX="${WORKSHOP_ENV_PREFIX:-}"
 [[ "$PREFIX" =~ ^[A-Za-z0-9_]*$ ]] || die 2 "WORKSHOP_ENV_PREFIX is letters, digits and _ only"
@@ -166,6 +181,26 @@ v = json.load(sys.stdin).get(sys.argv[1])
 print("" if v is None else (json.dumps(v) if isinstance(v,(dict,list)) else v))' "$1"
   fi
 }
+json_agent_key() { # whoami's answer -> "deployer" or "builder-<id>" (nothing for any other shape)
+  if [[ $JSON == jq ]]; then
+    jq -r '(.agent // {}) as $a
+      | if $a.kind == "deployer" then "deployer"
+        elif $a.kind == "builder" and ($a.id | type) == "number" and $a.id > 0 and ($a.id | floor) == $a.id
+        then "builder-\($a.id)" else empty end' 2>/dev/null || true
+    return
+  fi
+  python3 -I -c '
+import json, sys, re
+try:
+    a = json.load(sys.stdin).get("agent") or {}
+except Exception:
+    a = {}
+k, i = a.get("kind"), a.get("id")
+if k == "deployer":
+    print("deployer")
+elif k == "builder" and type(i) is int and i > 0:
+    print("builder-%d" % i)' 2>/dev/null || true
+}
 json_message_id() { # the new card's id, alone
   if [[ $JSON == jq ]]; then jq -r '.message.id'; else
     python3 -I -c 'import json,sys; print(json.load(sys.stdin)["message"]["id"])'
@@ -237,6 +272,7 @@ api() {
       404) rm -f "$out"; die 4 "404 on $method $path: a wrong or missing token, or nothing there" ;;
       409) if [[ -n "$CONFLICT_EXIT" ]]; then body="$(json_error <"$out")"; rm -f "$out"; die "$CONFLICT_EXIT" "${body:-refused}"; fi
            body="$(json_error <"$out")"; rm -f "$out"; die 5 "$status on $method $path: ${body:-refused}" ;;
+      403) body="$(json_error <"$out")"; rm -f "$out"; die 8 "403 on $method $path: ${body:-refused for this agent}" ;;
       4??) [[ "$status" == 429 ]] || { body="$(json_error <"$out")"; rm -f "$out"; die 5 "$status on $method $path: ${body:-refused}"; } ;;
     esac
     attempt=$((attempt + 1))
@@ -259,6 +295,30 @@ sys.stdout.write(re.sub("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\
 }
 
 save_cursor() { mkdir -p "$CONFIG_DIR"; umask 077; printf '%s\n' "$1" >"$CURSOR_FILE"; }
+
+# Each agent keeps its own cursor, so one agent's wait never moves
+# another's (two agents in one config directory included): the deployer's
+# is workshop.cursor (as before there were builders), a builder's
+# workshop.builder-<id>.cursor. Asked of the server (whoami); a server too
+# old to answer it (404) has no builders, so the token is the deployer's
+# (and a wrong one is told so by the inbox).
+pick_cursor_file() {
+  local who rc=0 key errf
+  errf="$(mktemp)"
+  who="$(api GET /agent/whoami 2>"$errf")" || rc=$?
+  if ((rc == 4)); then
+    rm -f "$errf"; return 0
+  elif ((rc != 0)); then
+    cat "$errf" >&2; rm -f "$errf"; exit "$rc"
+  fi
+  rm -f "$errf"
+  key="$(printf '%s' "$who" | json_agent_key)"
+  case "$key" in
+    deployer) ;;
+    builder-*) CURSOR_FILE="$CONFIG_DIR/workshop.$key.cursor" ;;
+    *) die 6 "whoami answered something this script does not understand" ;;
+  esac
+}
 
 # stage_images PATH...: copies each image into a fresh private directory
 # under names of our own (1, 2, ...) and appends a curl form part for each
@@ -307,9 +367,38 @@ stage_images() {
 cmd="${1:-}"; [[ -n "$cmd" ]] || usage; shift
 
 case "$cmd" in
+  whoami)
+    (($# == 0)) || usage
+    api GET /agent/whoami | clean; echo
+    ;;
+
+  handover)
+    # A builder's finished work, handed to the deployer in the thread: a
+    # line people see and one in the deployer's inbox. Information, never
+    # an approval: the deployer treats it as a member's change.
+    thread="" ref="" text=""
+    while (($#)); do
+      (($# >= 2)) || usage
+      case "$1" in
+        --thread) [[ "$2" =~ ^[0-9]+$ ]] || usage; thread="$2" ;;
+        --ref) ref="$2" ;;
+        --text) text="$2" ;;
+        *) usage ;;
+      esac
+      shift 2
+    done
+    [[ -n "$thread" && -n "$ref" && -n "$text" ]] || usage
+    tmp="$(mktemp)"
+    trap 'rm -f "$tmp"' EXIT
+    json_build thread_id n "$thread" ref s "$ref" text s "$text" >"$tmp"
+    api POST /agent/handover -H 'content-type: application/json' --data-binary "@$tmp" | clean
+    echo
+    ;;
+
   wait)
     after=""
     while (($#)); do case "$1" in --after) after="$2"; shift 2 ;; *) usage ;; esac; done
+    pick_cursor_file
     if [[ -z "$after" && -f "$CURSOR_FILE" ]]; then after="$(tr -dc '0-9' <"$CURSOR_FILE")"; fi
     if [[ -z "$after" ]]; then
       # A first run starts from now: what is already there is not news.
@@ -472,7 +561,13 @@ case "$cmd" in
     card="" ref=""
     while (($#)); do case "$1" in --card) card="$2"; shift 2 ;; --ref) ref="$2"; shift 2 ;; *) usage ;; esac; done
     [[ "$card" =~ ^[0-9]+$ && -n "$ref" ]] || { echo invalid; exit 12; }
-    word="$( (api GET "/agent/approvals/$card" 2>/dev/null || echo '{}') | json_verdict "$card" "$ref")"
+    # A builder is refused the card's facts (403): never an approval, and
+    # said as its own exit (8), not as an invalid card.
+    rc=0
+    facts="$(api GET "/agent/approvals/$card" 2>/dev/null)" || rc=$?
+    if ((rc == 8)); then echo refused; die 8 "this agent may not check a card: only the deployer ships"; fi
+    ((rc == 0)) || facts='{}'
+    word="$(printf '%s' "$facts" | json_verdict "$card" "$ref")"
     echo "$word"
     case "$word" in approved) exit 0 ;; pending) exit 10 ;; declined) exit 11 ;; spent) exit 13 ;; withdrawn) exit 14 ;; *) exit 12 ;; esac
     ;;

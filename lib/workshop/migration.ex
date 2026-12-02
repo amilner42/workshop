@@ -23,6 +23,10 @@ defmodule Workshop.Migration do
       `workshop_messages.aside`, `workshop_tags`, `workshop_reactions`.
     * **v4**: thread names (`Workshop.Migrations.V4`):
       `workshop_threads.named`, whether a person named the thread.
+    * **v5**: several agents (`Workshop.Migrations.V5`): `workshop_agents`,
+      the owning agent of a thread (`workshop_threads.agent_id`), the
+      writing agent of a message (`workshop_messages.agent_id`) and a
+      handover's ref (`workshop_messages.handover_ref`).
 
   The version reached is recorded as the comment on `workshop_threads`, so
   `up/1` runs only the versions not yet there and `down/1` only those that
@@ -42,7 +46,7 @@ defmodule Workshop.Migration do
 
   use Ecto.Migration
 
-  @current 4
+  @current 5
 
   @doc "The newest version this release of the library knows."
   def current_version, do: @current
@@ -123,4 +127,5 @@ defmodule Workshop.Migration do
   defp module(2), do: Workshop.Migrations.V2
   defp module(3), do: Workshop.Migrations.V3
   defp module(4), do: Workshop.Migrations.V4
+  defp module(5), do: Workshop.Migrations.V5
 end

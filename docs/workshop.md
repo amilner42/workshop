@@ -2,11 +2,13 @@
 
 A private chat inside the host app where the owners and invited members
 talk with the development agent: a Claude Code session on an owner's
-laptop. People write in threads at the host's `/workshop`. The agent
-reads and writes through a token-authenticated API, waking only when
-someone writes (`bin/workshop wait`). An approval card in a thread is
-answered only by an owner (any of them, once), and the app records that
-answer and who gave it.
+laptop (the deployer), and, for anyone an operator minted one for, their
+own builder agent on their own machine ("Agents"). People write in
+threads at the host's `/workshop`. The agents read and write through a
+token-authenticated API, waking only when someone writes in a thread of
+theirs (`bin/workshop wait`). An approval card in a thread is posted only
+by the deployer and answered only by an owner (any of them, once), and
+the app records that answer and who gave it.
 
 How a host carries it: `docs/host.md`. Running the agent: `docs/agent.md`.
 The page: `docs/client.md`.
@@ -50,8 +52,10 @@ The page: `docs/client.md`.
 ## The security model
 
 - **Author from the session.** A message's author is the reader's account
-  or, on the agent API, `agent`. Nothing in a request body can name an
-  author. A message stores the role its author held when it was written.
+  or, on the agent API, `agent`, and which agent the token is (a
+  builder's id on the row, null for the deployer). Nothing in a request
+  body can name an author. A message stores the role its author held when
+  it was written.
 - **Text is text.** Messages are plain text of up to 8,000 characters and
   32,000 bytes (`Rules.check_text/2`), line breaks stored as `\n`
   whatever the door sent (a multipart form's CRLF included:
@@ -65,20 +69,36 @@ The page: `docs/client.md`.
   (`Workshop.Limiter`): people may send 30 messages a minute and 600 an
   hour per account, and do 120 other acts a minute (rename, archive, mark
   read, answer); 120 image fetches a minute; 20 uploads a minute. The
-  agent may make 240 requests a minute per address and 240 per token. A
+  agent may make 240 requests a minute per address and 240 per agent (the
+deployer's minute, and each builder's its own). A token that is not the
+deployer's spends its address's minute first, and only then, if it has a
+minted token's shape, is it looked up: a builder past its address's
+minute is answered as a stranger is (404), so the door never says the API
+is on. A
   wrong token still spends from the address's budget, and is answered as
   an unknown address even past it (a 429 would tell a stranger the API
   is on). A limiter that does not answer fails open.
 - **The agent API** (`<path>/agent/*`) accepts only `Authorization:
-  Bearer <token>`. The token is compared in constant time
-  (`Plug.Crypto.secure_compare/2`) against `WORKSHOP_AGENT_TOKEN`. The API
-  is closed by default: if the variable is unset or shorter than 32 bytes,
-  every route answers as an unknown address, and so does a missing or
-  wrong token. It never takes a token from a URL or a query string. It has
-  no session and no cookie, so it needs no CSRF check. The token is never
-  logged and never sent to a client. A dev server may use a fixed token
-  from the host's `config/dev.exs` when the variable is unset; nothing
-  else configures one.
+  Bearer <token>`. The token is the deployer's when it equals
+  `WORKSHOP_AGENT_TOKEN`, compared in constant time
+  (`Plug.Crypto.secure_compare/2`), or a builder's when it has a minted
+  token's shape and its sha256 is an active builder's (the stored hash
+  compared in constant time too; "Agents"). The API is closed by default:
+  if the variable is unset or shorter than 32 bytes, every route answers
+  as an unknown address for every token, minted ones included, and so
+  does a missing, wrong or revoked token, or a builder whose person holds
+  no role. It never takes a token from a URL or a query string. It has no
+  session and no cookie, so it needs no CSRF check. No token is ever
+  logged or sent to a client. A dev server may use a fixed token from the
+  host's `config/dev.exs` when the variable is unset; nothing else
+  configures one.
+- **Kinds at the door.** A builder at a door only the deployer may use
+  (a card posted, read, spent or withdrawn; a release written), or
+  writing in a thread it does not own, is answered **403** with a code
+  (`deployer_only`, `not_your_thread`) and a sentence; the deployer at the
+  builder's one door (`handover`) is 403 `builder_only`. Never 404: the
+  token is good, and the caller no stranger. A card's or release's door
+  refuses a builder before its body is read; every handler asks again.
 - **Approvals.** The agent posts a card with a title, a body, up to ten
   images and an opaque `ref`. Only an account with role `owner` can answer
   it (`POST <path>/messages/:id/answer`), and any owner may; a member gets
@@ -95,7 +115,9 @@ The page: `docs/client.md`.
   the inbox's `approval.approved_by_owner` on an answer line is only a
   hint to go and run it. An approval is used once: the agent spends it
   (`POST agent/approvals/:id/spend`, `spent_at`, set once) and `approved`
-  answers 13 for a spent card from then on.
+  answers 13 for a spent card from then on. Only the deployer posts a
+  card, reads its facts, spends or withdraws it (a builder: 403), so who
+  may ship is unchanged by builders: the deployer, on an owner's tap.
 - **Approved is not shipped.** A card whose ref is `deploy-` and the full
   commit id as git prints it, 40 hex characters or 64 in a SHA-256
   repository (`Workshop.Releases.deploy_sha/1`), is a deploy's: on the people's wire it is `deploy: true`, and once approved
@@ -117,8 +139,8 @@ The page: `docs/client.md`.
   never spent; `approved` answers 14. It no longer needs an owner: the
   list's pin, `needs_you` and the bell ask for pending cards only (an
   unread withdrawn card still rings, as "The agent wrote"). Open threads
-  swap the card at once (the channel's `card` event). Only the agent can
-  withdraw.
+  swap the card at once (the channel's `card` event). Only the deployer
+  can withdraw.
 - **Files.** Images only: PNG, JPEG, WebP and GIF, recognised by their
   magic bytes (`Workshop.Image.sniff/1`, which also reads width and
   height and refuses a side over 12,000 px or more than 40 million
@@ -145,8 +167,11 @@ The page: `docs/client.md`.
   account has spent its minute of uploads or already has two in flight,
   or the node has four (`Workshop.Web.Uploads`, `Workshop.UploadSlots`:
   per node on purpose, as memory is; 429 "One upload at a time. Try again
-  in a moment."). The agent's multipart posts take slots under one key of
-  their own. Only multipart spends these: words alone go as JSON. The
+  in a moment."). An agent's multipart posts take slots under a key of
+  its own (the deployer's one, each builder's another, so a builder never
+  holds the deployer's two). The node's four are shared by everyone:
+  builders uploading at once can, for a moment, make another upload
+  (anyone's) answer "One upload at a time". Only multipart spends these: words alone go as JSON. The
   answer gives the slot back and removes the request's upload temp files;
   a body parse that raises does both before the exception goes on. The
   files' sizes on disk are judged before a byte is read. The day's and
@@ -157,17 +182,116 @@ The page: `docs/client.md`.
 - **Numbers.** An id or cursor past 2^62 is "nothing there", never a 500
   (`Rules.parse_bounded/1`).
 
+## Agents
+
+Two kinds of agent read and write through the agent API (docs/agent.md
+has their procedures):
+
+- **The deployer**: the host's configured token (`WORKSHOP_AGENT_TOKEN`),
+  as there always was. No row, no person; its messages are signed
+  "Agent". It may do everything the API offers. A host that mints no
+  builder sees nothing change.
+- **A builder**: minted by an operator for one person who holds a role
+  (`Workshop.Release.mint_agent/2`, `mix workshop.agent mint`; docs/host.md,
+  "Agents"). One unrevoked builder a person. It has **no name of its
+  own**: people and agents see it as "<its person's username>'s agent",
+  derived at every read, so it follows a rename and cannot be chosen to
+  pass for the deployer ("Agent") or for anyone else. Its token (`wsa_`
+  and 32 random bytes, base64url) is printed once when it is minted and
+  stored only as its sha256. It is active while it is not revoked and its
+  person holds a role (each request asks again). **Taking the person's
+  role only suspends their builder**: granting the role again revives the
+  same token and its threads. **Ending a builder is revoking it**
+  (`Workshop.Release.revoke_agent/2`): a revoked builder never comes back.
+
+**Who owns a thread** (`workshop_threads.agent_id`, null for the
+deployer):
+
+- A thread a person starts is owned by that person's active builder, if
+  they have one, else by the deployer.
+- A thread an agent starts (`send --new`) is owned by the agent that
+  started it.
+- A builder minted for a person takes only the threads that person
+  starts **from then on**: their older threads stay the deployer's.
+- A thread whose builder is revoked (or whose person lost the role) is
+  read as the deployer's from that moment, without a row rewritten; were
+  the role granted again, the thread is the builder's again (a revoked
+  builder never comes back: a new one is minted, and takes only new
+  threads).
+- A thread's owner does not change otherwise: no door moves a thread from
+  one agent to another (an owner who needs that asks the operator; a
+  reassigning control is not built).
+
+**Who hears what** (the inbox, `wait`): a builder hears people's texts in
+the threads it owns, and nothing else (never a card's answer: cards are
+the deployer's). The deployer hears people's texts in the threads no
+builder owns, every owner's answer to a card in any thread, and every
+handover. Asides reach neither. A long poll wakes on anyone's words and
+answers only with the agent's own lines.
+
+**Who reads and writes what.** Either kind reads the list and every
+thread an agent may read (asides hidden) and the releases. The deployer
+writes, names and sets the status line in any thread, posts cards in any
+thread (a builder's included) and records releases. A builder writes,
+names and sets the status line only in the threads it owns, reads only
+their images, and hands their work over; it never posts, reads, spends or
+withdraws a card and never records a release (403).
+
+**A builder reads no approval facts.** In a builder's reads a card is a
+plain line (`kind: approval`, its title and body as `text`, `approval`
+null, no state), an owner's answer to a card is left out (its words say
+the outcome), and the list carries no pins, `pending_card` false and no
+card state in a preview (an answer is never a preview). The inbox never
+held either. The deployer's reads are unchanged.
+
+**Default deny.** Every agent route says which kinds it admits (the
+router's `workshop_agent_kinds`: `:both`, `:builder` or `:deployer`); the
+door admits a builder only where it says `:both` or `:builder`, so a
+route marked otherwise, or not at all, is the deployer's. A test walks
+the router and fails on any agent route that names no kinds.
+
+**A builder's writes are guarded at write time.** Its message, handover,
+status and rename land only while it is still active and still owns the
+thread, checked in the write's own statement or transaction (a message
+holds the thread's, the agent's and the person's rows while it writes):
+a revoke or a role taken between the door and the write wins, nothing is
+written, and the answer is the unknown answer (it is nobody now).
+
+**A handover** (`POST agent/handover {thread_id, ref, text}`, `bin/workshop
+handover`): a builder gives the work of a thread it owns to the deployer.
+It is a message of `kind: handover` in the thread, signed with the
+builder's name, carrying its `ref` (1 to 120 letters, digits or
+`-_.:/#@`: a pull request and its full head commit, say) and its words:
+people see a quiet block ("Bo's agent handed this to the deploying
+agent", the ref, the words); the deployer's inbox gets one line. The
+thread stays the builder's. **A handover is information, never an
+approval**: it is not a card, it answers nothing, it rings no bell and
+counts in no unread count, and the deployer treats the pull request it
+names as a member's change (docs/agent.md).
+
+**What people see.** Each agent's messages carry its name: a builder's
+("Bo's agent") before its AGENT chip, the deployer's chip alone as always.
+Two agents' messages are never one group. A thread a builder owns says so
+in the line under its title, "Listening: Bo's agent", before the status or
+the last activity, in a line of fixed height (nothing moves); a thread
+the deployer owns draws that line as it always did. A status line says
+who set it (`status.agent`: the builder, or null for the deployer): in a
+builder's thread it reads "Bo's agent: Building ..." or "Agent: Deploying
+..."; in the deployer's, as it always did. The list's preview names the
+builder ("Bo's agent: ...").
+
 ## The rows
 
-`Workshop.Migration` v1, v2 (which only drops v1's one-owner index) and
-v3 (asides, tags and reactions) and v4 (thread names; docs/host.md, "The
+`Workshop.Migration` v1, v2 (which only drops v1's one-owner index), v3
+(asides, tags and reactions), v4 (thread names) and v5 (agents; docs/host.md, "The
 migration"):
 
 | table | what |
 |---|---|
 | `users.workshop_role` | `owner` \| `member` \| null (a check); any number of owners since v2 (v1 had a one-owner index) |
-| `workshop_threads` | title, `created_by` (null: the agent), `archived_at`, `last_message_at`, the agent's status (`status_state`, `status_text`, `status_at`), `named` (v4: a person named it) |
-| `workshop_messages` | the id is the cursor; `author_kind` user\|agent (`user_id` null for the agent); `author_role`; `kind` text\|status\|approval\|answer; `body`; `replies` (up to 4, each at most 40 characters, agent only); card fields (`approval_title`, `approval_ref`, `approval_state` pending\|approved\|declined\|withdrawn, `answered_by`, `answered_at`, `answered_role`, `spent_at`, `withdrawn_at`); `answer_of` (an answer's card); `aside` (v3: a person's text that tags someone; a check keeps it to those) |
+| `workshop_threads` | title, `created_by` (null: the agent), `archived_at`, `last_message_at`, the agent's status (`status_state`, `status_text`, `status_at`), `named` (v4: a person named it); v5: `agent_id`, the builder that owns it (null: the deployer; a builder no longer active reads as null), and `status_agent_id`, the builder that set the status (null: the deployer) |
+| `workshop_messages` | the id is the cursor; `author_kind` user\|agent (`user_id` null for the agent); `author_role`; `kind` text\|status\|approval\|answer; `body`; `replies` (up to 4, each at most 40 characters, agent only); card fields (`approval_title`, `approval_ref`, `approval_state` pending\|approved\|declined\|withdrawn, `answered_by`, `answered_at`, `answered_role`, `spent_at`, `withdrawn_at`); `answer_of` (an answer's card); `aside` (v3: a person's text that tags someone; a check keeps it to those); v5: `agent_id` (the builder that wrote an agent's text, status line or handover; null: the deployer; never on a card, a check) and `handover_ref`; `kind` may be `handover` (an agent's, with its `agent_id` and ref, a check) |
+| `workshop_agents` | v5: `id`, `kind` (`builder`, a check: the deployer has no row), `user_id` (the person; null once the account is gone), `token_hash` (sha256, 32 bytes, unique), `inserted_at`, `revoked_at`; one unrevoked a person (a unique partial index). No name column: a builder is shown as "<username>'s agent" |
 | `workshop_tags` | v3: `(message_id, user_id)` (the key) and `written`, the tag as it stands in the words; goes with its message and with the account |
 | `workshop_reactions` | v3: `(message_id, user_id, reaction)` (the key: one of a kind per person per message) and `inserted_at`; goes with its message and with the account |
 | `workshop_files` | `message_id`, sniffed `content_type`, `size`, `width`, `height`, `bytes` |
@@ -382,12 +506,17 @@ People, under `path` (default `/papi/workshop`); every answer is
 | `GET /bell?before=` | `{unread, items, more}`: the bell's entries, newest first, twenty a page, each older than `before` (epoch ms, compared as each entry's `latest_ms`; a `before` that is not a bounded whole number: no items). An item is `{kind: "workshop", subject, note, line, sub, path, latest_ms, unread, card}` (`subject` the thread id; `note`: someone left the reader a note; `card`: a card still waiting, "The agent asks to ship") |
 | `POST /bell/read` | `{items: [{subject, at_ms}]}` (at most 50; `kind` may ride along): each thread read up to its newest message at or before `at_ms`; one act. `{unread}` |
 
-A message on the people's wire is `{id, thread_id, kind, author: {kind,
-id, name, role}, body, replies, card: {title, ref, state, answered_by,
+A thread on the people's wire carries `agent`: null while the deployer
+owns it, `{id, name}` while a builder does. A message on the people's
+wire is `{id, thread_id, kind, author: {kind, id, name, role}, body,
+replies, card: {title, ref, state, answered_by,
 answered_at_ms, withdrawn_at_ms, deploy, live_in}, answer_of, images: [{id, url, type,
 size, width, height}], at_ms, client_ref, aside, tags: [{id, name, written}],
-reactions: [{reaction, count, by: [{id, name}]}], refs: [{id, title}]}` (`reactions` in the
-set's order, only kinds left at least once). A shortcut is `{label,
+reactions: [{reaction, count, by: [{id, name}]}], refs: [{id, title}], handover_ref}`
+(`reactions` in the set's order, only kinds left at least once). An
+agent's `author` is `{kind: "agent", id: null, name, role: null,
+agent_id}`: its name (a builder's, else "Agent") and `agent_id` (null for
+the deployer). `kind` may be `handover`, with its `handover_ref`. A shortcut is `{label,
 action: send|attach}`. Errors are `{ok: false, error: {code, message,
 retry_after_s?}}` with 404, 409, 415, 422, 429 or 400.
 
@@ -395,17 +524,19 @@ The agent, under `<path>/agent`:
 
 | | |
 |---|---|
-| `GET inbox?after=<id>&wait=<0..25>` | people's messages and the owners' answers after the cursor, across all threads, never an aside: `{messages, cursor, latest_id}` (`latest_id` the newest message the agent may read). A message is `{id, thread_id, thread_title, kind, author, author_id, name, role, text, replies, file_ids, approval, at_ms}`; `approval` (for an answer, or a card) is `{message_id, ref, title, state, approved_by_owner, answered_by, answered_at_ms}` |
-| `POST messages` | `{thread_id \| title, text, replies?, kind?: text\|status}` as JSON, or the same fields (`replies[]`) as multipart with up to ten `images[]` (the older `image` counts with them; then `text` may be empty) |
-| `POST approvals` | `thread_id, title, body, ref`, plus up to ten `images[]` |
-| `PUT status` | `{thread_id, state: idle\|thinking\|building\|gate\|deploying\|waiting, text}` |
-| `GET threads?before=`, `GET threads/:id?before=` | a page (pins first, then newest activity), and a thread in the inbox's shape; never an aside, nor a thread holding only asides ("Asides") |
-| `POST threads/:id/title` | `{title}`: the thread's name, while no person has named it (else 409 `named`, "A person named this thread."); a title's rules (422 "Give it a name."); a thread holding only asides is 404. Not a message. `{thread}` ("Thread names") |
-| `GET approvals/:message_id` | a card's facts only: `{approval: {id, thread_id, ref, state, approved_by_owner, answered_by: {id, name, role_at_answer}, answered_at_ms, spent, spent_at_ms, withdrawn, withdrawn_at_ms}}`; anything else 404 |
-| `POST approvals/:message_id/spend` | `spent_at` set once; only a card an owner approved (else 409) |
-| `POST approvals/:message_id/withdraw` | a pending card taken back, once; an answered card is 409; not a card 404 |
-| `GET files/:id` | an image (never one an aside holds) |
-| `POST releases` | `{version, sha, text, thread_ids?, shipped_at?}`: an upsert by `version`. `version` is `v` and digits, `sha` the full 40-hex commit, `text` 1 to 2,000 characters and at most 8,000 bytes, `thread_ids` at most 10 threads that exist, `shipped_at` ISO 8601 with a zone (else now; not more than ten minutes ahead, not before 2026). `{release, live}` |
+| `GET whoami` | either kind: `{agent: {id, name, kind}, works_for}` (`kind` `deployer` or `builder`; the deployer's `id` and `works_for` null, its name "Agent"; a builder's `works_for` its person's username) |
+| `GET inbox?after=<id>&wait=<0..25>` | the agent's own lines after the cursor, never an aside ("Agents", who hears what): `{messages, cursor, latest_id}` (`latest_id` the newest message an agent may read). A message is `{id, thread_id, thread_title, kind, author, author_id, name, role, text, replies, file_ids, approval, at_ms, ref, agent}`; `approval` (for an answer, or a card) is `{message_id, ref, title, state, approved_by_owner, answered_by, answered_at_ms}`; `ref` a handover's (else null); `agent` the agent that wrote an agent's line, `{id, name, kind}` (null for a person's) |
+| `POST messages` | `{thread_id \| title, text, replies?, kind?: text\|status}` as JSON, or the same fields (`replies[]`) as multipart with up to ten `images[]` (the older `image` counts with them; then `text` may be empty). The deployer in any thread; a builder in its own (403 `not_your_thread`); a new thread is the starting agent's |
+| `POST approvals` | the deployer only (a builder: 403 `deployer_only`, before the body is read): `thread_id, title, body, ref`, plus up to ten `images[]` |
+| `PUT status` | `{thread_id, state: idle\|thinking\|building\|gate\|deploying\|waiting, text}`: the deployer in any thread, a builder in its own. `{status}`: `{state, text, expires_at_ms, agent}` (`agent` the builder that set it, `{id, name}`, else null), as a thread's `status` reads everywhere |
+| `POST handover` | a builder only, in a thread it owns (the deployer: 403 `builder_only`): `{thread_id, ref, text}` as JSON. `{message, thread}` ("Agents", a handover) |
+| `POST threads/:id/title` | `{title}`: the thread's name, while no person has named it (else 409 `named`, "A person named this thread."); a title's rules (422 "Give it a name."); a thread holding only asides is 404. The deployer in any thread, a builder in its own (403 `not_your_thread`). Not a message. `{thread}` ("Thread names") |
+| `GET threads?before=`, `GET threads/:id?before=` | either kind: a page (pins first, then newest activity), and a thread in the inbox's shape; never an aside, nor a thread holding only asides ("Asides"). Each thread says its owner (`agent`) |
+| `GET approvals/:message_id` | the deployer only: a card's facts only: `{approval: {id, thread_id, ref, state, approved_by_owner, answered_by: {id, name, role_at_answer}, answered_at_ms, spent, spent_at_ms, withdrawn, withdrawn_at_ms}}`; anything else 404 |
+| `POST approvals/:message_id/spend` | the deployer only: `spent_at` set once; only a card an owner approved (else 409) |
+| `POST approvals/:message_id/withdraw` | the deployer only: a pending card taken back, once; an answered card is 409; not a card 404 |
+| `GET files/:id` | an image (never one an aside holds); a builder only one in a thread it owns (else 403) |
+| `POST releases` | the deployer only: `{version, sha, text, thread_ids?, shipped_at?}`: an upsert by `version`. `version` is `v` and digits, `sha` the full 40-hex commit, `text` 1 to 2,000 characters and at most 8,000 bytes, `thread_ids` at most 10 threads that exist, `shipped_at` ISO 8601 with a zone (else now; not more than ten minutes ahead, not before 2026). `{release, live}` |
 | `GET releases?before=` | as the people's |
 
 ```
@@ -429,6 +560,7 @@ appears in argv, a URL or the script's output. The URL is parsed, not
 globbed: no user part, no whitespace or backslash, `https://` to any host
 or `http://` only to `localhost` or `127.0.0.1`.
 
+    bin/workshop whoami
     bin/workshop wait [--after ID]
     bin/workshop send --thread ID --text "..." [--reply "..."]... [--status]
     bin/workshop send --thread ID [--text "..."] --image a.png --image b.png   # up to 10, 24 MB together
@@ -444,6 +576,7 @@ or `http://` only to `localhost` or `127.0.0.1`.
     bin/workshop file ID --out path
     bin/workshop release --version v553 --sha <full 40> --text "..." [--thread ID]... [--at ISO8601]
     bin/workshop releases [--before N]
+    bin/workshop handover --thread ID --ref pr-12@<full sha> --text "..."     # a builder's
 
 An `--image` is read once into a fresh private directory under a name of
 its own and sent from there: a path never reaches curl's form syntax or a
@@ -452,8 +585,12 @@ over 24 MB together stops the command with exit 7 before anything is
 sent; an eleventh is a usage error. `release` checks the version, the sha
 and that there are words before anything is sent.
 
-The cursor is saved in `$WORKSHOP_CONFIG_DIR/workshop.cursor`; a first
-`wait` starts from now. Network errors, 5xx and 429 are retried with
+The cursor is saved per agent, so one agent never makes another skip a
+line, two sharing a directory included: `$WORKSHOP_CONFIG_DIR/workshop.cursor`
+for the deployer (as before there were builders), `workshop.builder-<id>.cursor`
+for a builder (`wait` asks `whoami` which; a server too old to answer it
+has no builders, and the token is taken as the deployer's). A first `wait`
+starts from now. Network errors, 5xx and 429 are retried with
 backoff (1, 2, 4, 8, 16 s).
 
 | exit | meaning |
@@ -465,6 +602,7 @@ backoff (1, 2, 4, 8, 16 s).
 | 5 | another 4xx; the message is on stderr |
 | 6 | the network or the server failed after retries |
 | 7 | an `--image` missing, not a file, unreadable or over 6 MB, or the images over 24 MB together |
+| 8 | 403: refused for this agent's kind (a builder at `approval`, `approved`, `spend`, `withdraw`, `release`; writing in a thread not its own; the deployer at `handover`); the sentence on stderr (`approved` prints `refused`) |
 | 10 | `approved`: pending |
 | 11 | `approved`: declined |
 | 12 | `approved`: invalid (not a card, another ref, any error) |
@@ -479,10 +617,11 @@ prints the word for whatever facts are on its stdin, and runs only with
 ## Releases
 
 What shipped and when, for role-holders only (`GET <path>/releases`, the
-same rule as every door). One entry per deploy, written by the agent right
-after it (`bin/workshop release`): the deploy's version label, the full
-commit, a few plain sentences, the threads that asked and the time. Only
-the agent's token writes one; a second write of a version corrects it. An
+same rule as every door). One entry per deploy, written by the deployer
+right after it (`bin/workshop release`): the deploy's version label, the
+full commit, a few plain sentences, the threads that asked and the time.
+Only the deployer's token writes one (a builder: 403); a second write of
+a version corrects it. An
 entry is information, never an approval.
 
 A page is fifty, newest first by the version's number; `more` is the last

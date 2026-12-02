@@ -229,6 +229,37 @@ The page draws three things people do with each other (docs/workshop.md,
   the box saves, Escape cancels. The server decides who may (the thread's
   maker or an owner).
 
+### Agents
+
+A thread may belong to a builder, someone's own agent, rather than the
+deployer (docs/workshop.md, "Agents"); the page draws who is who and a
+host wires nothing for it.
+
+- **Names.** An agent's message is `Author` `Agent { id, name }`
+  (`Workshop.Api.AgentRef`; the deployer is `Workshop.Api.deployer`, id
+  `Nothing`, "Agent"). A builder's group head is its avatar, its name
+  (`.ws-agent-name`) and the AGENT chip; the deployer's is the avatar and
+  the chip alone, as always. Two agents' messages are never one group.
+  The list's preview names a builder ("Bo's agent: ..."); the viewer's
+  caption too.
+- **Who is listening.** A thread a builder owns (`Thread.agent`, `Just {
+  id, name }`) leads the line under its title with "Listening: Bo's
+  agent" (`#ws-head-agent`, its whole words in `data-tip`), then a dot and
+  the status or the last activity; the name is cut before it could push
+  the rest off, and the line keeps its 18px whether it is there or not. A
+  thread the deployer owns (`Nothing`) draws the line as it always did.
+- **Who set the status.** A status carries `agent` (`Workshop.Api.Status`,
+  the builder that set it, `Nothing` for the deployer). In a thread a
+  builder owns the status line leads with who set it ("Bo's agent:
+  Building ...", "Agent: Deploying ..."); in the deployer's threads it reads
+  as it always did. A builder's name is always "<username>'s agent", the
+  server's.
+- **A handover.** A message of `kind` "handover" is a row of its own
+  (`Workshop.Page.Row` `Handover`, `#ws-handover-<id>`): a quiet block
+  with the builder's name, "handed this to the deploying agent", the time,
+  the ref on one line (cut, whole in its tip) and the words. It is no
+  card and has no buttons: information, never an approval.
+
 ### The menu row
 
 The host draws its own menu row into the Workshop. `Workshop.Menu` has
@@ -460,8 +491,9 @@ The JS finds the page by these ids and classes, which the Elm draws:
 (the page), `#nav-camera` (the camera), `ws-thumb-<id>` (a thumbnail, for
 focus), and `<workshop-zoom>` (the viewer's stage). The page also draws
 `#ws-typing`, `#ws-aside-warn`, `#ws-mentions` (inside `.ws-input-box`),
-`#ws-rename-open`, `#ws-react-pick` and
-`ws-react-<message id>` (a message's reaction control). The bell draws
+`#ws-rename-open`, `#ws-react-pick`,
+`ws-react-<message id>` (a message's reaction control), `#ws-head-agent`
+(who is listening) and `ws-handover-<message id>` (a handover). The bell draws
 `#ws-bell`, `#ws-bell-count`, `#ws-bell-panel` and `#ws-bell-*` inside it. Keep them out of the
 host's own markup.
 

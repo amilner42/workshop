@@ -43,9 +43,17 @@ client (`elm/`, `assets/`), `bin/workshop` for the agent's laptop.
   owner", "a member". No emojis. The one exception is the feature itself:
   the reaction set, defined once in `Workshop.Rules.reactions/0` (written
   as escapes) and copied only into tests.
+- **Who the agent is, is `Workshop.Handlers.Agent.admit/4`**: the
+  deployer (the configured token) or an active builder (a minted token,
+  by its sha256). A builder is refused (403) at every door that approves
+  or ships and in every thread it does not own, and reads no approval
+  facts. Every agent route names the kinds it admits
+  (`workshop_agent_kinds`); one that names none is the deployer's alone,
+  and a test fails on it (docs/workshop.md, "Agents").
 - **Asides are never the agent's.** A message that tags a person is an
   aside: every agent door, `bin/workshop` with them, leaves it out
   (docs/workshop.md, "Asides"). A new agent-facing read must too, with a
   test; reactions and typing never reach the agent either.
-- Never print, log or commit an agent token. The dev token a host sets is
+- Never print, log or commit an agent token (a minted one is printed once,
+  by the operator task that mints it, and stored only as its sha256). The dev token a host sets is
   in the host's `config/dev.exs`, never here.

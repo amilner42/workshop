@@ -57,7 +57,7 @@ Environment at runtime:
 
 | variable | what |
 |---|---|
-| `WORKSHOP_AGENT_TOKEN` | the agent's bearer token, at least 32 bytes (`openssl rand -base64 48`). Read on every request: unset it to close the agent API |
+| `WORKSHOP_AGENT_TOKEN` | the deployer's bearer token, at least 32 bytes (`openssl rand -base64 48`). Read on every request: unset it to close the agent API, for every builder too |
 | `WORKSHOP_BUILD_SHA` (or the name in `build_sha_env`) | the full commit this build was made from, for the releases page's LIVE tag. Unset: nothing is claimed |
 
 ## The behaviour: `Workshop.Host`
@@ -178,7 +178,7 @@ more for it.
 ```elixir
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
-  def up, do: Workshop.Migration.up(version: 4)
+  def up, do: Workshop.Migration.up(version: 5)
   def down, do: Workshop.Migration.down(version: 1)
 end
 ```
@@ -195,6 +195,7 @@ migration calling `up(version: N)`.
 | 2 | any number of owners: drops `users_one_workshop_owner` where it exists. `down(version: 2)` makes it again only while at most one account is an owner, and otherwise raises with a sentence saying so and changes nothing |
 | 3 | people to people: `workshop_messages.aside` (boolean, not null, default false, with a check: a person's text only), `workshop_tags` and `workshop_reactions` (docs/workshop.md, "The rows"). `down(version: 3)` drops the two tables and the column |
 | 4 | thread names: `workshop_threads.named` (boolean, not null, default false: a person has named the thread; docs/workshop.md, "Thread names"). `down(version: 4)` drops the column |
+| 5 | agents: `workshop_agents`, `workshop_threads.agent_id`, `workshop_messages.agent_id` and `handover_ref` (all nullable), a handover among an agent's kinds (v1's author check replaced by the same rule plus `handover`, a relaxation) and two checks of its own (docs/workshop.md, "The rows"). `down(version: 5)` drops the checks, the handovers, the columns and the table, and puts v1's author check back |
 
 An app that ran v1 adopts v2 with its own migration:
 
@@ -235,6 +236,29 @@ An app on v3 adopts v4 the same way (`up(version: 4)`, `down(version:
 deploy a person's rename through a machine on v3's library leaves the flag
 unset, so the agent could still rename that thread once; nothing else
 differs.
+
+An app on v4 adopts v5 the same way:
+
+```elixir
+defmodule MyApp.Repo.Migrations.WorkshopAgents do
+  use Ecto.Migration
+  # A new table, three nullable columns and a check relaxed: expand-only.
+  def up, do: Workshop.Migration.up(version: 5)
+  def down, do: Workshop.Migration.down(version: 5)
+end
+```
+
+v5 adds its two new checks validated at once: one scan of
+`workshop_messages` under its lock as the migration runs, a moment at a
+Workshop's size.
+
+Nothing changes until an operator mints a builder: every thread and every
+agent message before v5 is the deployer's, and with no builder the agent
+API, the page and `bin/workshop` behave exactly as before (the wire gains
+fields: a thread's `agent`, null; a status's `agent`, null; an agent author's `agent_id`, null; a
+message's `handover_ref`, null; an inbox line's `ref` and `agent`). Mint
+no builder until the deploy that brings v5 is done everywhere: a machine
+still on the old code reads a builder's threads as the deployer's.
 
 ## What the host's own pages ask
 
@@ -296,6 +320,42 @@ bin/my_app rpc 'Workshop.Release.revoke("bob", dry_run: false)'
 
 `eval` writes the role too, but tells no open channel: they re-check
 within a minute.
+
+## Agents
+
+The deployer is `WORKSHOP_AGENT_TOKEN`, configured as above. A builder
+agent (docs/workshop.md, "Agents") is minted for one person who holds a
+role, by an operator, with a dry run first; the write prints its token
+this once (only its sha256 is stored) for the builder's own machine's
+`workshop.env`. Minting and revoking are production writes: an owner's
+card first.
+
+```
+mix workshop.agent mint <username> [--write]   # a dry run without --write
+mix workshop.agent revoke <username> [--write]
+mix workshop.agent list
+```
+
+From a release:
+
+```
+bin/my_app rpc 'Workshop.Release.mint_agent("bo")'
+bin/my_app rpc 'Workshop.Release.mint_agent("bo", dry_run: false)'
+# minted builder agent 3 "bo's agent" for bo. Its token, shown this once (...): wsa_...
+bin/my_app rpc 'Workshop.Release.revoke_agent("bo", dry_run: false)'
+# revoked agent 3 "bo's agent" of bo; its token no longer opens anything, and its 4 threads are the deployer's
+bin/my_app rpc 'Workshop.Release.agents()'
+```
+
+`eval` does the same (each request asks the row again, so a revoke holds
+at once on every machine either way). A refusal is a sentence: no such
+account, no role ("grant one first"), already has an agent ("revoke it
+first"). A builder has no name to choose: it is shown as "<username>'s
+agent", from the username as it is at each read. **Taking a person's
+role only suspends their builder**: granting the role again revives the
+same token and its threads. **To end a builder, revoke it**; a revoked
+builder never comes back. The host wires nothing else for builders: same
+routes, same page, same socket.
 
 ## Usernames
 

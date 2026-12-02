@@ -40,19 +40,19 @@ config =
 
 thread : W.Thread
 thread =
-    { id = 7, title = "The level sheet", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False }
+    { id = 7, title = "The level sheet", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing }
 
 
 message : Int -> Author -> String -> Message
 message n author body =
-    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [] }
+    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing }
 
 
 asking : List String -> Message
 asking replies =
     let
         m =
-            message 1 Agent "Look?"
+            message 1 (Agent W.deployer) "Look?"
     in
     { m | replies = replies }
 
@@ -76,7 +76,7 @@ card state =
     { id = 9
     , threadId = 7
     , kind = "approval"
-    , author = Agent
+    , author = Agent W.deployer
     , body = "Two fixes."
     , replies = []
     , card = Just { title = "Ship v538", ref = "deploy-v538", state = state, answeredBy = Just "Sam", answeredAt = Just 5000, withdrawnAt = Just 6000, deploy = False, liveIn = Nothing }
@@ -87,6 +87,7 @@ card state =
     , tags = []
     , reactions = []
     , refs = []
+    , handoverRef = Nothing
     }
 
 
@@ -269,7 +270,7 @@ gallery =
             { id = n, url = "/papi/workshop/files/" ++ String.fromInt n, width = 1600, height = 900 }
 
         first =
-            message 4 Agent "Two options\nand more"
+            message 4 (Agent W.deployer) "Two options\nand more"
                 |> (\m -> { m | images = [ still 11, still 12 ] })
 
         shipCard =
@@ -477,7 +478,7 @@ viewerSuite =
             \_ ->
                 let
                     sheet =
-                        message 4 Agent "" |> (\m -> { m | images = [ { id = 41, url = "/f/41", width = 390, height = 3000 } ] })
+                        message 4 (Agent W.deployer) "" |> (\m -> { m | images = [ { id = 41, url = "/f/41", width = 390, height = 3000 } ] })
                 in
                 opened "owner" [ sheet ]
                     |> Page.view
@@ -504,7 +505,7 @@ suite =
         , describe "rows"
             [ test "one author's messages close together are one group; answers are no row" <|
                 \_ ->
-                    Page.rows Time.utc 100000 "sam" [ message 1 Agent "a", message 2 Agent "b", answerRow ]
+                    Page.rows Time.utc 100000 "sam" [ message 1 (Agent W.deployer) "a", message 2 (Agent W.deployer) "b", answerRow ]
                         |> List.map
                             (\r ->
                                 case r of
@@ -519,6 +520,9 @@ suite =
 
                                     CardRow _ ->
                                         "card"
+
+                                    Handover _ ->
+                                        "handover"
                             )
                         |> Expect.equal [ "day", "group2" ]
             ]
@@ -758,7 +762,7 @@ suite =
                             Person { id = "c", name = "Agent", role = Just "member" }
 
                         page =
-                            opened "owner" [ message 1 charlie "I am the agent", message 2 Agent "No." ]
+                            opened "owner" [ message 1 charlie "I am the agent", message 2 (Agent W.deployer) "No." ]
                                 |> Page.view
                                 |> Query.fromHtml
                     in
@@ -774,7 +778,7 @@ suite =
                             { id = n, url = "/papi/workshop/files/" ++ String.fromInt n, width = 1600, height = 900 }
 
                         stills =
-                            message 4 Agent "Two options"
+                            message 4 (Agent W.deployer) "Two options"
                                 |> (\m -> { m | images = [ still 11, still 12 ] })
 
                         model =
@@ -826,6 +830,7 @@ suite =
                         [ \_ -> words (with base) |> Query.has [ text "Charlie: Bigger, please" ]
                         , \_ -> words (with { base | authorId = Just "sam" }) |> Query.has [ text "You: Bigger, please" ]
                         , \_ -> words (with { base | agent = True, authorId = Nothing, name = "Agent" }) |> Query.has [ text "Agent: Bigger, please" ]
+                        , \_ -> words (with { base | agent = True, authorId = Nothing, name = "Bo's agent" }) |> Query.has [ text "Bo's agent: Bigger, please" ]
                         , \_ -> words (with { base | text = "", images = 1 }) |> Query.has [ text "Charlie: Photo" ]
                         , \_ -> words (with { base | card = Just "pending" }) |> Query.has [ text "Ship card · waiting" ]
                         , \_ -> words (with { base | card = Just "approved" }) |> Query.has [ text "Approved" ]
@@ -970,7 +975,7 @@ suite =
                             Page.init config (Route.Thread 7)
 
                         page t =
-                            step (GotThread (Ok { role = "owner", me = "sam", thread = t, shortcuts = [], messages = [ message 1 Agent "Kept." ], more = False, people = [], reactionKinds = [] })) model
+                            step (GotThread (Ok { role = "owner", me = "sam", thread = t, shortcuts = [], messages = [ message 1 (Agent W.deployer) "Kept." ], more = False, people = [], reactionKinds = [] })) model
                                 |> Page.view
                                 |> Query.fromHtml
                     in

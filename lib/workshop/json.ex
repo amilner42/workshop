@@ -15,6 +15,10 @@ defmodule Workshop.Json do
       {:invalid, code, message}                 422
       {:conflict, code, message}                409
       {:limited, code, message, retry_after_s}  429
+      {:forbidden, code, message}               403: an agent at a door its kind
+                                                may not use, or in a thread that
+                                                is another agent's (never a
+                                                stranger: they are told 404)
   """
 
   @doc "An object whose keys keep this order."
@@ -30,16 +34,19 @@ defmodule Workshop.Json do
   def status({:invalid, _, _}), do: 422
   def status({:conflict, _, _}), do: 409
   def status({:limited, _, _, _}), do: 429
+  def status({:forbidden, _, _}), do: 403
 
   def code({:not_found, _}), do: "not_found"
   def code({:invalid, code, _}), do: code
   def code({:conflict, code, _}), do: code
   def code({:limited, code, _, _}), do: code
+  def code({:forbidden, code, _}), do: code
 
   def message({:not_found, m}), do: m
   def message({:invalid, _, m}), do: m
   def message({:conflict, _, m}), do: m
   def message({:limited, _, m, _}), do: m
+  def message({:forbidden, _, m}), do: m
 
   @doc "How long until the same request could work, where the error says."
   def retry_after_s({:limited, _, _, s}), do: s

@@ -159,6 +159,11 @@
 }
 .ws-head-status { height: 18px; line-height: 18px; overflow: hidden; display: flex; align-items: center; font-size: var(--fs-xs); color: var(--ws-muted); }
 .ws-head-quiet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ws-hint); }
+/* A builder's thread: who listens leads the line, cut before it could push
+   the rest off or wrap; the line keeps its height either way. */
+.ws-head-agent { flex: 0 1 auto; min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ws-muted); }
+.ws-head-sep { flex: none; margin: 0 6px; color: var(--ws-hint); }
+.ws-head-status.has-agent > .ws-head-quiet, .ws-head-status.has-agent > .ws-status { flex: 1 1 0; min-width: 0; }
 
 /* The agent's status: a dot and words, a calm pulse while it works. */
 .ws-status { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
@@ -254,10 +259,26 @@
   .ws-ref-short { display: inline; }
 }
 .ws-quiet { margin: 10px auto 4px; max-width: 90%; text-align: center; font-size: var(--fs-sm); color: var(--ws-muted); white-space: pre-wrap; }
+/* A builder's handover: a quiet block of its own, the ref on one line. */
+.ws-handover {
+  margin: 12px auto 6px; max-width: min(92%, 560px); padding: 8px 12px; border: 1px solid var(--ws-line);
+  border-left: 3px solid var(--ws-agent); border-radius: var(--round-md); background: var(--ws-panel);
+  font-size: var(--fs-sm); color: var(--fg-secondary);
+}
+.ws-handover-head { display: flex; align-items: baseline; gap: 8px; margin: 0; min-width: 0; color: var(--ws-muted); }
+.ws-handover-words { flex: 1 1 auto; min-width: 0; }
+.ws-handover-who { font-weight: 700; color: var(--fg); }
+.ws-handover-head .ws-time { flex: none; }
+.ws-handover-ref {
+  margin: 4px 0 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-xs);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: all;
+}
+.ws-handover-ref code { background: var(--code-bg); color: var(--code-fg); padding: 1px 4px; border-radius: var(--round-sm); }
+.ws-handover-body { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg); }
 
 /* New rows ease in; nothing else moves. */
 @media (prefers-reduced-motion: no-preference) {
-  .ws-msg.is-new, .ws-card.is-new, .ws-quiet.is-new { animation: ws-in 160ms var(--motion-ease-out) both; }
+  .ws-msg.is-new, .ws-card.is-new, .ws-quiet.is-new, .ws-handover.is-new { animation: ws-in 160ms var(--motion-ease-out) both; }
 }
 @keyframes ws-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 

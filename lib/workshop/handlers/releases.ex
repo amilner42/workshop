@@ -7,8 +7,8 @@ defmodule Workshop.Handlers.Releases do
       POST <path>/agent/releases          the agent writes one: {version, sha, text,
                                           thread_ids?, shipped_at?}, an upsert by version
 
-  Only the agent writes (its token is the door, asked before the body is
-  read); no people's door writes one. For anyone without a role the
+  Only the deploying agent writes (its token is the door, asked before the
+  body is read; a builder is refused, 403); no people's door writes one. For anyone without a role the
   people's read is the unknown answer, as every Workshop door is. A
   release is information about a deploy, never an approval of anything.
   """
@@ -84,8 +84,9 @@ defmodule Workshop.Handlers.Releases do
   `release`), and the approved card whose ref is `deploy-<sha>` is pushed
   again to its thread (`card`), now live in this version. `{release, live}`.
   """
-  def post_json(body, now_ms) do
-    with {:ok, {version, sha, text, thread_ids, shipped_at}} <- decode(body),
+  def post_json(agent, body, now_ms) do
+    with :ok <- Workshop.Handlers.Agent.deployer_only(agent),
+         {:ok, {version, sha, text, thread_ids, shipped_at}} <- decode(body),
          {:ok, {version, number}} <- validated(Releases.check_version(version)),
          {:ok, sha} <- validated(Releases.check_sha(sha)),
          {:ok, text} <- validated(Releases.check_body(text)),

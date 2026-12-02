@@ -55,24 +55,56 @@ defmodule Workshop.Router do
       scope @workshop_path <> "/agent", alias: false do
         pipe_through :workshop_agent
 
-        get "/inbox", Workshop.Web.AgentController, :inbox
+        # Every agent route says which kinds of agent it admits
+        # (`workshop_agent_kinds`: :both, :builder or :deployer).
+        # `Workshop.Web.AgentDoor` admits a builder only where it says
+        # :both or :builder; anything else, a route marked :deployer or not
+        # marked at all, is the deployer's alone, refused to a builder
+        # before its body is read. The handlers ask again.
+        get "/whoami", Workshop.Web.AgentController, :whoami,
+          private: %{workshop_agent_kinds: :both}
+
+        get "/inbox", Workshop.Web.AgentController, :inbox,
+          private: %{workshop_agent_kinds: :both}
 
         post "/messages", Workshop.Web.AgentController, :post_message,
-          private: %{workshop_files: true}
+          private: %{workshop_files: true, workshop_agent_kinds: :both}
 
         post "/approvals", Workshop.Web.AgentController, :approval,
-          private: %{workshop_files: true}
+          private: %{workshop_files: true, workshop_agent_kinds: :deployer}
 
-        put "/status", Workshop.Web.AgentController, :status
-        get "/threads", Workshop.Web.AgentController, :threads
-        get "/threads/:id", Workshop.Web.AgentController, :thread
-        post "/threads/:id/title", Workshop.Web.AgentController, :rename
-        get "/files/:id", Workshop.Web.AgentController, :file
-        get "/approvals/:id", Workshop.Web.AgentController, :card
-        post "/approvals/:id/spend", Workshop.Web.AgentController, :spend
-        post "/approvals/:id/withdraw", Workshop.Web.AgentController, :withdraw
-        get "/releases", Workshop.Web.AgentController, :releases
-        post "/releases", Workshop.Web.AgentController, :post_release
+        put "/status", Workshop.Web.AgentController, :status,
+          private: %{workshop_agent_kinds: :both}
+
+        get "/threads", Workshop.Web.AgentController, :threads,
+          private: %{workshop_agent_kinds: :both}
+
+        get "/threads/:id", Workshop.Web.AgentController, :thread,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/threads/:id/title", Workshop.Web.AgentController, :rename,
+          private: %{workshop_agent_kinds: :both}
+
+        get "/files/:id", Workshop.Web.AgentController, :file,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/handover", Workshop.Web.AgentController, :handover,
+          private: %{workshop_agent_kinds: :builder}
+
+        get "/approvals/:id", Workshop.Web.AgentController, :card,
+          private: %{workshop_agent_kinds: :deployer}
+
+        post "/approvals/:id/spend", Workshop.Web.AgentController, :spend,
+          private: %{workshop_agent_kinds: :deployer}
+
+        post "/approvals/:id/withdraw", Workshop.Web.AgentController, :withdraw,
+          private: %{workshop_agent_kinds: :deployer}
+
+        get "/releases", Workshop.Web.AgentController, :releases,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/releases", Workshop.Web.AgentController, :post_release,
+          private: %{workshop_agent_kinds: :deployer}
       end
 
       scope @workshop_path, alias: false do

@@ -214,7 +214,7 @@ defmodule Workshop.RulesTest do
     {:ok, member} = People.threads_json(c.member, nil, 0)
     refute member =~ ~s("needs_you":true)
     # The agent's list pins it too.
-    {:ok, said} = AgentH.threads_json(nil, 0)
+    {:ok, said} = AgentH.threads_json(Workshop.Agents.deployer(), nil, 0)
     assert said =~ ~s("id":300)
     assert said =~ ~s("pending_card":true)
   end
@@ -336,6 +336,7 @@ defmodule Workshop.RulesTest do
 
     assert {:error, {:invalid, _, _}} =
              AgentH.post_json(
+               Workshop.Agents.deployer(),
                %{"thread_id" => 7, "text" => "x", "replies" => ~w(a b c d e)},
                [],
                0
@@ -390,7 +391,7 @@ defmodule Workshop.RulesTest do
 
     assert s >= 1
     # Another address is not spent.
-    assert :ok = AgentH.admit(secret, "Bearer " <> secret, "other", eq)
+    assert {:ok, %{kind: "deployer"}} = AgentH.admit(secret, "Bearer " <> secret, "other", eq)
   end
 
   test "numbers past the bound are nothing", c do
@@ -408,15 +409,20 @@ defmodule Workshop.RulesTest do
     assert People.parse_cursor("1_99999999999999999999") == nil
     # A door told an enormous id is told it is not there.
     assert People.thread_json(c.owner, "99999999999999999999999", nil, 0) == @not_found
-    assert {:error, {:not_found, _}} = AgentH.card_json("99999999999999999999999")
+
+    assert {:error, {:not_found, _}} =
+             AgentH.card_json(Workshop.Agents.deployer(), "99999999999999999999999")
   end
 
   test "only an approved card is spent", c do
     with_workshop("pending", true, c.owner)
     TestStore.stub(:spend, fn _ -> :ok end)
-    assert {:error, {:conflict, "not_approved", _}} = AgentH.spend_json("41")
-    assert {:error, {:not_found, _}} = AgentH.spend_json("50")
-    assert {:error, {:not_found, _}} = AgentH.spend_json("x")
+
+    assert {:error, {:conflict, "not_approved", _}} =
+             AgentH.spend_json(Workshop.Agents.deployer(), "41")
+
+    assert {:error, {:not_found, _}} = AgentH.spend_json(Workshop.Agents.deployer(), "50")
+    assert {:error, {:not_found, _}} = AgentH.spend_json(Workshop.Agents.deployer(), "x")
   end
 
   test "a ref is short and plain" do
@@ -493,11 +499,15 @@ defmodule Workshop.RulesTest do
     png = png()
     # One image, the words may be empty; a thread id may come as a form's string.
     agent_ctx(c, 0, 1)
-    assert {:ok, _} = AgentH.post_json(%{"thread_id" => "7"}, [png], 0)
+
+    assert {:ok, _} =
+             AgentH.post_json(Workshop.Agents.deployer(), %{"thread_id" => "7"}, [png], 0)
+
     assert_received {:uploads, 1, nil}
 
     assert {:ok, _} =
              AgentH.post_json(
+               Workshop.Agents.deployer(),
                %{"thread_id" => 7, "text" => "Two options"},
                List.duplicate(png, 4),
                0
@@ -506,19 +516,33 @@ defmodule Workshop.RulesTest do
     assert_received {:uploads, 4, nil}
     # No words and no image is nothing to say.
     empty = Rules.empty_message()
-    assert {:error, {:invalid, _, ^empty}} = AgentH.post_json(%{"thread_id" => 7}, [], 0)
+
+    assert {:error, {:invalid, _, ^empty}} =
+             AgentH.post_json(Workshop.Agents.deployer(), %{"thread_id" => 7}, [], 0)
+
     # The agent's stills: ten on a message; an eleventh is refused whole.
     assert {:ok, _} =
-             AgentH.post_json(%{"thread_id" => 7, "text" => "Ten"}, List.duplicate(png, 10), 0)
+             AgentH.post_json(
+               Workshop.Agents.deployer(),
+               %{"thread_id" => 7, "text" => "Ten"},
+               List.duplicate(png, 10),
+               0
+             )
 
     assert {:error, {:invalid, _, "Up to 10 images."}} =
-             AgentH.post_json(%{"thread_id" => 7, "text" => "x"}, List.duplicate(png, 11), 0)
+             AgentH.post_json(
+               Workshop.Agents.deployer(),
+               %{"thread_id" => 7, "text" => "x"},
+               List.duplicate(png, 11),
+               0
+             )
 
     # An SVG or HTML is no image, whatever it is called.
     not_image = People.not_an_image_message()
 
     assert {:error, {:invalid, _, ^not_image}} =
              AgentH.post_json(
+               Workshop.Agents.deployer(),
                %{"thread_id" => 7, "text" => "x"},
                [~s(<svg xmlns="http://www.w3.org/2000/svg"></svg>)],
                0
@@ -526,6 +550,7 @@ defmodule Workshop.RulesTest do
 
     assert {:error, {:invalid, _, _}} =
              AgentH.post_json(
+               Workshop.Agents.deployer(),
                %{"thread_id" => 7, "text" => "x"},
                ["<html><script>x</script></html>"],
                0
@@ -536,17 +561,24 @@ defmodule Workshop.RulesTest do
     big_message = People.big_image_message()
 
     assert {:error, {:invalid, _, ^big_message}} =
-             AgentH.post_json(%{"thread_id" => 7}, [big], 0)
+             AgentH.post_json(Workshop.Agents.deployer(), %{"thread_id" => 7}, [big], 0)
 
     # The agent has no day's budget, but its images count against the store.
     agent_ctx(c, Rules.total_bytes(), 1)
     store = Rules.store_full_message()
 
     assert {:error, {:limited, "workshop_budget", ^store, _}} =
-             AgentH.post_json(%{"thread_id" => 7}, [png], 0)
+             AgentH.post_json(Workshop.Agents.deployer(), %{"thread_id" => 7}, [png], 0)
 
     # Words alone never meet the store's cap.
-    assert {:ok, _} = AgentH.post_json(%{"thread_id" => 7, "text" => "Done"}, [], 0)
+    assert {:ok, _} =
+             AgentH.post_json(
+               Workshop.Agents.deployer(),
+               %{"thread_id" => 7, "text" => "Done"},
+               [],
+               0
+             )
+
     # A thread id of another type, a text that is no string: not a request.
     for body <- [
           %{"thread_id" => 7.5, "text" => "x"},
@@ -557,20 +589,36 @@ defmodule Workshop.RulesTest do
           %{"thread_id" => 7, "text" => "x", "title" => 1},
           %{"thread_id" => 7, "text" => "x", "kind" => 1}
         ] do
-      assert {:error, {:invalid, _, "That is not a request."}} = AgentH.post_json(body, [], 0),
+      assert {:error, {:invalid, _, "That is not a request."}} =
+               AgentH.post_json(Workshop.Agents.deployer(), body, [], 0),
              inspect(body)
     end
 
     assert {:error, {:invalid, _, "A kind is text or status."}} =
-             AgentH.post_json(%{"thread_id" => 7, "text" => "x", "kind" => "card"}, [], 0)
+             AgentH.post_json(
+               Workshop.Agents.deployer(),
+               %{"thread_id" => 7, "text" => "x", "kind" => "card"},
+               [],
+               0
+             )
 
     # A thread id that is words names no thread.
-    assert @not_found == AgentH.post_json(%{"thread_id" => "seven", "text" => "x"}, [], 0)
+    assert @not_found ==
+             AgentH.post_json(
+               Workshop.Agents.deployer(),
+               %{"thread_id" => "seven", "text" => "x"},
+               [],
+               0
+             )
   end
 
   test "a card holds up to ten images", c do
     png = png()
-    card = fn files -> AgentH.approval_json("7", "Ship", "b", "deploy-2", files) end
+
+    card = fn files ->
+      AgentH.approval_json(Workshop.Agents.deployer(), "7", "Ship", "b", "deploy-2", files)
+    end
+
     agent_ctx(c, 0, 3)
     assert {:ok, _} = card.([png, png, png])
     assert {:ok, _} = card.(List.duplicate(png, 10))
@@ -579,34 +627,42 @@ defmodule Workshop.RulesTest do
     assert {:error, {:limited, "workshop_budget", _, _}} = card.([png])
     # A card needs a title and a ref.
     assert {:error, {:invalid, _, "A card needs a title."}} =
-             AgentH.approval_json("7", nil, "b", "r", [])
+             AgentH.approval_json(Workshop.Agents.deployer(), "7", nil, "b", "r", [])
 
     assert {:error, {:invalid, _, "A card needs a title."}} =
-             AgentH.approval_json("7", " \n ", "b", "r", [])
+             AgentH.approval_json(Workshop.Agents.deployer(), "7", " \n ", "b", "r", [])
 
-    assert {:error, {:invalid, _, "A ref is" <> _}} = AgentH.approval_json("7", "T", "b", nil, [])
-    assert @not_found == AgentH.approval_json(nil, "T", "b", "r", [])
-    assert @not_found == AgentH.approval_json("8", "T", "b", "r", [])
+    assert {:error, {:invalid, _, "A ref is" <> _}} =
+             AgentH.approval_json(Workshop.Agents.deployer(), "7", "T", "b", nil, [])
+
+    assert @not_found == AgentH.approval_json(Workshop.Agents.deployer(), nil, "T", "b", "r", [])
+    assert @not_found == AgentH.approval_json(Workshop.Agents.deployer(), "8", "T", "b", "r", [])
   end
 
   test "the agent withdraws only a waiting card", c do
     with_workshop("pending", true, c.owner)
-    assert {:ok, _} = AgentH.withdraw_json("41")
+    assert {:ok, _} = AgentH.withdraw_json(Workshop.Agents.deployer(), "41")
     # A second time keeps the first: nothing is written again.
     with_workshop("withdrawn", true, c.owner)
     TestStore.stub(:withdraw, fn _ -> raise "a withdrawn card is not written again" end)
-    {:ok, body} = AgentH.withdraw_json("41")
+    {:ok, body} = AgentH.withdraw_json(Workshop.Agents.deployer(), "41")
     assert body =~ ~s("state":"withdrawn")
     assert body =~ ~s("withdrawn":true)
     # An answered card stays answered.
     with_workshop("approved", true, c.owner)
-    assert {:error, {:conflict, "not_pending", _}} = AgentH.withdraw_json("41")
+
+    assert {:error, {:conflict, "not_pending", _}} =
+             AgentH.withdraw_json(Workshop.Agents.deployer(), "41")
+
     with_workshop("declined", true, c.owner)
-    assert {:error, {:conflict, "not_pending", _}} = AgentH.withdraw_json("41")
+
+    assert {:error, {:conflict, "not_pending", _}} =
+             AgentH.withdraw_json(Workshop.Agents.deployer(), "41")
+
     # Not a card, or nothing: not there.
     with_workshop("pending", true, c.owner)
-    assert {:error, {:not_found, _}} = AgentH.withdraw_json("40")
-    assert {:error, {:not_found, _}} = AgentH.withdraw_json("x")
+    assert {:error, {:not_found, _}} = AgentH.withdraw_json(Workshop.Agents.deployer(), "40")
+    assert {:error, {:not_found, _}} = AgentH.withdraw_json(Workshop.Agents.deployer(), "x")
   end
 
   test "a withdrawn card is never answered, approved or spent", c do
@@ -620,7 +676,8 @@ defmodule Workshop.RulesTest do
     assert {:error, {:not_found, _}} =
              People.answer_json(c.member, "41", %{"answer" => "approve"})
 
-    assert {:error, {:conflict, "not_approved", _}} = AgentH.spend_json("41")
+    assert {:error, {:conflict, "not_approved", _}} =
+             AgentH.spend_json(Workshop.Agents.deployer(), "41")
 
     refute Wire.approved_by_owner?(%{
              state: "withdrawn",
@@ -668,7 +725,9 @@ defmodule Workshop.RulesTest do
     end)
 
     TestStore.stub(:announce, fn _ -> raise "a withdrawal that lost announces nothing" end)
-    assert {:error, {:conflict, "not_pending", _}} = AgentH.withdraw_json("41")
+
+    assert {:error, {:conflict, "not_pending", _}} =
+             AgentH.withdraw_json(Workshop.Agents.deployer(), "41")
 
     # The tap and a withdrawal raced, and the withdrawal won: the second
     # withdrawal call keeps the first.
@@ -677,7 +736,7 @@ defmodule Workshop.RulesTest do
     end)
 
     Process.put(:tap_won, false)
-    assert {:ok, body} = AgentH.withdraw_json("41")
+    assert {:ok, body} = AgentH.withdraw_json(Workshop.Agents.deployer(), "41")
     assert body =~ ~s("state":"withdrawn")
   end
 
@@ -734,7 +793,7 @@ defmodule Workshop.RulesTest do
     TestStore.stub(:card_ref_taken?, fn _ -> true end)
 
     assert {:error, {:conflict, "ref_taken", _}} =
-             AgentH.approval_json("7", "Ship", "b", "deploy-1", [])
+             AgentH.approval_json(Workshop.Agents.deployer(), "7", "Ship", "b", "deploy-1", [])
   end
 
   test "huge images are refused" do
@@ -852,6 +911,6 @@ defmodule Workshop.RulesTest do
                ~s("author_id":"u","name":"Bea","role":"member","text":"Ship it","replies":[],) <>
                ~s("file_ids":[3],"approval":{"message_id":41,"ref":"deploy-v538","title":"Ship v538",) <>
                ~s("state":"approved","approved_by_owner":true,"answered_by":null,"answered_at_ms":null},) <>
-               ~s("at_ms":5})
+               ~s("at_ms":5,"ref":null,"agent":null})
   end
 end
