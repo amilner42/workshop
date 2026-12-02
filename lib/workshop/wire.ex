@@ -23,7 +23,8 @@ defmodule Workshop.Wire do
         object([
           {"state", s.state},
           {"text", s.text},
-          {"expires_at_ms", s.at_ms + Rules.status_ttl_ms()},
+          {"expires_at_ms",
+           if(s.state == "queued", do: nil, else: s.at_ms + Rules.status_ttl_ms())},
           # The builder that said it, `{id, name}` (null: the deployer).
           {"agent", thread_agent_json(Map.get(s, :agent))}
         ])
@@ -75,7 +76,9 @@ defmodule Workshop.Wire do
   @doc """
   A thread in a list: the thread, plus `needs_you` (a card in it waits for
   this reader's answer: true for every owner, never a member), `pending_card` and
-  `preview`.
+  `preview`. On people's list only (the store's `facts`), `messages`,
+  `releases` and `participants` (`[{id, name}]`, first to write first);
+  the agent's list has none of them.
   """
   def listed_json(listed, now_ms, needs_you?, opts \\ []) do
     # `card_facts: false` (a builder's list): no pending flag and no card
@@ -89,13 +92,27 @@ defmodule Workshop.Wire do
         {p, false} -> %{p | card_state: nil}
       end
 
+    facts =
+      case Map.get(listed, :facts) do
+        nil ->
+          []
+
+        f ->
+          [
+            {"messages", f.messages},
+            {"releases", f.releases},
+            {"participants",
+             Enum.map(f.participants, &object([{"id", &1.user_id}, {"name", &1.name}]))}
+          ]
+      end
+
     object(
       thread_fields(listed.thread, listed.unread, now_ms) ++
         [
           {"needs_you", needs_you? and listed.pending},
           {"pending_card", facts? and listed.pending},
           {"preview", preview && preview_json(preview)}
-        ]
+        ] ++ facts
     )
   end
 

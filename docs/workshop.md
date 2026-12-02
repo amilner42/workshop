@@ -276,7 +276,7 @@ in the line under its title, "Listening: Bo's agent", before the status or
 the last activity, in a line of fixed height (nothing moves); a thread
 the deployer owns draws that line as it always did. A status line says
 who set it (`status.agent`: the builder, or null for the deployer): in a
-builder's thread it reads "Bo's agent: Building ..." or "Agent: Deploying
+builder's thread it reads "Bo's agent: Working ..." or "Agent: Deploying
 ..."; in the deployer's, as it always did. The list's preview names the
 builder ("Bo's agent: ...").
 
@@ -397,8 +397,11 @@ written in the source as escapes). One reaction of each kind per person per
 message (the table's key); `POST <path>/messages/:id/react {reaction}`
 puts the reader's on, or takes it back when it is there. Everyone with the
 thread open hears it at once (`reactions` on the thread's channel).
-Reactions are people's alone: never on the agent's wire, never a bell
-note, never an unread count, never a wake-up.
+Reactions are people's alone: never on the agent's wire, never an unread
+count, never a change in the list's order, never a wake-up. A person's
+reaction to another person's text is a bell note for its author ("The
+bell"); a reaction to your own text, to the agent's or to a card tells
+nobody.
 
 ## Typing
 
@@ -426,8 +429,9 @@ lands, and when their socket leaves (`typing: false`).
   (`{kind: "release", version}`). A reader's own lobby channels (every
   tab of theirs, and nobody else's) also hear `read` (`{thread_ids}`)
   when their read marks move (`POST threads/:id/read`, `POST bell/read`;
-  `workshop_reader:<user id>` on the PubSub), so each bell asks its count
-  again. All through the PubSub, so every machine hears them. There is
+  `workshop_reader:<user id>` on the PubSub), and `note` (`{thread_ids}`)
+  when someone reacts to their text or takes it back ("The bell"), so
+  each bell asks its count again. All through the PubSub, so every machine hears them. There is
   no per-node state.
 - The channel asks the rule again every minute, before every push, and at
   once when the account's role changes (`workshop_role:<id>` on the
@@ -435,7 +439,26 @@ lands, and when their socket leaves (`typing: false`).
 - The agent's inbox read subscribes to `workshop_inbox` (PubSub) and waits
   in its own request process, up to 25 s, holding no database connection.
 - The agent's status shows for 15 minutes unless it is said again; `idle`
-  clears it at once.
+  clears it at once. `queued` is the exception ("Work in hand"): it stays
+  until the agent says otherwise or the thread is archived. A status is
+  said on the thread's channel and on the lobby (`kind: "status"`), so a
+  list row shows it with the thread closed.
+
+## Work in hand
+
+Two of the agent's states say what is being worked on, for each thread:
+`building` (the work is being done now; shown as "Working") and
+`queued` (taken on, not started, held behind other work; its words say
+behind what, e.g. "behind the login work"; shown as "Queued"). A
+`building` expires after fifteen minutes like every status, so an agent
+that stops does not leave "Working" behind; a `queued` one does not
+expire (`expires_at_ms` null): it stays until the agent sets another
+state or clears it (`idle`, `bin/workshop status --clear`), or someone
+archives the thread (which clears its status). Both are on the thread
+(`status`) in people's list and the agent's, so a session can see what it
+left queued. People's list rows show either as a small mark and one word
+on the second line (the words in the tip), the thread's head as its
+status line. There is no order or overview by state yet.
 
 ## The list
 
@@ -448,7 +471,15 @@ for the owners together: once one answers it, it leaves every owner's
 pins. Each line
 carries the newest text, card or answer as `preview` (a status line is
 none), the unread count (texts and cards by others after the reader's
-mark), and the agent's status while it works.
+mark), and the agent's status while it works. On people's list each line
+also carries what happened in the thread: `messages` (its texts and
+cards, asides included; never a status line, an answer or a reaction),
+`releases` (how many releases name it) and `participants` (`[{id,
+name}]`: each person who has written a text in it, asides included, the
+first to write first, with their name now; never the agent). They are
+aggregates in the list's own query (a subquery each over the thread's
+rows, by the `(thread_id, id)` index), so a page costs no query per row.
+The agent's list carries none of them.
 
 **Archived threads.** Archiving (the thread's maker or an owner) takes a
 thread out of everyone's list; un-archiving (the same people) puts it
@@ -471,6 +502,33 @@ in an archived thread rings while it is unread. For every owner a thread
 whose newest agent message is a waiting card stays even once archived.
 Unread counts and read marks are each reader's own: one owner reading a
 thread does not quiet it for another.
+
+**What rang.** Each entry carries `excerpt`, the words of what rang: the
+first line of the agent's text (a card's title), "`<name>`: `<first
+line>`" for a tag note, "`<glyph>` `<first line>`" of the reader's text
+that was reacted to; "Photo" for words that are only an image; at most
+200 characters, as the list's preview (`Workshop.Bell.excerpt/1`). People's
+bell door only: the agent never reads the bell.
+
+**Reaction notes.** Someone else's reaction to a text the reader wrote is
+a note too: "`<name>` reacted `<glyph>` to your message" (to "your
+messages" when it was on more than one), or, when two or more people
+reacted since the reader last saw them, "`<newest name>` and N others
+reacted to your messages" (`note: true`). One entry per thread, as ever:
+the newest by its moment of the agent's news, a tag note and a reaction
+note says what the entry is (a reaction is no message, so the three meet
+on time, not on ids). A reaction note is unread while a reaction on the
+reader's texts there is newer than `workshop_reads.reactions_seen_at`
+(v5), which moves forward when the reader opens the thread (their read
+mark, `POST threads/:id/read`, sets it to now) and when the bell's panel
+shows it (`POST bell/read`, up to the moment shown). A reaction taken back
+is gone from the rows, so a note it alone made goes with it (read or
+not); one already read does not ring again. The author's own lobby
+channels hear `note` (`{thread_ids}`, on `workshop_reader:<id>`, like
+`read`) on every reaction put on or taken off their text, so their bell
+asks its count again wherever they are. None of it is a message: the
+list's unread counts and order do not move, and no agent door carries
+it.
 `Workshop.me/1` returns `%{role, unread}` for the host's `/me` (`unread`
 counts those threads, notes included).
 
@@ -479,7 +537,8 @@ docs/client.md "The bell"), on two people's doors: `GET bell` (the
 entries, twenty a page, and the count) and `POST bell/read` (what the
 panel showed, each thread read up to its `at_ms`, so news landing after it
 still rings). It is live through the lobby: any message, card, archive or
-rename, and the reader's own `read`, make it ask the count again. A host
+rename, and the reader's own `read` and `note`, make it ask the count
+again. A host
 may still draw its own from `Workshop.Bell.notes/3`.
 
 ## The API
@@ -489,7 +548,7 @@ People, under `path` (default `/papi/workshop`); every answer is
 
 | | |
 |---|---|
-| `GET /?before=` | `{role, me, shortcuts, threads, more, people}`: a page of 30 threads not archived, newest activity first; `more` is the next page's cursor (`<us>_<id>`) or null; `people` the role-holders a message may tag (`[{id, name}]`). Each thread `{id, title, archived, last_message_ms, last_message_id, unread, status, needs_you, pending_card, preview}`; `preview` is `{agent, author_id, name, text, images, card}` |
+| `GET /?before=` | `{role, me, shortcuts, threads, more, people}`: a page of 30 threads not archived, newest activity first; `more` is the next page's cursor (`<us>_<id>`) or null; `people` the role-holders a message may tag (`[{id, name}]`). Each thread `{id, title, archived, last_message_ms, last_message_id, unread, status, needs_you, pending_card, preview, messages, releases, participants}` ("The list"); `preview` is `{agent, author_id, name, text, images, card}` |
 | `GET /?archived=all&before=` | the same shape (`archived: "all"`): open and archived together, an owner's pins first |
 | `GET /?archived=1&before=` | the same shape (`archived: true`), archived only, no pins |
 | `POST /threads` | a new thread and its first message (`text`, `title?`, `client_ref?`, plus `images[]` as multipart; words alone as JSON): `{message, thread}` |
@@ -503,7 +562,7 @@ People, under `path` (default `/papi/workshop`); every answer is
 | `POST /messages/:id/react` | `{reaction}`: the reader's reaction of that kind on a text or a card, on, or off when it is there (any role-holder); a kind outside the set is 422; any other message, or none, 404. One act. `{message_id, reactions}` |
 | `GET /files/:id` | an image |
 | `GET /releases?before=` | `{live, releases, more}` |
-| `GET /bell?before=` | `{unread, items, more}`: the bell's entries, newest first, twenty a page, each older than `before` (epoch ms, compared as each entry's `latest_ms`; a `before` that is not a bounded whole number: no items). An item is `{kind: "workshop", subject, note, line, sub, path, latest_ms, unread, card}` (`subject` the thread id; `note`: someone left the reader a note; `card`: a card still waiting, "The agent asks to ship") |
+| `GET /bell?before=` | `{unread, items, more}`: the bell's entries, newest first, twenty a page, each older than `before` (epoch ms, compared as each entry's `latest_ms`; a `before` that is not a bounded whole number: no items). An item is `{kind: "workshop", subject, note, line, excerpt, sub, path, latest_ms, unread, card}` (`subject` the thread id; `note`: someone left the reader a note; `card`: a card still waiting, "The agent asks to ship") |
 | `POST /bell/read` | `{items: [{subject, at_ms}]}` (at most 50; `kind` may ride along): each thread read up to its newest message at or before `at_ms`; one act. `{unread}` |
 
 A thread on the people's wire carries `agent`: null while the deployer
@@ -528,7 +587,7 @@ The agent, under `<path>/agent`:
 | `GET inbox?after=<id>&wait=<0..25>` | the agent's own lines after the cursor, never an aside ("Agents", who hears what): `{messages, cursor, latest_id}` (`latest_id` the newest message an agent may read). A message is `{id, thread_id, thread_title, kind, author, author_id, name, role, text, replies, file_ids, approval, at_ms, ref, agent}`; `approval` (for an answer, or a card) is `{message_id, ref, title, state, approved_by_owner, answered_by, answered_at_ms}`; `ref` a handover's (else null); `agent` the agent that wrote an agent's line, `{id, name, kind}` (null for a person's) |
 | `POST messages` | `{thread_id \| title, text, replies?, kind?: text\|status}` as JSON, or the same fields (`replies[]`) as multipart with up to ten `images[]` (the older `image` counts with them; then `text` may be empty). The deployer in any thread; a builder in its own (403 `not_your_thread`); a new thread is the starting agent's |
 | `POST approvals` | the deployer only (a builder: 403 `deployer_only`, before the body is read): `thread_id, title, body, ref`, plus up to ten `images[]` |
-| `PUT status` | `{thread_id, state: idle\|thinking\|building\|gate\|deploying\|waiting, text}`: the deployer in any thread, a builder in its own. `{status}`: `{state, text, expires_at_ms, agent}` (`agent` the builder that set it, `{id, name}`, else null), as a thread's `status` reads everywhere |
+| `PUT status` | `{thread_id, state: idle\|thinking\|building\|gate\|deploying\|waiting\|queued, text}` (`queued` does not expire: "Work in hand"): the deployer in any thread, a builder in its own. `{status}`: `{state, text, expires_at_ms, agent}` (`agent` the builder that set it, `{id, name}`, else null), as a thread's `status` reads everywhere |
 | `POST handover` | a builder only, in a thread it owns (the deployer: 403 `builder_only`): `{thread_id, ref, text}` as JSON. `{message, thread}` ("Agents", a handover) |
 | `POST threads/:id/title` | `{title}`: the thread's name, while no person has named it (else 409 `named`, "A person named this thread."); a title's rules (422 "Give it a name."); a thread holding only asides is 404. The deployer in any thread, a builder in its own (403 `not_your_thread`). Not a message. `{thread}` ("Thread names") |
 | `GET threads?before=`, `GET threads/:id?before=` | either kind: a page (pins first, then newest activity), and a thread in the inbox's shape; never an aside, nor a thread holding only asides ("Asides"). Each thread says its owner (`agent`) |
@@ -566,6 +625,8 @@ or `http://` only to `localhost` or `127.0.0.1`.
     bin/workshop send --thread ID [--text "..."] --image a.png --image b.png   # up to 10, 24 MB together
     bin/workshop send --new "Title" --text "..."
     bin/workshop status --thread ID --state building --text "the level sheet"
+    bin/workshop status --thread ID --state queued --text "behind the login work"
+    bin/workshop status --thread ID --clear
     bin/workshop approval --thread ID --title "Ship <sha>" --body "..." --ref deploy-<full sha> [--image path]...
     bin/workshop approved --card ID --ref REF
     bin/workshop spend --card ID

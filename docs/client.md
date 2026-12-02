@@ -189,7 +189,13 @@ The page draws three things people do with each other (docs/workshop.md,
   closes it. The control keeps its room: it fades in on hover with a mouse
   and is always there, quiet, on a touch screen. Under the words, a chip per
   kind used with its count, the reader's own lit (pressed again, taken
-  back), who reacted in its tip. A reader at the bottom of the thread stays
+  back), who reacted in its tip (eight names, then "+N": the host's tip
+  shows it on hover and keyboard focus). A touch screen has no hover, so
+  a finger held on a chip for 450 ms (`workshop.js`; moving it first is a
+  scroll and cancels) floats who reacted over the chip (`#ws-who`: the
+  kind, then eight names and "+N more"), without toggling the reaction or
+  opening the browser's menu or selection; a press anywhere else or
+  Escape puts it away; a short tap still toggles the reader's own. A reader at the bottom of the thread stays
   there as chips come and go; anywhere else the browser holds what is on
   screen (`overflow-anchor`; a browser without it may shift by a chip's
   height). The glyphs are the server's (`reactions` on the thread's
@@ -200,6 +206,30 @@ The page draws three things people do with each other (docs/workshop.md,
   people"), forgotten five seconds after their last ping, at once when
   their message lands, and when they leave. With reduced motion the dots
   do not bounce. The agent's status keeps its own line under the title.
+
+### The list's rows
+
+Each row's second line ends with what happened in the thread, quiet and
+on one line (no row grows): the agent's work in hand first ("Working"
+with a pulsing dot, still under reduced motion, or "Queued" with a pause
+mark; the agent's words in the tip; the newest message's line stays, and
+a narrow row keeps the mark alone; docs/workshop.md, "Work in hand"),
+then the discs of the people who wrote (four at
+most, then "+N"; their names in the tip), a speech bubble and the
+message count, and a rocket and the release count (its room kept while
+there are none, so nothing moves when the first lands; each count keeps
+two digits' room). A narrow row (under 300px of content: a 320px phone)
+drops the discs and keeps the counts; the title, the time, the unread
+badge, "Needs you" and the status are never pushed off (the preview gives
+way). Live: a lobby line for a text counts one more and adds its author
+the first time; a card, an answer or a release asks the list again.
+
+A person's disc (`.ws-av.is-person`, the first letter of their name now)
+is the same colour everywhere (the thread, the `@` picker, the list): one
+of six, by account id, never the name: its place among the Workshop's
+people (`people` on the list's and a thread's answer) in the order of
+their ids, so up to six never share one and each keeps theirs while the
+roles stay as they are; someone no longer among them, a hash of the id.
 
 ### Thread references and names
 
@@ -251,7 +281,7 @@ host wires nothing for it.
 - **Who set the status.** A status carries `agent` (`Workshop.Api.Status`,
   the builder that set it, `Nothing` for the deployer). In a thread a
   builder owns the status line leads with who set it ("Bo's agent:
-  Building ...", "Agent: Deploying ..."); in the deployer's threads it reads
+  Working ...", "Agent: Deploying ..."); in the deployer's threads it reads
   as it always did. A builder's name is always "<username>'s agent", the
   server's.
 - **A handover.** A message of `kind` "handover" is a row of its own
@@ -276,7 +306,9 @@ A bell for the host's bar, a role-holder's alone, so the reader sees at
 once that the agent answered, wherever they are. A bare bell in one 44px
 slot; a red count over its top right while threads have news from the
 agent they have not read ("9+" past nine); pressed, a panel floating under
-the bar: the threads where the agent wrote, newest first, the unread ones
+the bar (each row three lines in one fixed height: what happened, then its
+own words on one line, cut with an ellipsis, then when and the thread's
+name): the threads where the agent wrote, newest first, the unread ones
 under NEW (tinted, bold, a red dot), the rest under EARLIER, twenty at a
 time ("Older"), "No new activity" when there are none. A row says "The
 agent wrote" or, for a card still waiting, "The agent asks to ship", then
@@ -342,10 +374,10 @@ must not declare ports with these names.**
 | `workshopFocus : String -> Cmd msg` | Elm to JS: focus an element by id | `Workshop.Page` |
 | `workshopTyping : () -> Cmd msg` | Elm to JS: the reader is typing in the open thread (`typing` up its channel) | `Workshop.Page` |
 | `workshopViewer : String -> Cmd msg` | Elm to JS: the viewer's history entry, `open`, `close`, `forget` | `Workshop.Page` |
-| `workshopIn : (Value -> msg) -> Sub msg` | JS to Elm: `{type, payload}` for channel events (`reactions` and `typing` among them), `joined`, `scrolled`, `pasted`, `viewer-back`, `connection` | `Workshop.Page` |
+| `workshopIn : (Value -> msg) -> Sub msg` | JS to Elm: `{type, payload}` for channel events (`reactions` and `typing` among them), `joined`, `scrolled`, `pasted`, `viewer-back`, `connection`, `react-who` (a long press on a reaction chip, or null) | `Workshop.Page` |
 | `workshopCameraAnswer : (Value -> msg) -> Sub msg` | JS to Elm: the clipboard read's answer | `Workshop.Camera` |
 | `workshopBell : Bool -> Cmd msg` | Elm to JS: the bell listens to the lobby (`True`) or stops | `Workshop.Bell` |
-| `workshopBellIn : (Value -> msg) -> Sub msg` | JS to Elm: the lobby's `activity` and `read`, and `joined` after each (re)join | `Workshop.Bell` |
+| `workshopBellIn : (Value -> msg) -> Sub msg` | JS to Elm: the lobby's `activity`, `read` and `note`, and `joined` after each (re)join | `Workshop.Bell` |
 
 ## JavaScript
 
@@ -419,6 +451,8 @@ tokens must honour `[data-scheme="dark"]` (`color-scheme: dark`, and
 | `--surface-primary` | the primary fill: New thread, the switch when on | `#23243a` | `#ffd93d` |
 | `--surface-idle` | a control at rest that cannot act yet (Send with nothing typed) | `#b9b9c2` | `#5d6380` |
 | `--surface-scrim-soft` | the drop veil over the pane | `rgba(35,36,58,.35)` | `rgba(6,8,18,.45)` |
+| `--person-0` .. `--person-5` | optional: the six colours of people's discs (without them: `--info-soft`, `--success-soft`, `--surface-sunken`, in turn) | `#f27ba1` `#62c370` `#b79cff` `#f7a877` `#6ec1ff` `#7fd3db` | the same |
+| `--fg-on-person` | optional: a disc's letter (without it: `--fg`) | `#23243a` | `#23243a` |
 | `--fg-strong` | the strongest ink: your own bubbles, the selected tab | `#23243a` | `#bcc2d8` |
 | `--fg` | body text | `#23243a` | `#b4bacf` |
 | `--fg-secondary` | a card's body, an unread preview | `#474c5f` | `#a3a9c2` |
@@ -491,7 +525,7 @@ The JS finds the page by these ids and classes, which the Elm draws:
 (the page), `#nav-camera` (the camera), `ws-thumb-<id>` (a thumbnail, for
 focus), and `<workshop-zoom>` (the viewer's stage). The page also draws
 `#ws-typing`, `#ws-aside-warn`, `#ws-mentions` (inside `.ws-input-box`),
-`#ws-rename-open`, `#ws-react-pick`,
+`#ws-rename-open`, `#ws-who`, `#ws-react-pick`,
 `ws-react-<message id>` (a message's reaction control), `#ws-head-agent`
 (who is listening) and `ws-handover-<message id>` (a handover). The bell draws
 `#ws-bell`, `#ws-bell-count`, `#ws-bell-panel` and `#ws-bell-*` inside it. Keep them out of the

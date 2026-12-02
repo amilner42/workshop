@@ -506,6 +506,16 @@ defmodule Workshop.Handlers.People do
     with {:ok, thread} <- manage(reader, raw_id) do
       @store.archive_thread(thread.id)
       @store.announce({:lobby, object([{"thread_id", thread.id}, {"kind", "archived"}])})
+
+      # An archived thread is no work in hand: its status (a queued one
+      # would otherwise stay) goes, said as the agent's `idle` is.
+      if thread.status do
+        @store.set_status(thread.id, nil)
+        cleared = object([{"thread_id", thread.id}, {"status", nil}, {"kind", "status"}])
+        @store.announce({:thread, thread.id, "status", cleared})
+        @store.announce({:lobby, cleared})
+      end
+
       {:ok, ok([])}
     end
   end
@@ -606,6 +616,20 @@ defmodule Workshop.Handlers.People do
       reactions = Wire.reactions_json(Map.get(now, :reactions, []))
       payload = [{"message_id", id}, {"reactions", reactions}]
       @store.announce({:thread, message.thread_id, "reactions", object(payload)})
+
+      # The author's bell asks its count again (a reaction note, on or
+      # gone), wherever they are: never for their own reaction, never on
+      # the agent's words or a card.
+      case {message.kind, message.author} do
+        {"text", %{user_id: author}} when author != user_id ->
+          @store.announce(
+            {:reader, author, "note", object([{"thread_ids", [message.thread_id]}])}
+          )
+
+        _ ->
+          :ok
+      end
+
       {:ok, ok(payload)}
     end
   end
@@ -711,6 +735,7 @@ defmodule Workshop.Handlers.People do
       {"subject", note.subject},
       {"note", note.note},
       {"line", note.line},
+      {"excerpt", note.excerpt},
       {"sub", note.sub},
       {"path", note.path},
       {"latest_ms", note.latest_ms},

@@ -100,7 +100,7 @@ defmodule Workshop.MigrationTest do
 
     # Running it again is nothing.
     Repo.put_dynamic_repo(pid)
-    assert Workshop.Migration.current_version() == 5
+    assert Workshop.Migration.current_version() == 6
 
     run(pid, [{1, Workshop.UsersMigration}, {2, Workshop.LibraryMigration}], :down, to: 2)
 
@@ -367,5 +367,24 @@ defmodule Workshop.MigrationTest do
     assert shape(db) == v4
 
     assert q(db, "SELECT to_regclass('public.workshop_agents') IS NULL") == [[true]]
+  end
+
+  test "v6 adds when a reader saw the reactions over v5, and its down takes exactly it away" do
+    db = fresh("workshop_test_migration_v6")
+    run(db, [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigrationV5}], :up)
+    v5 = shape(db)
+    run(db, [{2, Workshop.LibraryMigrationV6}], :up)
+    assert version(db) == [["6"]]
+
+    assert [["reactions_seen_at", "NO"]] =
+             q(db, """
+             SELECT column_name, is_nullable FROM information_schema.columns
+              WHERE table_name = 'workshop_reads' AND column_name = 'reactions_seen_at'
+             """)
+
+    run(db, [{2, Workshop.LibraryMigrationV6}], :up)
+    run(db, [{2, Workshop.LibraryMigrationV6}], :down, to: 2)
+    assert version(db) == [["5"]]
+    assert shape(db) == v5
   end
 end

@@ -38,6 +38,15 @@
   --ws-ship-fg: var(--fg-on-accent);
   --ws-unread: var(--notice);
   --ws-unread-fg: var(--fg-on-notice);
+  /* A person's disc (six colours, picked by account): the host's
+     `--person-0..5` and their ink `--fg-on-person` when it has them. */
+  --ws-person-0: var(--person-0, var(--info-soft));
+  --ws-person-1: var(--person-1, var(--success-soft));
+  --ws-person-2: var(--person-2, var(--surface-sunken));
+  --ws-person-3: var(--person-3, var(--info-soft));
+  --ws-person-4: var(--person-4, var(--success-soft));
+  --ws-person-5: var(--person-5, var(--surface-sunken));
+  --ws-person-fg: var(--fg-on-person, var(--fg));
   --ws-head-h: 60px;
   --ws-chips-h: 52px;
   /* The thread's reading measure: the rows, and the head, chips and
@@ -95,6 +104,24 @@
 .ws-item-sub > .ws-status, .ws-item-preview { flex: 1; min-width: 0; }
 .ws-item-preview { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-item.is-unread .ws-item-preview { color: var(--fg-secondary); }
+/* A row's facts, on its second line and never wrapping: who wrote (discs
+   that overlap a little), the messages and the releases (each count's
+   room kept, so nothing moves as it rises; the releases' kept while
+   there are none). A narrow row drops the discs. */
+.ws-item { container-type: inline-size; }
+.ws-facts { flex: none; display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-xs); color: var(--ws-hint); }
+.ws-facts-people { display: inline-flex; align-items: center; }
+.ws-facts-people .ws-av.is-person { width: 18px; height: 18px; font-size: 10px; box-shadow: inset 0 0 0 1px var(--border-strong), 0 0 0 1.5px var(--ws-panel); }
+.ws-facts-people .ws-av + .ws-av { margin-left: -4px; }
+.ws-facts-more { margin-left: 3px; font-weight: 700; color: var(--ws-muted); }
+.ws-fact { display: inline-flex; align-items: center; gap: 3px; }
+.ws-fact.is-none { visibility: hidden; }
+.ws-fact-n { min-width: 2ch; font-variant-numeric: tabular-nums; }
+/* The agent's work in hand: a pulsing dot and "Working", or a pause mark
+   and "Queued"; a narrow row keeps the mark alone. */
+.ws-work { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); font-weight: 700; color: var(--fg-secondary); }
+.ws-work.is-queued { color: var(--ws-muted); font-weight: 600; }
+@container (max-width: 300px) { .ws-facts-people, .ws-work-word { display: none; } }
 /* "Needs you" wears the accent (the card's own Ship it yellow); the unread
    count is a neutral badge, so the two never read as one thing. */
 .ws-needs {
@@ -174,9 +201,12 @@
 .ws-status-dots { display: inline-flex; gap: 2px; flex: none; }
 .ws-status-dots i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: 0.35; }
 .ws-status.is-waiting .ws-status-dots { display: none; }
+/* Queued: still, quiet (it waits; nothing is moving). */
+.ws-status.is-queued .ws-status-dot { background: var(--fg-hint); }
+.ws-status.is-queued .ws-status-dots { display: none; }
 @media (prefers-reduced-motion: no-preference) {
   .ws-status-dot { animation: ws-pulse 1.8s var(--motion-ease) infinite; }
-  .ws-status.is-waiting .ws-status-dot { animation: none; }
+  .ws-status.is-waiting .ws-status-dot, .ws-status.is-queued .ws-status-dot { animation: none; }
   .ws-status-dots i { animation: ws-dot 1.2s var(--motion-ease) infinite; }
   .ws-status-dots i:nth-child(2) { animation-delay: 0.2s; }
   .ws-status-dots i:nth-child(3) { animation-delay: 0.4s; }
@@ -210,6 +240,13 @@
   font-size: var(--fs-xs); font-weight: 700; background: var(--ws-field); color: var(--ws-muted);
 }
 .ws-av.is-agent { background: var(--ws-agent); color: var(--ws-agent-fg); }
+.ws-av.is-person { color: var(--ws-person-fg); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.ws-av.is-hue-0 { background: var(--ws-person-0); }
+.ws-av.is-hue-1 { background: var(--ws-person-1); }
+.ws-av.is-hue-2 { background: var(--ws-person-2); }
+.ws-av.is-hue-3 { background: var(--ws-person-3); }
+.ws-av.is-hue-4 { background: var(--ws-person-4); }
+.ws-av.is-hue-5 { background: var(--ws-person-5); }
 .ws-name { font-weight: 700; font-size: var(--fs-sm); color: var(--link); }
 .ws-group.is-mine .ws-name { color: var(--fg); }
 .ws-chip-agent {
@@ -343,6 +380,20 @@
 .ws-ref:hover { text-decoration: underline; }
 .ws-ref:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .ws-reacts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+/* A finger held on a chip shows who reacted (`#ws-who`): no callout, no
+   selection on the chip. */
+.ws-react { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.ws-who {
+  position: fixed; z-index: 30;
+  transform: translateY(calc(-100% - 8px)); width: max-content; max-width: 220px; margin: 0; padding: 8px 10px; box-sizing: border-box;
+  background: var(--ws-panel); color: var(--fg); border: 1px solid var(--ws-line); border-radius: var(--round-lg); box-shadow: var(--elev-float);
+  font-size: var(--fs-sm); pointer-events: auto;
+}
+.ws-who.is-below { transform: translateY(8px); }
+.ws-who-kind { margin: 0 0 4px; font-size: var(--fs-xs); font-weight: 700; color: var(--ws-muted); }
+.ws-who-names { margin: 0; padding: 0; list-style: none; }
+.ws-who-names li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
+.ws-who-more { color: var(--ws-muted); }
 .ws-card > .ws-reacts { margin-top: 12px; }
 .ws-react {
   display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border-radius: var(--round-pill, 999px);
@@ -844,6 +895,7 @@ html.ws-viewer-open, html.ws-viewer-open body { overflow: hidden; }
 .ws-bell-words { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .ws-bell-line { font-size: 13.5px; line-height: 18px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-bell-item.is-unread .ws-bell-line { font-weight: 800; }
+.ws-bell-excerpt { font-size: var(--fs-sm, 12px); line-height: 16px; color: var(--fg-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-bell-sub { font-size: var(--fs-sm, 12px); line-height: 16px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-bell-unread { flex: none; display: inline-grid; place-items: center; width: 10px; height: 10px; }
 .ws-bell-unread-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ws-bell-count); }

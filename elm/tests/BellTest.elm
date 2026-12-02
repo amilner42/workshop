@@ -96,6 +96,30 @@ suite =
                     )
                     |> Result.map .card
                     |> Expect.equal (Ok False)
+        , test "an entry carries what rang in its own words (an older server's: none)" <|
+            \_ ->
+                let
+                    said =
+                        E.object
+                            [ ( "kind", E.string "workshop" )
+                            , ( "subject", E.string "6" )
+                            , ( "line", E.string "The agent wrote" )
+                            , ( "excerpt", E.string "The rows now count releases." )
+                            , ( "sub", E.string "list-row-facts" )
+                            , ( "path", E.string "/workshop/t/6" )
+                            , ( "latest_ms", E.int 1000 )
+                            , ( "unread", E.bool True )
+                            , ( "card", E.bool False )
+                            ]
+                in
+                case page [ said, item "2" False ] of
+                    Ok p ->
+                        Expect.equal (List.map .excerpt p.items) [ "The rows now count releases.", "" ]
+
+                    Err e ->
+                        Expect.fail (D.errorToString e)
+        , test "someone reacting to the reader's words asks the count again" <|
+            \_ -> Expect.equal (Bell.heard (line "note" "")) True
         , test "NEW is the first page's unread entries; an older page only adds to EARLIER" <|
             \_ ->
                 case page [ item "1" True, item "2" False, item "3" True, item "4" True ] of

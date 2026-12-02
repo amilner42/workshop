@@ -61,6 +61,7 @@ import Time
 import Workshop.Config exposing (Config)
 import Workshop.Http as W
 import Workshop.Icon as Icon
+import Workshop.Text
 import Workshop.Time
 
 
@@ -89,6 +90,7 @@ type alias Item =
     , unread : Bool
     , card : Bool
     , note : Bool
+    , excerpt : String
     }
 
 
@@ -324,6 +326,10 @@ heard value =
         Ok "read" ->
             True
 
+        -- The reader's own: someone reacted to their words (or took it back).
+        Ok "note" ->
+            True
+
         Ok "joined" ->
             True
 
@@ -395,7 +401,12 @@ itemDecoder =
         (D.field "latest_ms" D.int)
         (D.field "unread" D.bool)
         (D.oneOf [ D.field "card" D.bool, D.succeed False ])
-        |> D.andThen (\item -> D.map item (D.oneOf [ D.field "note" D.bool, D.succeed False ]))
+        |> D.andThen
+            (\item ->
+                D.map2 item
+                    (D.oneOf [ D.field "note" D.bool, D.succeed False ])
+                    (D.oneOf [ D.field "excerpt" D.string, D.succeed "" ])
+            )
 
 
 subscriptions : Model -> Sub Msg
@@ -578,6 +589,9 @@ itemView now item =
             ]
         , Html.span [ class "ws-bell-words" ]
             [ Html.span [ class "ws-bell-line" ] [ Html.text item.line ]
+
+            -- What rang, in its own words: one line, cut by the CSS.
+            , Html.span [ class "ws-bell-excerpt" ] [ Html.text (Workshop.Text.oneLine item.excerpt) ]
             , Html.span [ class "ws-bell-sub" ]
                 [ Html.text
                     (if now > 0 then

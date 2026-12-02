@@ -246,7 +246,12 @@ back to step 1 (steps 4 to 6 are never a builder's).
    and their role at write time, and the words) and apply the rules above.
 3. Say what you are doing: `bin/workshop status --thread ID --state
    building --text "..."`. Answer with `bin/workshop send`; quick replies
-   (`--reply`) can offer the next choice.
+   (`--reply`) can offer the next choice. **Work in hand** shows on every
+   thread's row: when a request is taken on but must wait behind other
+   work, set `--state queued --text "behind <what>"` (it stays until you
+   change it); when its building starts, set `building` (say it again
+   while you work: it lapses after fifteen minutes); when the work ships
+   or is dropped, clear it (`bin/workshop status --thread ID --clear`).
 4. Before any deploy or production write: read the tip that will ship
    fresh from the remote (never a possibly stale local ref), then
    `id=$(bin/workshop approval --thread T --title "Ship <short sha>"

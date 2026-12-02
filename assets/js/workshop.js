@@ -62,6 +62,63 @@ export const installWorkshop = (app, csrfToken, opts = {}) => {
   markPointer();
   coarse?.addEventListener?.("change", markPointer);
 
+  // Who reacted, on a touch screen, where a chip's tip (the host's, on
+  // hover and focus) never shows: a finger held on a reaction chip for
+  // 450 ms tells the page (`react-who`, the chip and where it is), which
+  // floats the names over it. Moving the finger first is a scroll and
+  // cancels it; the click that follows the hold is swallowed (it never
+  // toggles the reaction); the browser's own menu and selection stay off
+  // the chip. A press anywhere but the list puts it away (`null`).
+  const HOLD_MS = 450;
+  const HOLD_SLOP = 10;
+  let hold = null;
+  let heldChip = null;
+  let whoOpen = false;
+  const chipOf = (e) => (e.target instanceof Element ? e.target.closest(".ws-react[data-message]") : null);
+  const letGo = () => {
+    if (hold) clearTimeout(hold.timer);
+    hold = null;
+  };
+  document.addEventListener("pointerdown", (e) => {
+    if (whoOpen && !(e.target instanceof Element && e.target.closest("#ws-who"))) {
+      whoOpen = false;
+      send({ type: "react-who", payload: null });
+    }
+    heldChip = null;
+    const chip = chipOf(e);
+    if (!chip || e.pointerType === "mouse") return;
+    letGo();
+    hold = {
+      x: e.clientX,
+      y: e.clientY,
+      timer: setTimeout(() => {
+        hold = null;
+        heldChip = chip;
+        whoOpen = true;
+        const r = chip.getBoundingClientRect();
+        send({
+          type: "react-who",
+          payload: { message_id: Number(chip.dataset.message), reaction: chip.dataset.reaction, x: r.left, right: r.right, top: r.top, bottom: r.bottom, vw: window.innerWidth },
+        });
+      }, HOLD_MS),
+    };
+  }, true);
+  document.addEventListener("pointermove", (e) => {
+    if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > HOLD_SLOP) letGo();
+  }, true);
+  document.addEventListener("pointerup", letGo, true);
+  document.addEventListener("pointercancel", letGo, true);
+  document.addEventListener("click", (e) => {
+    if (heldChip && e.target instanceof Element && e.target.closest(".ws-react") === heldChip) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    heldChip = null;
+  }, true);
+  document.addEventListener("contextmenu", (e) => {
+    if (chipOf(e)) e.preventDefault();
+  }, true);
+
   let warned = false;
   const ensureSocket = () => {
     if (socket) return true;
@@ -97,7 +154,7 @@ export const installWorkshop = (app, csrfToken, opts = {}) => {
     if (lobby) return;
     lobby = joinOnce(
       "workshop:lobby",
-      ["activity", "read"],
+      ["activity", "read", "note"],
       () => bellUp && sendBell({ type: "joined", payload: {} }),
       (message) => {
         if (pageUp && message.type === "activity") send(message);

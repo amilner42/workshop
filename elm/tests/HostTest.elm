@@ -111,7 +111,7 @@ suite =
                             }
 
                         thread =
-                            { id = 7, title = "T", lastMessageMs = 0, lastMessageId = 9, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing }
+                            { id = 7, title = "T", lastMessageMs = 0, lastMessageId = 9, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, messages = 0, releases = 0, participants = [] }
 
                         ( landed, _, _ ) =
                             Page.update (GotThread (Ok { role = "member", me = "m1", thread = thread, shortcuts = [], messages = [ card ], more = False, people = [], reactionKinds = [] })) model

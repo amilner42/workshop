@@ -23,8 +23,13 @@ defmodule Workshop.Rules do
   def max_status, do: 120
   @doc "A status not said again for this long is gone (fifteen minutes)."
   def status_ttl_ms, do: 900_000
-  @doc "The states a status may say. `idle` clears it."
-  def states, do: ~w(idle thinking building gate deploying waiting)
+
+  @doc """
+  The states a status may say. `idle` clears it. `building` is the work
+  being done for the thread now; `queued` is work taken on but held
+  behind other work (its words say behind what): it does not expire.
+  """
+  def states, do: ~w(idle thinking building gate deploying waiting queued)
   @doc "Images on a person's message."
   def max_images, do: 4
   @doc "Images on one of the agent's messages or cards (under a person's bytes)."
@@ -300,7 +305,7 @@ defmodule Workshop.Rules do
   def check_status(state, text, now_ms) do
     cond do
       state not in states() ->
-        {:error, "A state is one of idle, thinking, building, gate, deploying, waiting."}
+        {:error, "A state is one of idle, thinking, building, gate, deploying, waiting, queued."}
 
       state == "idle" ->
         {:ok, nil}
@@ -410,7 +415,13 @@ defmodule Workshop.Rules do
   @doc "The title a thread takes when its first message is an aside: never its words (the agent may later read the title)."
   def aside_title, do: "Aside"
 
-  @doc "The status to show at `now_ms`: nil once older than fifteen minutes."
+  @doc """
+  The status to show at `now_ms`: nil once older than fifteen minutes,
+  but `queued`, which stays until the agent says otherwise (or the thread
+  is archived): a queue can be long.
+  """
+  def live_status(%{state: "queued"} = status, _now_ms), do: status
+
   def live_status(%{state: state, at_ms: at_ms} = status, now_ms)
       when now_ms - at_ms < 900_000 and state != "idle",
       do: status
