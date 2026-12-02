@@ -129,6 +129,17 @@ defmodule Workshop.Router do
         get "/releases", Workshop.Web.PeopleController, :releases
         get "/bell", Workshop.Web.PeopleController, :bell
         post "/bell/read", Workshop.Web.PeopleController, :bell_read
+        get "/agents", Workshop.Web.PeopleController, :agents
+        post "/agents/mine", Workshop.Web.PeopleController, :agent_mine
+        post "/agents/mine/revoke", Workshop.Web.PeopleController, :agent_revoke_mine
+        post "/agents/requests", Workshop.Web.PeopleController, :agent_ask
+        post "/agents/requests/:id/approve", Workshop.Web.PeopleController, :agent_approve
+        post "/agents/requests/:id/decline", Workshop.Web.PeopleController, :agent_decline
+        post "/agents/requests/:id/cancel", Workshop.Web.PeopleController, :agent_cancel
+        post "/agents/reveal", Workshop.Web.PeopleController, :agent_reveal
+        post "/agents/route", Workshop.Web.PeopleController, :agent_route
+        post "/agents/:id/revoke", Workshop.Web.PeopleController, :agent_revoke
+        post "/threads/:id/agent", Workshop.Web.PeopleController, :move
       end
     end
   end

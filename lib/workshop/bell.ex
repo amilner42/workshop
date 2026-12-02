@@ -7,7 +7,11 @@ defmodule Workshop.Bell do
   the thread id, opening the thread. Only a role-holder has any, and only
   a reader the host names (never through a read-only view). Read by
   opening the thread, or by the bell's own mark (up to the moment it
-  showed). The bell itself is `Workshop.Bell` in the client half
+  showed). Also, for every owner (and the person it is about), each time
+  someone adds, asks for, approves, declines or removes an agent
+  (`agent_note/1`, subject `agent-<event id>`, opening the "My agent"
+  panel): an agent never appears quietly. The bell itself is
+  `Workshop.Bell` in the client half
   (elm/src/Workshop/Bell.elm), on the people's `GET <path>/bell` and
   `POST <path>/bell/read` (`Workshop.Handlers.People.bell_json/2`); a
   host may also draw its own from these.
@@ -132,7 +136,16 @@ defmodule Workshop.Bell do
   def notes(reader, before_ms \\ 0, limit \\ 50) do
     case Rules.enter(reader) do
       {:ok, {user_id, _}} ->
-        user_id |> @store.bell_notes(clamp_ms(before_ms), limit) |> Enum.map(&note/1)
+        threads = user_id |> @store.bell_notes(clamp_ms(before_ms), limit) |> Enum.map(&note/1)
+
+        agents =
+          user_id
+          |> @store.agent_bell_notes(clamp_ms(before_ms), limit)
+          |> Enum.map(&agent_note/1)
+
+        (threads ++ agents)
+        |> Enum.sort_by(& &1.latest_ms, :desc)
+        |> Enum.take(limit)
 
       _ ->
         []
@@ -140,10 +153,64 @@ defmodule Workshop.Bell do
   end
 
   @doc """
+  An agent event as a bell entry: "<name> added an agent", "<name> asked
+  for an agent", "<name> approved <name>'s request", "<name> declined
+  <name>'s request", "<name> removed <name>'s agent", an excerpt saying
+  what it means; "My agent" under it, the path the panel's. Never a token:
+  an event holds none.
+  """
+  def agent_note(event) do
+    actor = event.actor || "Someone"
+    subject = event.subject || "someone"
+
+    line =
+      case event.kind do
+        "added" -> actor <> " added an agent"
+        "requested" -> actor <> " asked for an agent"
+        "approved" -> actor <> " approved " <> subject <> "'s request for an agent"
+        "declined" -> actor <> " declined " <> subject <> "'s request for an agent"
+        "removed" -> actor <> " removed " <> subject <> "'s agent"
+        "cancelled" -> actor <> " cancelled " <> subject <> "'s approval for an agent"
+      end
+
+    excerpt =
+      case event.kind do
+        "added" -> actor <> "'s agent: it builds and hands over, and cannot ship"
+        "requested" -> "Approve or decline it in My agent"
+        "approved" -> subject <> " may now show their agent's token, once"
+        "declined" -> "No agent for " <> subject
+        "removed" -> subject <> "'s agent: its token stopped, its threads are the main agent's"
+        "cancelled" -> "No agent for " <> subject <> " until they ask again"
+      end
+
+    %{
+      kind: kind(),
+      subject: "agent-" <> Integer.to_string(event.id),
+      note: false,
+      line: line,
+      excerpt: excerpt,
+      sub: "My agent",
+      path: Config.page_path() <> "/agent",
+      latest_ms: event.latest_ms,
+      unread: event.unread,
+      card: false
+    }
+  end
+
+  @doc """
   The bell's mark for one thread, up to `at_ms`: only a role-holder's; a
   subject that is not a bounded whole number names nothing, and the
   moment is clamped.
   """
+  def mark(reader, "agent-" <> raw, _at_ms) do
+    with {:ok, {user_id, _}} <- Rules.enter(reader),
+         {:ok, event_id} <- Rules.parse_bounded(raw) do
+      @store.mark_agent_events(user_id, event_id)
+    end
+
+    :ok
+  end
+
   def mark(reader, subject, at_ms) do
     with {:ok, {user_id, _}} <- Rules.enter(reader),
          {:ok, thread_id} <- Rules.parse_bounded(subject) do
@@ -156,7 +223,7 @@ defmodule Workshop.Bell do
   @doc "How many threads have news for the reader (0 without a role)."
   def unread(reader) do
     case Rules.enter(reader) do
-      {:ok, {user_id, _}} -> @store.bell_unread(user_id)
+      {:ok, {user_id, _}} -> @store.bell_unread(user_id) + @store.agent_bell_unread(user_id)
       _ -> 0
     end
   end

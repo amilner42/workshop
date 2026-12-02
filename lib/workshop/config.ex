@@ -11,7 +11,8 @@ defmodule Workshop.Config do
         client_ip_header: nil,          # e.g. "fly-client-ip": a proxy's one trusted header
         not_found: nil,                 # {Mod, :fun}: fun.(conn) answers an unknown address
         build_sha_env: "WORKSHOP_BUILD_SHA",
-        dev_agent_token: nil            # config/dev.exs ONLY
+        dev_agent_token: nil,           # config/dev.exs ONLY
+        online_window_s: 60             # an agent seen this recently is online
 
   The agent token is never configured here: it is read from the
   environment, `WORKSHOP_AGENT_TOKEN`, on every request.
@@ -28,6 +29,17 @@ defmodule Workshop.Config do
 
   @doc "The environment variable that names the commit this build was made from."
   def build_sha_env, do: Application.get_env(:workshop, :build_sha_env, "WORKSHOP_BUILD_SHA")
+
+  @doc """
+  How recently an agent's loop must have checked in to be online, in
+  seconds (default 60). Host config only: no request can set it.
+  """
+  def online_window_s do
+    case Application.get_env(:workshop, :online_window_s, 60) do
+      n when is_integer(n) and n > 0 -> n
+      _ -> 60
+    end
+  end
 
   @doc "The environment variable that holds the agent's token."
   def token_env, do: "WORKSHOP_AGENT_TOKEN"

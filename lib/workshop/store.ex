@@ -106,7 +106,8 @@ defmodule Workshop.Store do
     (extract(epoch from t.inserted_at) * 1000)::bigint,
     t.created_by::text,
     #{owner_cols()},
-    #{status_agent_cols()}
+    #{status_agent_cols()},
+    #{starter_cols()}
     """
   end
 
@@ -120,7 +121,8 @@ defmodule Workshop.Store do
     (extract(epoch from t.inserted_at) * 1000)::bigint,
     t.created_by::text,
     #{owner_cols()},
-    #{status_agent_cols()}
+    #{status_agent_cols()},
+    #{starter_cols()}
     """
   end
 
@@ -152,6 +154,20 @@ defmodule Workshop.Store do
     """
     (SELECT a.id FROM workshop_agents a WHERE a.id = t.agent_id AND #{@active_agent}),
     (SELECT #{@agent_name} FROM workshop_agents a WHERE a.id = t.agent_id AND #{@active_agent})
+    """
+  end
+
+  # The owner's last check-in, and the thread's starter's active builder
+  # (whom a move to "mine" names) and its last check-in.
+  defp starter_cols do
+    """
+    (SELECT (extract(epoch from p.seen_at) * 1000)::bigint FROM workshop_presence p
+      WHERE p.key = 'builder:' || t.agent_id::text),
+    (SELECT a.id FROM workshop_agents a WHERE a.user_id = t.created_by AND #{@active_agent}),
+    (SELECT #{@agent_name} FROM workshop_agents a WHERE a.user_id = t.created_by AND #{@active_agent}),
+    (SELECT (extract(epoch from p.seen_at) * 1000)::bigint FROM workshop_agents a
+       JOIN workshop_presence p ON p.key = 'builder:' || a.id::text
+      WHERE a.user_id = t.created_by AND #{@active_agent})
     """
   end
 
@@ -321,7 +337,7 @@ defmodule Workshop.Store do
   end
 
   defp listed_maps(rows) do
-    split = Enum.map(rows, &Enum.split(&1, 14))
+    split = Enum.map(rows, &Enum.split(&1, 18))
 
     named =
       names(
@@ -425,7 +441,11 @@ defmodule Workshop.Store do
          agent_id,
          agent_name,
          status_agent_id,
-         status_agent_name
+         status_agent_name,
+         agent_seen_ms,
+         starter_agent_id,
+         starter_agent_name,
+         starter_seen_ms
        ]) do
     status =
       if state,
@@ -445,7 +465,10 @@ defmodule Workshop.Store do
       status: status,
       inserted_ms: inserted_ms,
       created_by: by,
-      agent: agent_id && %{id: agent_id, name: agent_name}
+      agent: agent_id && %{id: agent_id, name: agent_name, seen_ms: agent_seen_ms},
+      starter_agent:
+        starter_agent_id &&
+          %{id: starter_agent_id, name: starter_agent_name, seen_ms: starter_seen_ms}
     }
   end
 
@@ -602,26 +625,38 @@ defmodule Workshop.Store do
     end
   end
 
+  # Whose inbox person's message `m` is for: the agent it was routed to
+  # when it was written (v6), while that agent is still active, else the
+  # deployer (null); a message from before v6 is the thread's owner's now.
+  @heard_by "(CASE WHEN m.routed THEN " <>
+              "(SELECT a.id FROM workshop_agents a WHERE a.id = m.routed_agent_id AND #{@active_agent}) " <>
+              "ELSE (SELECT a.id FROM workshop_threads t JOIN workshop_agents a ON a.id = t.agent_id " <>
+              "WHERE t.id = m.thread_id AND #{@active_agent}) END)"
+
   @doc """
   An agent's inbox: the lines after the cursor that are its, oldest first,
   never an aside. An aside's id (and any line that is another agent's) is
   simply passed over: the next line after it is found by the same
   `id > cursor`, so the cursor never waits on one.
 
-  `nil` is the deployer: people's texts in the threads it owns (no active
-  agent's), every owner's answer to a card (cards are the deployer's
-  alone), and every builder's handover. An agent id is that builder:
-  people's texts in the threads it owns now, nothing else.
+  `nil` is the deployer: people's texts that were for it when they were
+  written (the thread had no active builder then, or its builder is no
+  longer active), every owner's answer to a card (cards are the deployer's
+  alone), every builder's handover and every move of a thread to it. An
+  agent id is that builder: people's texts that were for it, and every
+  move of a thread to it, nothing else. A message is for the agent that
+  owned its thread when it was written: a line written just before a move
+  stays with whoever had the thread.
   """
   def inbox(cursor, limit, agent_id \\ nil)
 
   def inbox(cursor, limit, nil) do
     query!(
       "SELECT #{@message_cols} FROM workshop_messages m WHERE m.id > $1 AND (" <>
-        "(m.author_kind = 'user' AND NOT m.aside AND (m.kind = 'answer' OR NOT EXISTS " <>
-        "(SELECT 1 FROM workshop_threads t JOIN workshop_agents a ON a.id = t.agent_id " <>
-        "WHERE t.id = m.thread_id AND #{@active_agent}))) " <>
-        "OR m.kind = 'handover') ORDER BY m.id LIMIT $2",
+        "(m.author_kind = 'user' AND NOT m.aside AND m.kind = 'text' AND #{@heard_by} IS NULL) " <>
+        "OR (m.author_kind = 'user' AND NOT m.aside AND m.kind = 'answer') " <>
+        "OR m.kind = 'handover' OR (m.kind = 'move' AND m.move_agent_id IS NULL)" <>
+        ") ORDER BY m.id LIMIT $2",
       [cursor, limit]
     ).rows
     |> hydrate()
@@ -629,10 +664,11 @@ defmodule Workshop.Store do
 
   def inbox(cursor, limit, agent_id) when is_integer(agent_id) do
     query!(
-      "SELECT #{@message_cols} FROM workshop_messages m WHERE m.id > $1 AND m.author_kind = 'user' " <>
-        "AND NOT m.aside AND m.kind = 'text' AND EXISTS " <>
-        "(SELECT 1 FROM workshop_threads t JOIN workshop_agents a ON a.id = t.agent_id " <>
-        "WHERE t.id = m.thread_id AND a.id = $3 AND #{@active_agent}) ORDER BY m.id LIMIT $2",
+      "SELECT #{@message_cols} FROM workshop_messages m WHERE m.id > $1 AND (" <>
+        "(m.author_kind = 'user' AND NOT m.aside AND m.kind = 'text' AND #{@heard_by} = $3) " <>
+        "OR (m.kind = 'move' AND m.move_agent_id = $3 AND EXISTS " <>
+        "(SELECT 1 FROM workshop_agents a WHERE a.id = $3 AND #{@active_agent}))" <>
+        ") ORDER BY m.id LIMIT $2",
       [cursor, limit, agent_id]
     ).rows
     |> hydrate()
@@ -842,10 +878,15 @@ defmodule Workshop.Store do
 
         [[id]] =
           query!(
+            # A person's message is for the thread's owner as it is now.
             "INSERT INTO workshop_messages (thread_id, author_kind, user_id, author_role, kind, body, replies, " <>
-              "approval_title, approval_ref, approval_state, answer_of, aside, agent_id, handover_ref, inserted_at) " <>
+              "approval_title, approval_ref, approval_state, answer_of, aside, agent_id, handover_ref, " <>
+              "routed, routed_agent_id, move_agent_id, inserted_at) " <>
               "VALUES ($1, $2, $3::text::uuid, (SELECT workshop_role FROM users WHERE id = $3::text::uuid), " <>
-              "$4, $5, $6, $7, $8, $9, $10, $11, $12, $13, (now() AT TIME ZONE 'UTC')) RETURNING id",
+              "$4, $5, $6, $7, $8, $9, $10, $11, $12, $13, " <>
+              "$3::text IS NOT NULL, CASE WHEN $3::text IS NOT NULL THEN " <>
+              "(SELECT a.id FROM workshop_threads t JOIN workshop_agents a ON a.id = t.agent_id " <>
+              "WHERE t.id = $1 AND #{@active_agent}) END, $14, (now() AT TIME ZONE 'UTC')) RETURNING id",
             [
               draft.thread_id,
               if(draft.user_id, do: "user", else: "agent"),
@@ -859,7 +900,8 @@ defmodule Workshop.Store do
               draft.answer_of,
               tags != [],
               Map.get(draft, :agent_id),
-              Map.get(draft, :handover_ref)
+              Map.get(draft, :handover_ref),
+              Map.get(draft, :move_agent_id)
             ]
           ).rows
 
@@ -1198,6 +1240,378 @@ defmodule Workshop.Store do
         revoked: revoked,
         threads: threads
       }
+    end)
+  end
+
+  # ---------- My agent: presence, preferences, requests, events, moves ----------
+
+  @doc "An agent's loop checked in now (`Workshop.Presence` throttles the calls)."
+  def put_seen(key) when is_binary(key) do
+    query!(
+      "INSERT INTO workshop_presence (key, seen_at) VALUES ($1, (now() AT TIME ZONE 'UTC')) " <>
+        "ON CONFLICT (key) DO UPDATE SET seen_at = EXCLUDED.seen_at",
+      [key]
+    )
+
+    :ok
+  end
+
+  @doc "When an agent last checked in, in epoch ms, or nil."
+  def seen_ms(key) when is_binary(key) do
+    case query!(
+           "SELECT (extract(epoch from seen_at) * 1000)::bigint FROM workshop_presence WHERE key = $1",
+           [key]
+         ).rows do
+      [[ms]] -> ms
+      _ -> nil
+    end
+  end
+
+  @doc "A person's routing choice for the threads they start: auto (the default), mine or main."
+  def route_pref(user_id) when is_binary(user_id) do
+    case query!("SELECT route FROM workshop_agent_prefs WHERE user_id = $1::text::uuid", [user_id]).rows do
+      [[route]] -> route
+      _ -> "auto"
+    end
+  end
+
+  def put_route_pref(user_id, route) when route in ["auto", "mine", "main"] do
+    query!(
+      "INSERT INTO workshop_agent_prefs (user_id, route, updated_at) VALUES ($1::text::uuid, $2, (now() AT TIME ZONE 'UTC')) " <>
+        "ON CONFLICT (user_id) DO UPDATE SET route = EXCLUDED.route, updated_at = EXCLUDED.updated_at",
+      [user_id, route]
+    )
+
+    :ok
+  end
+
+  @doc """
+  The person's active builder with its last check-in and how many threads
+  name it: `%{id, name, seen_ms, threads}` or nil.
+  """
+  def builder_of(user_id) when is_binary(user_id) do
+    case query!(
+           "SELECT a.id, #{@agent_name}, " <>
+             "(SELECT (extract(epoch from p.seen_at) * 1000)::bigint FROM workshop_presence p WHERE p.key = 'builder:' || a.id::text), " <>
+             "(SELECT count(*) FROM workshop_threads t WHERE t.agent_id = a.id) " <>
+             "FROM workshop_agents a WHERE a.user_id = $1::text::uuid AND #{@active_agent}",
+           [user_id]
+         ).rows do
+      [[id, name, seen, threads]] -> %{id: id, name: name, seen_ms: seen, threads: threads}
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Every unrevoked agent and its person, newest first (an owner's list in
+  the panel): `%{id, name, user_id, active, seen_ms, threads}`.
+  """
+  def unrevoked_agents do
+    query!(
+      "SELECT a.id, #{@agent_name}, a.user_id::text, #{@active_agent}, " <>
+        "(SELECT (extract(epoch from p.seen_at) * 1000)::bigint FROM workshop_presence p WHERE p.key = 'builder:' || a.id::text), " <>
+        "(SELECT count(*) FROM workshop_threads t WHERE t.agent_id = a.id) " <>
+        "FROM workshop_agents a WHERE a.revoked_at IS NULL ORDER BY a.id DESC",
+      []
+    ).rows
+    |> Enum.map(fn [id, name, user_id, active, seen, threads] ->
+      %{id: id, name: name, user_id: user_id, active: active, seen_ms: seen, threads: threads}
+    end)
+  end
+
+  @doc "An unrevoked agent by id: `%{id, name, user_id}` or nil."
+  def unrevoked_agent_by_id(id) when is_integer(id) do
+    case query!(
+           "SELECT #{@agent_cols} FROM workshop_agents a WHERE a.id = $1 AND a.revoked_at IS NULL",
+           [id]
+         ).rows do
+      [row] -> row |> agent_map() |> Map.delete(:token_hash)
+      _ -> nil
+    end
+  end
+
+  @request_cols "r.id, r.user_id::text, r.state, r.decided_by::text, " <>
+                  "(extract(epoch from r.inserted_at) * 1000)::bigint, " <>
+                  "(extract(epoch from r.decided_at) * 1000)::bigint"
+
+  defp request_map([id, user_id, state, decided_by, at_ms, decided_ms]),
+    do: %{
+      id: id,
+      user_id: user_id,
+      state: state,
+      decided_by: decided_by,
+      at_ms: at_ms,
+      decided_ms: decided_ms
+    }
+
+  # An approval is good for this long; past it, it is as if never approved
+  # (the one place this is decided: every read and the reveal use it).
+  @approval_live "r.decided_at > (now() AT TIME ZONE 'UTC') - interval '24 hours'"
+
+  # A request still open: pending, or approved within the day.
+  @request_open "(r.state = 'pending' OR (r.state = 'approved' AND #{@approval_live}))"
+
+  @doc "How long an approval waits for its member to reveal it, in hours."
+  def approval_hours, do: 24
+
+  @doc "The person's open request (pending, or approved within the day and not yet revealed), or nil."
+  def open_request(user_id) when is_binary(user_id) do
+    case query!(
+           "SELECT #{@request_cols} FROM workshop_agent_requests r WHERE r.user_id = $1::text::uuid " <>
+             "AND #{@request_open}",
+           [user_id]
+         ).rows do
+      [row] -> request_map(row)
+      _ -> nil
+    end
+  end
+
+  @doc "A request by id, or nil."
+  def request(id) when is_integer(id) do
+    case query!("SELECT #{@request_cols} FROM workshop_agent_requests r WHERE r.id = $1", [id]).rows do
+      [row] -> request_map(row)
+      _ -> nil
+    end
+  end
+
+  @doc "Every open request (pending, or approved and not yet revealed within the day), oldest first."
+  def pending_requests do
+    query!(
+      "SELECT #{@request_cols} FROM workshop_agent_requests r WHERE #{@request_open} ORDER BY r.id",
+      []
+    ).rows
+    |> Enum.map(&request_map/1)
+  end
+
+  @doc "File a request: `{:ok, request}`, or `{:error, :open}` when one is open (the unique index)."
+  def insert_request(user_id) do
+    # An approval past its day is void: the member may ask again.
+    query!(
+      "UPDATE workshop_agent_requests r SET state = 'void' WHERE r.user_id = $1::text::uuid " <>
+        "AND r.state = 'approved' AND NOT (#{@approval_live})",
+      [user_id]
+    )
+
+    case repo().query(
+           "INSERT INTO workshop_agent_requests (user_id, state, inserted_at) " <>
+             "VALUES ($1::text::uuid, 'pending', (now() AT TIME ZONE 'UTC')) RETURNING id",
+           [user_id]
+         ) do
+      {:ok, %{rows: [[id]]}} ->
+        {:ok, request(id)}
+
+      {:error, %Postgrex.Error{postgres: %{constraint: "workshop_agent_requests_one_open"}}} ->
+        {:error, :open}
+    end
+  end
+
+  @doc """
+  Answer a pending request, once (`WHERE state = 'pending'`), and only
+  while the answerer is an owner at that moment. True when this wrote it.
+  """
+  def decide_request(id, state, owner_id) when state in ["approved", "declined"] do
+    query!(
+      "UPDATE workshop_agent_requests SET state = $2, decided_by = $3::text::uuid, " <>
+        "decided_at = (now() AT TIME ZONE 'UTC') WHERE id = $1 AND state = 'pending' " <>
+        "AND EXISTS (SELECT 1 FROM users WHERE id = $3::text::uuid AND workshop_role = 'owner')",
+      [id, state, owner_id]
+    ).num_rows == 1
+  end
+
+  @doc """
+  An owner cancels an approval its member has not revealed (`WHERE state =
+  'approved'`, under the same row as the reveal's lock, so of a cancel and
+  a reveal only one lands), only while the canceller is an owner now.
+  True when this wrote it.
+  """
+  def cancel_request(id, owner_id) do
+    query!(
+      "UPDATE workshop_agent_requests SET state = 'void' WHERE id = $1 AND state = 'approved' " <>
+        "AND EXISTS (SELECT 1 FROM users WHERE id = $2::text::uuid AND workshop_role = 'owner')",
+      [id, owner_id]
+    ).num_rows == 1
+  end
+
+  @doc "Run `fun` in one transaction: `{:ok, value}`, or `{:error, reason}` from `rollback/1`."
+  def transaction(fun), do: repo().transaction(fun)
+
+  @doc "Abandon the transaction `transaction/1` runs, answering `{:error, reason}`."
+  def rollback(reason), do: repo().rollback(reason)
+
+  @doc "The account's role read under a share lock (a role change waits for the transaction)."
+  def role_locked(user_id) when is_binary(user_id) do
+    case query!("SELECT workshop_role FROM users WHERE id = $1::text::uuid FOR SHARE", [user_id]).rows do
+      [[role]] -> role
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Reveal an approved request: in one transaction, holding the request's
+  row, and only while it is approved, its approver is an owner now and its
+  member holds a role now, write the agent with `hash` and mark the
+  request revealed. `{:ok, agent}`, `{:error, :not_approved | :approver_gone
+  | :no_role | :has_agent}`. An approver no longer an owner voids it.
+  """
+  def reveal_request(user_id, hash) do
+    repo().transaction(fn ->
+      case query!(
+             "SELECT r.id, (SELECT workshop_role FROM users WHERE id = r.decided_by), " <>
+               "(SELECT workshop_role FROM users WHERE id = r.user_id) " <>
+               "FROM workshop_agent_requests r WHERE r.user_id = $1::text::uuid AND r.state = 'approved' " <>
+               "AND #{@approval_live} FOR UPDATE OF r",
+             [user_id]
+           ).rows do
+        [[id, "owner", role]] when role in ["owner", "member"] ->
+          case insert_agent(user_id, "builder", hash) do
+            {:ok, agent} ->
+              query!(
+                "UPDATE workshop_agent_requests SET state = 'revealed', agent_id = $2 WHERE id = $1",
+                [id, agent.id]
+              )
+
+              # Its bell note in the same transaction: never an agent without it.
+              add_agent_event("added", user_id, user_id, agent.id)
+              agent
+
+            {:error, :person_has_one} ->
+              repo().rollback(:has_agent)
+          end
+
+        [[id, _not_owner, role]] when role in ["owner", "member"] ->
+          query!("UPDATE workshop_agent_requests SET state = 'void' WHERE id = $1", [id])
+          :approver_gone
+
+        [[_id, _, _]] ->
+          repo().rollback(:no_role)
+
+        [] ->
+          repo().rollback(:not_approved)
+      end
+    end)
+    |> case do
+      {:ok, :approver_gone} -> {:error, :approver_gone}
+      other -> other
+    end
+  end
+
+  @doc "Record an agent event (the owners' bells): its id."
+  def add_agent_event(kind, actor_id, subject_id, agent_id)
+      when kind in ["added", "requested", "approved", "declined", "removed", "cancelled"] do
+    [[id]] =
+      query!(
+        "INSERT INTO workshop_agent_events (kind, actor_id, subject_id, agent_id, inserted_at) " <>
+          "VALUES ($1, $2::text::uuid, $3::text::uuid, $4, (now() AT TIME ZONE 'UTC')) RETURNING id",
+        [kind, actor_id, subject_id, agent_id]
+      ).rows
+
+    id
+  end
+
+  @doc "How many agent events of these kinds this account caused in the last day (its budget)."
+  def agent_events_today(actor_id, kinds) do
+    [[n]] =
+      query!(
+        "SELECT count(*) FROM workshop_agent_events WHERE actor_id = $1::text::uuid AND kind = ANY($2) " <>
+          "AND inserted_at > (now() AT TIME ZONE 'UTC') - interval '1 day'",
+        [actor_id, kinds]
+      ).rows
+
+    n
+  end
+
+  # The agent events a reader's bell shows: every event someone else
+  # caused, for an owner (now); for anyone, the events about them that
+  # someone else caused (their request answered, their agent removed).
+  @event_for """
+  FROM workshop_agent_events e
+  JOIN users u ON u.id = $1::text::uuid AND u.workshop_role IS NOT NULL
+  LEFT JOIN workshop_agent_event_reads r ON r.user_id = u.id
+  WHERE e.actor_id IS DISTINCT FROM u.id
+    AND (u.workshop_role = 'owner' OR e.subject_id = u.id)
+  """
+
+  @doc """
+  A reader's agent events for the bell, newest first, older than
+  `before_ms` (0: now), at most `limit`: `%{id, kind, actor, subject,
+  latest_ms, unread}` (`actor`, `subject`: names now, or nil).
+  """
+  def agent_bell_notes(user_id, before_ms, limit) do
+    query!(
+      "SELECT e.id, e.kind, (SELECT w.name FROM users w WHERE w.id = e.actor_id), " <>
+        "(SELECT w.name FROM users w WHERE w.id = e.subject_id), " <>
+        "(extract(epoch from e.inserted_at) * 1000)::bigint, e.id > coalesce(r.last_event_id, 0) " <>
+        @event_for <>
+        " AND ($2::bigint = 0 OR (extract(epoch from e.inserted_at) * 1000)::bigint < $2::bigint) " <>
+        "ORDER BY e.id DESC LIMIT $3",
+      [user_id, before_ms, limit]
+    ).rows
+    |> Enum.map(fn [id, kind, actor, subject, ms, unread] ->
+      %{id: id, kind: kind, actor: actor, subject: subject, latest_ms: ms, unread: unread}
+    end)
+  end
+
+  @doc "How many agent events the reader has not read."
+  def agent_bell_unread(user_id) do
+    [[n]] =
+      query!(
+        "SELECT count(*) " <> @event_for <> " AND e.id > coalesce(r.last_event_id, 0)",
+        [user_id]
+      ).rows
+
+    n
+  end
+
+  @doc "The reader's mark in the agent events moves forward to `event_id` (never back)."
+  def mark_agent_events(user_id, event_id) do
+    query!(
+      "INSERT INTO workshop_agent_event_reads (user_id, last_event_id) VALUES ($1::text::uuid, $2) " <>
+        "ON CONFLICT (user_id) DO UPDATE SET last_event_id = " <>
+        "GREATEST(workshop_agent_event_reads.last_event_id, EXCLUDED.last_event_id)",
+      [user_id, event_id]
+    )
+
+    :ok
+  end
+
+  @doc """
+  Move a thread to `agent_id` (nil: the deployer), and write the move's
+  line by `mover_id` with `body`, in one transaction: the thread's owner
+  changes and the line lands together. A builder target must still be
+  active as it is written (else nothing: `{:error, :gone}`). `{:ok,
+  message}`.
+  """
+  def move_thread(thread_id, agent_id, mover_id, body, check \\ fn _ -> :ok end) do
+    repo().transaction(fn ->
+      # A move's line is a message row like any other: the mover's day's
+      # budget, under their lock (as `post_budgeted/2`).
+      query!("SELECT pg_advisory_xact_lock($1)", [:erlang.phash2({:workshop, mover_id})])
+
+      case check.(usage(mover_id)) do
+        :ok -> :ok
+        {:error, sentence} -> repo().rollback({:budget, sentence})
+      end
+
+      moved =
+        query!(
+          "UPDATE workshop_threads SET agent_id = $2 WHERE id = $1 AND ($2::bigint IS NULL OR EXISTS " <>
+            "(SELECT 1 FROM workshop_agents a WHERE a.id = $2 AND #{@active_agent}))",
+          [thread_id, agent_id]
+        ).num_rows
+
+      if moved != 1, do: repo().rollback(:gone)
+
+      post(%{
+        thread_id: thread_id,
+        user_id: mover_id,
+        kind: "move",
+        body: body,
+        replies: [],
+        card: nil,
+        answer_of: nil,
+        uploads: [],
+        move_agent_id: agent_id
+      })
     end)
   end
 

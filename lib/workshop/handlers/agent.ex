@@ -220,6 +220,10 @@ defmodule Workshop.Handlers.Agent do
   first cursor.
   """
   def inbox_json(agent, raw_after, wait) do
+    # Its loop checked in: online for the window (written at most every
+    # twenty seconds a node; `Workshop.Presence`).
+    Workshop.Presence.seen(agent, &@store.put_seen/1)
+
     cursor0 = max(parse_int(raw_after, 0), 0)
     wait_s = parse_int(wait, 0) |> max(0) |> min(max_wait_s())
     if wait_s > 0, do: @store.subscribe_inbox()

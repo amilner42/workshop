@@ -100,7 +100,7 @@ defmodule Workshop.MigrationTest do
 
     # Running it again is nothing.
     Repo.put_dynamic_repo(pid)
-    assert Workshop.Migration.current_version() == 6
+    assert Workshop.Migration.current_version() == 7
 
     run(pid, [{1, Workshop.UsersMigration}, {2, Workshop.LibraryMigration}], :down, to: 2)
 
@@ -386,5 +386,84 @@ defmodule Workshop.MigrationTest do
     run(db, [{2, Workshop.LibraryMigrationV6}], :down, to: 2)
     assert version(db) == [["5"]]
     assert shape(db) == v5
+  end
+
+  test "v7 adds my agent over v6 without rewriting a row, and its down takes exactly it away" do
+    db = fresh("workshop_test_migration_v7")
+
+    run(
+      db,
+      [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigrationV6}],
+      :up
+    )
+
+    v6 = shape(db)
+
+    q(
+      db,
+      "INSERT INTO workshop_threads (title, last_message_at, inserted_at) VALUES ('t', now(), now())"
+    )
+
+    q(db, "INSERT INTO users (id, name) VALUES ('00000000-0000-0000-0000-00000000000c', 'cy')")
+
+    q(
+      db,
+      "INSERT INTO workshop_messages (thread_id, author_kind, user_id, kind, body, inserted_at) " <>
+        "SELECT id, 'user', '00000000-0000-0000-0000-00000000000c', 'text', 'old', now() FROM workshop_threads"
+    )
+
+    run(db, [{2, Workshop.LibraryMigrationV7}], :up)
+    assert version(db) == [["7"]]
+    # A message from before: not routed, so read by its thread's owner now.
+    assert q(db, "SELECT routed, routed_agent_id, move_agent_id FROM workshop_messages") == [
+             [false, nil, nil]
+           ]
+
+    move = fn extra ->
+      q(
+        db,
+        "INSERT INTO workshop_messages (thread_id, author_kind, user_id, kind, body, move_agent_id, inserted_at) " <>
+          "SELECT id, 'user', '00000000-0000-0000-0000-00000000000c', #{extra}, now() FROM workshop_threads"
+      )
+    end
+
+    # A person's move; never an agent's, never a move target on a text.
+    move.("'move', 'Moved', NULL")
+
+    assert_raise Postgrex.Error, fn -> move.("'text', 'x', 5") end
+
+    assert_raise Postgrex.Error, fn ->
+      q(
+        db,
+        "INSERT INTO workshop_messages (thread_id, author_kind, kind, body, inserted_at) " <>
+          "SELECT id, 'agent', 'move', 'x', now() FROM workshop_threads"
+      )
+    end
+
+    # One open request a person; a known route only.
+    req = fn ->
+      q(
+        db,
+        "INSERT INTO workshop_agent_requests (user_id, state, inserted_at) " <>
+          "VALUES ('00000000-0000-0000-0000-00000000000c', 'pending', now())"
+      )
+    end
+
+    req.()
+    assert_raise Postgrex.Error, req
+
+    assert_raise Postgrex.Error, fn ->
+      q(
+        db,
+        "INSERT INTO workshop_agent_prefs (user_id, route, updated_at) " <>
+          "VALUES ('00000000-0000-0000-0000-00000000000c', 'theirs', now())"
+      )
+    end
+
+    run(db, [{2, Workshop.LibraryMigrationV7}], :up)
+    run(db, [{2, Workshop.LibraryMigrationV7}], :down, to: 2)
+    assert version(db) == [["6"]]
+    assert shape(db) == v6
+    assert q(db, "SELECT count(*) FROM workshop_messages") == [[1]]
   end
 end

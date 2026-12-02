@@ -59,6 +59,7 @@ import Json.Decode as D
 import Set exposing (Set)
 import Task
 import Time
+import Workshop.AgentPanel as AgentPanel
 import Workshop.Api as W exposing (Author(..), Image, Message, Shortcut, Thread)
 import Workshop.Camera as WorkshopCamera
 import Workshop.Config exposing (Config)
@@ -157,6 +158,8 @@ type alias Model =
     , selected : Maybe Int
     , showArchived : Bool
     , releasesOpen : Bool
+    , agentPanel : Maybe AgentPanel.Model
+    , moving : Bool
     , releases : Maybe R.Page
     , releasesOlder : List R.Release
     , releasesMore : Maybe Int
@@ -261,6 +264,39 @@ selectedOf at =
 init : Config -> Route.Route -> ( Model, Cmd Msg )
 init config at =
     let
+        ( model, cmd ) =
+            initPlain config at
+
+        ( withPanel, panelCmd ) =
+            panelFor at model
+    in
+    ( withPanel, Cmd.batch [ cmd, panelCmd ] )
+
+
+{-| "My agent" (`Route.MyAgent`) is open while the address names it: its
+view starts fresh each time (a token shown there goes with it).
+-}
+panelFor : Route.Route -> Model -> ( Model, Cmd Msg )
+panelFor at model =
+    if at == Route.MyAgent then
+        case model.agentPanel of
+            Just _ ->
+                ( { model | composing = False }, Cmd.none )
+
+            Nothing ->
+                let
+                    ( panel, cmd ) =
+                        AgentPanel.init model.config
+                in
+                ( { model | agentPanel = Just panel, composing = False }, Cmd.map AgentPanelMsg cmd )
+
+    else
+        ( { model | agentPanel = Nothing }, Cmd.none )
+
+
+initPlain : Config -> Route.Route -> ( Model, Cmd Msg )
+initPlain config at =
+    let
         selected =
             selectedOf at
 
@@ -269,6 +305,8 @@ init config at =
             , selected = selected
             , showArchived = False
             , releasesOpen = at == Route.Releases
+            , agentPanel = Nothing
+            , moving = False
             , releases = Nothing
             , releasesOlder = []
             , releasesMore = Nothing
@@ -346,6 +384,18 @@ thread changes (and its channel).
 -}
 open : Route.Route -> Model -> ( Model, Cmd Msg )
 open at model =
+    let
+        ( withPanel, panelCmd ) =
+            panelFor at model
+
+        ( opened, cmd ) =
+            openPlain at withPanel
+    in
+    ( opened, Cmd.batch [ cmd, panelCmd ] )
+
+
+openPlain : Route.Route -> Model -> ( Model, Cmd Msg )
+openPlain at model =
     let
         selected =
             selectedOf at
@@ -468,6 +518,14 @@ onReleases model =
     model.releasesOpen && model.selected == Nothing && not model.composing
 
 
+{-| "My agent" fills the pane: the reader's own agent, its choice, its
+token once.
+-}
+onAgent : Model -> Bool
+onAgent model =
+    model.agentPanel /= Nothing && model.selected == Nothing && not model.composing
+
+
 
 -- UPDATE
 
@@ -521,6 +579,9 @@ type Msg
     | Unarchive
     | Unarchived (Result Api.Error Thread)
     | GotReleases (Result Api.Error R.Page)
+    | AgentPanelMsg AgentPanel.Msg
+    | Move String
+    | Moved (Result Api.Error { message : Message, thread : Thread })
     | OlderReleases
     | RetryReleases
     | GotOlderReleases (Result Api.Error R.Page)
@@ -1234,6 +1295,36 @@ updatePage msg model =
             -- Workshop at all is the route's gate and the list's read.
             ( { model | releasesFailed = True }, Cmd.none, NoOut )
 
+        AgentPanelMsg m ->
+            case model.agentPanel of
+                Just panel ->
+                    let
+                        ( next, cmd ) =
+                            AgentPanel.update m panel
+                    in
+                    ( { model | agentPanel = Just next }, Cmd.map AgentPanelMsg cmd, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        Move to ->
+            case ( model.current, model.moving ) of
+                ( Just o, False ) ->
+                    ( { model | moving = True }, W.moveThread model.config o.thread.id to Moved, NoOut )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Moved (Ok r) ->
+            let
+                added =
+                    addMessage r.message { model | moving = False }
+            in
+            ( reowned r.thread added, workshopScroll "smooth", NoOut )
+
+        Moved (Err e) ->
+            ( { model | moving = False, notice = Just (Api.errorMessage e) }, Cmd.none, NoOut )
+
         RetryReleases ->
             ( { model | releasesFailed = False }, R.fetch model.config Nothing GotReleases, NoOut )
 
@@ -1826,7 +1917,7 @@ incoming value model =
         Ok ( "thread", payload ) ->
             case D.decodeValue W.threadDecoder payload of
                 Ok thread ->
-                    ( retitle thread.id thread.title model, Cmd.none, NoOut )
+                    ( retitle thread.id thread.title model |> reowned thread, Cmd.none, NoOut )
 
                 Err _ ->
                     ( model, Cmd.none, NoOut )
@@ -2219,6 +2310,20 @@ activity a model =
         "thread" ->
             ( retitle a.threadId (Maybe.withDefault "" a.title) model, Cmd.none, NoOut )
 
+        "agents" ->
+            -- Someone's agent was added, asked for, answered or removed:
+            -- the panel, when open, reads itself again.
+            case model.agentPanel of
+                Just panel ->
+                    let
+                        ( next, cmd ) =
+                            AgentPanel.refresh panel
+                    in
+                    ( { model | agentPanel = Just next }, Cmd.map AgentPanelMsg cmd, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
         kind ->
             let
                 known =
@@ -2345,6 +2450,9 @@ step zone now me m ( acc, lastDay, lastAuthor ) =
 
         "handover" ->
             ( Handover m :: withDay, Just day, Nothing )
+
+        "move" ->
+            ( Quiet m :: withDay, Just day, Nothing )
 
         _ ->
             case ( sameGroup, withDay ) of
@@ -2500,7 +2608,8 @@ view model =
         [ class "ws"
         , classList
             [ ( "is-open", model.selected /= Nothing || model.composing )
-            , ( "is-releases", onReleases model )
+            , ( "is-releases", onReleases model || onAgent model )
+            , ( "is-agent", onAgent model )
             ]
         , id "workshop"
         ]
@@ -2719,13 +2828,23 @@ listView model =
             [ Html.h1 [ class "ws-sr-only" ] [ Html.text "Workshop" ]
             , tabsView model
             , Html.span [ class "ws-list-tools" ]
-                [ Html.button
+                [ Html.a
+                    [ A.href (pathTo model Route.MyAgent)
+                    , class "ws-icon-btn ws-agent-open"
+                    , classList [ ( "is-on", onAgent model ) ]
+                    , id "ws-agent-open"
+                    , A.attribute "data-tip" "My agent"
+                    , A.attribute "aria-label" "My agent"
+                    ]
+                    [ Icon.icon "cog-6-tooth" Icon.S20 ]
+                , Html.button
                     [ A.type_ "button", class "ws-icon-btn ws-new", id "ws-new", A.attribute "data-tip" "New thread", A.attribute "aria-label" "New thread", E.onClick NewThread ]
                     [ Icon.icon "plus" Icon.S20 ]
                 ]
             ]
-        , if onReleases model then
-            -- The releases fill the pane; this column keeps only its tabs.
+        , if onReleases model || onAgent model then
+            -- The releases (or "My agent") fill the pane; this column keeps
+            -- only its tabs.
             Html.div [ class "ws-list-rest" ] []
 
           else
@@ -2959,6 +3078,79 @@ facts people thread =
         ]
 
 
+{-| Whether the reader may move this thread, and where: its starter (or
+any owner) between the starter's own agent and the main agent, and only
+while the starter has one. `("mine", its name)` or `("main", "the main
+agent")`. The server decides; this only offers it.
+-}
+moveFor : Model -> Thread -> Maybe ( String, String )
+moveFor model t =
+    case t.starterAgent of
+        Just starters ->
+            if model.role == "owner" || t.startedBy == Just model.me then
+                case t.agent of
+                    Nothing ->
+                        Just ( "mine", starters.name )
+
+                    Just _ ->
+                        Just ( "main", "the main agent" )
+
+            else
+                Nothing
+
+        Nothing ->
+            Nothing
+
+
+{-| A thread's owner (and its starter's agent) as the server says now:
+after a move, in the open thread's head and the list.
+-}
+reowned : Thread -> Model -> Model
+reowned thread model =
+    { model
+        | current =
+            Maybe.map
+                (\o ->
+                    if o.thread.id == thread.id then
+                        let
+                            t =
+                                o.thread
+                        in
+                        -- Who listens is everyone's to know; the starter's
+                        -- agent is told only to a reader who may move the
+                        -- thread (the move's own answer), never on the
+                        -- channel: keep it unless this answer says it.
+                        { o
+                            | thread =
+                                { t
+                                    | agent = thread.agent
+                                    , starterAgent =
+                                        case thread.starterAgent of
+                                            Just a ->
+                                                Just a
+
+                                            Nothing ->
+                                                t.starterAgent
+                                }
+                        }
+
+                    else
+                        o
+                )
+                model.current
+        , threads =
+            List.map
+                (\t ->
+                    if t.id == thread.id then
+                        { t | agent = thread.agent }
+
+                    else
+                        t
+                )
+                model.threads
+    }
+
+
 {-| A list line's one line of the newest message: "Agent: ..." (a builder's
 own name for its words), "You: ...", or the author's first name; an image
 alone is "Photo"; a card is its state.
@@ -3105,6 +3297,16 @@ paneView model =
         , E.preventDefaultOn "drop" (D.map (\fs -> ( dropped fs, True )) (D.at [ "dataTransfer", "files" ] (D.list File.decoder)))
         ]
         (case ( onReleases model, model.selected, model.composing ) of
+            ( False, Nothing, False ) ->
+                case model.agentPanel of
+                    Just panel ->
+                        AgentPanel.view { now = model.now } panel |> List.map (Html.map AgentPanelMsg)
+
+                    Nothing ->
+                        [ Html.div [ class "ws-pane-empty" ]
+                            [ Html.p [] [ Html.text "Pick a thread, or start one." ] ]
+                        ]
+
             ( True, _, _ ) ->
                 R.view
                     { page = model.releases
@@ -3118,11 +3320,6 @@ paneView model =
                     , onOlder = OlderReleases
                     , onRetry = RetryReleases
                     }
-
-            ( False, Nothing, False ) ->
-                [ Html.div [ class "ws-pane-empty" ]
-                    [ Html.p [] [ Html.text "Pick a thread, or start one." ] ]
-                ]
 
             _ ->
                 [ headView model
@@ -3220,15 +3417,60 @@ headView model =
 
                 listener =
                     thread |> Maybe.andThen .agent
+
+                move =
+                    thread |> Maybe.andThen (moveFor model)
+
+                -- Who listens: a builder (online or not), or, where the
+                -- reader may move the thread to its starter's agent, the
+                -- main agent. A deployer's thread nobody can move draws the
+                -- line as it always did.
+                listening =
+                    case ( listener, move ) of
+                        ( Just a, _ ) ->
+                            Just
+                                ("Listening: "
+                                    ++ a.name
+                                    ++ (if a.online then
+                                            " · online"
+
+                                        else
+                                            " · offline"
+                                       )
+                                )
+
+                        ( Nothing, Just _ ) ->
+                            Just "Listening: the main agent"
+
+                        ( Nothing, Nothing ) ->
+                            Nothing
+
+                moveButton =
+                    case move of
+                        Just ( to, name ) ->
+                            [ Html.button
+                                [ A.type_ "button"
+                                , class "ws-head-move"
+                                , id "ws-move"
+                                , A.attribute "data-tip" ("Move to " ++ name)
+                                , A.attribute "aria-label" ("Move this thread to " ++ name)
+                                , A.disabled model.moving
+                                , E.onClick (Move to)
+                                ]
+                                [ Icon.icon "arrows-right-left" Icon.S16 ]
+                            ]
+
+                        Nothing ->
+                            []
               in
               Html.div
                 [ class "ws-head-status"
-                , classList [ ( "is-on", status /= Nothing ), ( "has-agent", listener /= Nothing ) ]
+                , classList [ ( "is-on", status /= Nothing ), ( "has-agent", listening /= Nothing ) ]
                 ]
-                (case listener of
-                    Just a ->
-                        Html.span [ class "ws-head-agent", id "ws-head-agent", A.attribute "data-tip" ("Listening: " ++ a.name) ]
-                            [ Html.text ("Listening: " ++ a.name) ]
+                ((case listening of
+                    Just words ->
+                        Html.span [ class "ws-head-agent", id "ws-head-agent", A.attribute "data-tip" words ]
+                            [ Html.text words ]
                             :: (if status == Nothing && active == "" then
                                     [ rest ]
 
@@ -3238,6 +3480,8 @@ headView model =
 
                     Nothing ->
                         [ rest ]
+                 )
+                    ++ moveButton
                 )
             ]
         , case thread of

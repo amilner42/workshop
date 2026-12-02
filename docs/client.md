@@ -75,6 +75,8 @@ type alias Config =
     , apiBase : String           -- "/papi/workshop"
     , pageBase : String          -- "/workshop"
     , ownerName : Maybe String   -- a member's "Waiting for <name>", given only while there is exactly one owner; Nothing: "Waiting for an owner"
+    , agentSetup : { envFile : String, tokenName : String, command : String }
+                                 -- what "My agent" says to do with a new token; the defaults are the library's names
     }
 
 config =
@@ -361,6 +363,26 @@ own page), listen to `Camera.subscriptions` (only for a role-holder), and:
 -- that address arrives, Page.compose s on the page
 ```
 
+### My agent
+
+`Workshop.AgentPanel`, the view at `<pageBase>/agent` (`Route.MyAgent`),
+reached by the gear by the Inbox tabs (`#ws-agent-open`); it fills the
+pane as the releases do, with no overlay. It reads `GET agents` and shows
+the reader's agent (its name, online or last seen, its threads), the main
+agent's, the routing choice (`#ws-route-auto|mine|main`), and Add my
+Claude (an owner: `#ws-agent-add`, then `#ws-agent-confirm`; a member:
+`#ws-agent-ask`, then, approved, `#ws-agent-reveal`) or Remove my Claude
+(`#ws-agent-remove`); for an owner, the pending requests
+(`#ws-req-approve-<id>`, `#ws-req-decline-<id>`) and everyone's agents
+(`#ws-agent-revoke-<id>`). A minted token shows once in `#ws-agent-token`
+with Copy (`#ws-agent-copy`, the `workshopCopy` port) and the setup lines
+from `Config.agentSetup`; it lives only in the view's model and goes when
+the reader leaves the view. A thread's head says who listens ("Listening:
+Bo's agent · offline", or "the main agent" where the reader may move it)
+and, for the thread's starter or an owner where the starter has an agent,
+ends its line with the move button (`#ws-move`, 22x18, its room taken
+only in such a thread: nothing moves). A move is a quiet line.
+
 ## Ports
 
 Declared by the library; the JS installs listen on these names. **A host
@@ -377,6 +399,7 @@ must not declare ports with these names.**
 | `workshopIn : (Value -> msg) -> Sub msg` | JS to Elm: `{type, payload}` for channel events (`reactions` and `typing` among them), `joined`, `scrolled`, `pasted`, `viewer-back`, `connection`, `react-who` (a long press on a reaction chip, or null) | `Workshop.Page` |
 | `workshopCameraAnswer : (Value -> msg) -> Sub msg` | JS to Elm: the clipboard read's answer | `Workshop.Camera` |
 | `workshopBell : Bool -> Cmd msg` | Elm to JS: the bell listens to the lobby (`True`) or stops | `Workshop.Bell` |
+| `workshopCopy : String -> Cmd msg` | Elm to JS: put the panel's token on the clipboard, on the reader's tap | `Workshop.AgentPanel` |
 | `workshopBellIn : (Value -> msg) -> Sub msg` | JS to Elm: the lobby's `activity`, `read` and `note`, and `joined` after each (re)join | `Workshop.Bell` |
 
 ## JavaScript
@@ -527,7 +550,9 @@ focus), and `<workshop-zoom>` (the viewer's stage). The page also draws
 `#ws-typing`, `#ws-aside-warn`, `#ws-mentions` (inside `.ws-input-box`),
 `#ws-rename-open`, `#ws-who`, `#ws-react-pick`,
 `ws-react-<message id>` (a message's reaction control), `#ws-head-agent`
-(who is listening) and `ws-handover-<message id>` (a handover). The bell draws
+(who is listening), `#ws-move` (move the thread), `#ws-agent-open`,
+`#ws-agent-panel` and the `#ws-agent-*`, `#ws-route-*` and `#ws-req-*`
+ids inside it, and `ws-handover-<message id>` (a handover). The bell draws
 `#ws-bell`, `#ws-bell-count`, `#ws-bell-panel` and `#ws-bell-*` inside it. Keep them out of the
 host's own markup.
 

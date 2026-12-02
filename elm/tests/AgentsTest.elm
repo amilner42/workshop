@@ -28,7 +28,7 @@ bo =
 
 thread : Maybe W.ThreadAgent -> W.Thread
 thread agent =
-    { id = 7, title = "Bigger levels", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = agent, messages = 0, releases = 0, participants = [] }
+    { id = 7, title = "Bigger levels", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = agent, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [] }
 
 
 message : Int -> Author -> String -> Message
@@ -124,7 +124,7 @@ suite =
                     Expect.all
                         [ \_ ->
                             decode [ ( "agent", E.object [ ( "id", E.int 3 ), ( "name", E.string "Bo's agent" ) ] ) ]
-                                |> Expect.equal (Ok (Just { id = 3, name = "Bo's agent" }))
+                                |> Expect.equal (Ok (Just { id = 3, name = "Bo's agent", online = False }))
                         , \_ -> decode [ ( "agent", E.null ) ] |> Expect.equal (Ok Nothing)
                         , \_ -> decode [] |> Expect.equal (Ok Nothing)
                         ]
@@ -150,7 +150,7 @@ suite =
                 \_ ->
                     let
                         head =
-                            opened (Just { id = 3, name = "Bo's agent" }) [] |> view |> Query.find [ class "ws-head-status" ]
+                            opened (Just { id = 3, name = "Bo's agent", online = False }) [] |> view |> Query.find [ class "ws-head-status" ]
                     in
                     Expect.all
                         [ \q -> q |> Query.has [ class "has-agent" ]
@@ -186,7 +186,7 @@ suite =
                                 |> Query.find [ class "ws-status-words" ]
 
                         bosThread =
-                            Just { id = 3, name = "Bo's agent" }
+                            Just { id = 3, name = "Bo's agent", online = False }
                     in
                     Expect.all
                         [ \_ -> withStatus bosThread bosThread |> Query.has [ text "Bo's agent: Working" ]
@@ -206,7 +206,7 @@ suite =
                 \_ ->
                     let
                         page =
-                            opened (Just { id = 3, name = "Bo's agent" })
+                            opened (Just { id = 3, name = "Bo's agent", online = False })
                                 [ message 1 (Agent bo) "On it.", message 2 (Agent W.deployer) "Reviewing." ]
                                 |> view
                     in
@@ -233,7 +233,7 @@ suite =
                 \_ ->
                     let
                         block =
-                            opened (Just { id = 3, name = "Bo's agent" }) [ message 1 (Agent bo) "On it.", handover ]
+                            opened (Just { id = 3, name = "Bo's agent", online = False }) [ message 1 (Agent bo) "On it.", handover ]
                                 |> view
                                 |> Query.find [ id "ws-handover-5" ]
                     in

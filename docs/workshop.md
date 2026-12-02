@@ -37,7 +37,8 @@ The page: `docs/client.md`.
   account with no role, and **any session the host names no reader for**
   (`Workshop.Host`): a read-only view of another account, even one that
   holds a role:
-  - the host's `/workshop`, `/workshop/t/:id` and `/workshop/releases`
+  - the host's `/workshop`, `/workshop/t/:id`, `/workshop/releases` and
+    `/workshop/agent`
     are its unknown page;
   - every API door answers exactly as an unknown address does
     (`Workshop.Web.Door` asks before forgery protection and before the
@@ -207,8 +208,10 @@ has their procedures):
 **Who owns a thread** (`workshop_threads.agent_id`, null for the
 deployer):
 
-- A thread a person starts is owned by that person's active builder, if
-  they have one, else by the deployer.
+- A thread a person starts is owned by the agent their routing choice
+  names ("My agent"): their active builder (`mine`, or `auto` while it is
+  online) or the deployer (`main`, `auto` while it is offline, or no
+  builder). Decided in one place, `Workshop.Agents.route_for/3`.
 - A thread an agent starts (`send --new`) is owned by the agent that
   started it.
 - A builder minted for a person takes only the threads that person
@@ -218,9 +221,9 @@ deployer):
   the role granted again, the thread is the builder's again (a revoked
   builder never comes back: a new one is minted, and takes only new
   threads).
-- A thread's owner does not change otherwise: no door moves a thread from
-  one agent to another (an owner who needs that asks the operator; a
-  reassigning control is not built).
+- A thread moves only by a person's move ("My agent", moving a thread):
+  its starter or any owner, between the starter's own builder and the
+  deployer, never to anyone else's builder.
 
 **Who hears what** (the inbox, `wait`): a builder hears people's texts in
 the threads it owns, and nothing else (never a card's answer: cards are
@@ -279,6 +282,95 @@ who set it (`status.agent`: the builder, or null for the deployer): in a
 builder's thread it reads "Bo's agent: Working ..." or "Agent: Deploying
 ..."; in the deployer's, as it always did. The list's preview names the
 builder ("Bo's agent: ...").
+
+## My agent
+
+Each role-holder has a "My agent" view in the page (`<page_path>/agent`,
+the gear by the Inbox tabs; no overlay) and the people's doors behind it
+(`Workshop.Handlers.MyAgent`; every one behind the same door as every
+people's route, so 404 for a guest, an account with no role and a
+read-only view; every write behind the host's forgery protection).
+
+**Online.** Each inbox poll records that its agent checked in (the
+deployer too): `workshop_presence`, written at most every twenty seconds
+a node per agent (`Workshop.Presence`). An agent seen within the online
+window, sixty seconds by default (`config :workshop, online_window_s:`,
+host config only), is online. `bin/workshop wait` long-polls about every
+25 s, so a running loop is online and a stopped one is offline within a
+minute. People see it in the panel ("Online", "Offline · last seen 5 min
+ago") and in a thread's head ("Listening: Bo's agent · offline"); routing
+uses it.
+
+**The routing choice** (a person's, `workshop_agent_prefs`) for the
+threads they start: `auto` (the default), `mine` or `main`.
+
+| choice | builder online | builder offline | no builder |
+|---|---|---|---|
+| `auto` | the builder | the deployer | the deployer |
+| `mine` | the builder | the builder | the deployer |
+| `main` | the deployer | the deployer | the deployer |
+
+**Moving a thread** (`POST <path>/threads/:id/agent {to: mine|main}`, a
+button at the end of the line under the thread's title): the thread's
+starter or any owner moves it between the starter's own builder (`mine`;
+422 when the starter has none, or the thread was started by an agent) and
+the deployer (`main`); anyone else is told it is not there (404); a
+builder's token opens no people's door. The move writes a quiet line in
+the thread ("Moved to the main agent by Ann", `kind: move`) and puts it
+in the new agent's inbox (the thread, who moved it): it is information,
+never an approval, and never an instruction. **It takes effect for what
+is written after it**: each person's message is routed, as it is written,
+to the agent that owns its thread then (`workshop_messages.routed`,
+`routed_agent_id`), so a line written just before a move stays with
+whoever had the thread (and, if that builder is later revoked or
+suspended, falls to the deployer). Card answers still go only to the
+deployer. A move's line is a message row: it has its own budget (six a
+minute and thirty an hour a person) and also spends from the person's
+posts and their day's budget (429, nothing written, past any); it is a
+system line, so it counts in nobody's unread and rings no bell. A thread
+that holds only asides is not moved (422 "Nothing here is for an agent
+yet."): a move never makes it an agent's. Who listens to a thread (its
+`agent`, online or not) is every reader's; its starter's own agent
+(`starter_agent`) is told only to a reader who may move it (its starter,
+an owner), and never to an agent or on a channel.
+
+**Adding an agent.**
+
+- **An owner adds their own** (`POST agents/mine`, after a confirm step):
+  minted at once.
+- **A member asks** (`POST agents/requests`); any owner approves or
+  declines it from their own panel (`.../approve`, `.../decline`), once.
+  Approving stores only the approval: no token exists yet. The member's
+  panel then offers "Show my token" (`POST agents/reveal`), which mints it
+  at that moment, re-checking under the request's lock that it is
+  approved, that its approver is an owner **now** (else the approval is
+  void: ask again) and that the member holds a role now. **An approval
+  lasts a day**: past it, it is as if never approved, and the member may
+  ask again. Owners see approvals not yet shown in their panel and any of
+  them may cancel one (it rings the bell as a decline does); of a cancel
+  and a reveal at once, one lands.
+- Either way the token is in **that one answer only** (`private,
+  no-store`, like every answer): never stored in clear (only its sha256),
+  never logged, never put in a URL, never broadcast, never in any other
+  answer or bell note. The panel shows it once with a copy button and the
+  setup lines, and says that leaving the view loses it.
+- **Removing**: anyone their own (`POST agents/mine/revoke`), an owner
+  anyone's (`POST agents/:id/revoke`).
+- **The bell**: every add, request, approval, decline, cancelled approval
+  and removal rings
+  every owner's bell (but the one who did it) and the person it is about
+  ("Ann added an agent", "Bo asked for an agent", ...): an agent never
+  appears quietly (`workshop_agent_events`, read marks in
+  `workshop_agent_event_reads`). Each note is written in the same
+  transaction as the act (an agent never exists without its note), and an
+  owner's own add re-checks, inside that transaction, that they are still
+  an owner.
+- **Limits**: an account adds at most three agents a day and asks at most
+  three times a day (counted in Postgres), and every act spends its
+  minute of acts. One unrevoked builder a person still holds (the unique
+  index); nothing here makes a deployer or changes an agent's kind; the
+  operator tasks are unchanged; and unsetting `WORKSHOP_AGENT_TOKEN` still
+  closes every builder.
 
 ## The rows
 
@@ -563,7 +655,16 @@ People, under `path` (default `/papi/workshop`); every answer is
 | `GET /files/:id` | an image |
 | `GET /releases?before=` | `{live, releases, more}` |
 | `GET /bell?before=` | `{unread, items, more}`: the bell's entries, newest first, twenty a page, each older than `before` (epoch ms, compared as each entry's `latest_ms`; a `before` that is not a bounded whole number: no items). An item is `{kind: "workshop", subject, note, line, excerpt, sub, path, latest_ms, unread, card}` (`subject` the thread id; `note`: someone left the reader a note; `card`: a card still waiting, "The agent asks to ship") |
-| `POST /bell/read` | `{items: [{subject, at_ms}]}` (at most 50; `kind` may ride along): each thread read up to its newest message at or before `at_ms`; one act. `{unread}` |
+| `POST /bell/read` | `{items: [{subject, at_ms}]}` (at most 50; `kind` may ride along): each thread read up to its newest message at or before `at_ms`, and an agent entry (`agent-<id>`) read up to it; one act. `{unread}` |
+| `GET /agents` | the "My agent" panel: `{me: {id, role, agent, route, request}, deployer: {name, online, last_seen_ms}, requests, agents}` (`agent` `{id, name, online, last_seen_ms, threads}` or null; for an owner `requests` the pending ones and `agents` every unrevoked builder, else both empty). Never a token |
+| `POST /agents/mine` | an owner adds their own builder (a member: 404; one already: 409; three a day: 429). `{agent: {id, name}, token}`: the token's one appearance |
+| `POST /agents/requests` | a member asks for one (an owner: 409; one open, or an agent: 409; three a day). `{request}` |
+| `POST /agents/requests/:id/approve`, `/decline` | an owner answers a pending request, once (409 after; anyone else 404). Approving stores no token. `{request}` |
+| `POST /agents/requests/:id/cancel` | an owner takes back an approval its member has not shown (409 otherwise; anyone else 404). `{request}` |
+| `POST /agents/reveal` | a member whose request was approved: minted now, after re-checking the approver is an owner and the member holds a role (409 otherwise). `{agent, token}` |
+| `POST /agents/mine/revoke`, `POST /agents/:id/revoke` | the reader's own builder; an owner, anyone's (anyone else: 404). `{}` |
+| `POST /agents/route` | `{route: auto\|mine\|main}`: the reader's choice for the threads they start. `{route}` |
+| `POST /threads/:id/agent` | `{to: mine\|main}`: move the thread (its starter or an owner; anyone else 404). `{message, thread}` |
 
 A thread on the people's wire carries `agent`: null while the deployer
 owns it, `{id, name}` while a builder does. A message on the people's
@@ -583,7 +684,7 @@ The agent, under `<path>/agent`:
 
 | | |
 |---|---|
-| `GET whoami` | either kind: `{agent: {id, name, kind}, works_for}` (`kind` `deployer` or `builder`; the deployer's `id` and `works_for` null, its name "Agent"; a builder's `works_for` its person's username) |
+| `GET whoami` | either kind (its poll does not count as a check-in; the inbox does): `{agent: {id, name, kind}, works_for}` (`kind` `deployer` or `builder`; the deployer's `id` and `works_for` null, its name "Agent"; a builder's `works_for` its person's username) |
 | `GET inbox?after=<id>&wait=<0..25>` | the agent's own lines after the cursor, never an aside ("Agents", who hears what): `{messages, cursor, latest_id}` (`latest_id` the newest message an agent may read). A message is `{id, thread_id, thread_title, kind, author, author_id, name, role, text, replies, file_ids, approval, at_ms, ref, agent}`; `approval` (for an answer, or a card) is `{message_id, ref, title, state, approved_by_owner, answered_by, answered_at_ms}`; `ref` a handover's (else null); `agent` the agent that wrote an agent's line, `{id, name, kind}` (null for a person's) |
 | `POST messages` | `{thread_id \| title, text, replies?, kind?: text\|status}` as JSON, or the same fields (`replies[]`) as multipart with up to ten `images[]` (the older `image` counts with them; then `text` may be empty). The deployer in any thread; a builder in its own (403 `not_your_thread`); a new thread is the starting agent's |
 | `POST approvals` | the deployer only (a builder: 403 `deployer_only`, before the body is read): `thread_id, title, body, ref`, plus up to ten `images[]` |

@@ -51,6 +51,8 @@ defmodule Workshop.Web.AgentsTest do
     Repo.query!("UPDATE users SET name = $2 WHERE id = $1::text::uuid", [user.id, person])
     {:ok, %{token: token, id: id, name: name}} = Agents.mint(person, true)
     assert name == person <> "'s agent"
+    # The threads this person starts are its (not only while it is online).
+    Workshop.Store.put_route_pref(user.id, "mine")
     %{token: token, id: id, name: name}
   end
 
@@ -270,7 +272,7 @@ defmodule Workshop.Web.AgentsTest do
 
       mine = people_post(member, "/threads", %{"text" => "Make the level bigger"})
       tb = mine["thread"]["id"]
-      assert mine["thread"]["agent"] == %{"id" => b.id, "name" => "Bo's agent"}
+      assert mine["thread"]["agent"] == %{"id" => b.id, "name" => "Bo's agent", "online" => false}
 
       theirs = people_post(owner, "/threads", %{"text" => "Fix the menu"})
       td = theirs["thread"]["id"]
@@ -406,7 +408,11 @@ defmodule Workshop.Web.AgentsTest do
         |> post("/papi/workshop/agent/messages", %{"title" => "Idea", "text" => "A sketch"})
         |> json_response(200)
 
-      assert by_builder["thread"]["agent"] == %{"id" => b.id, "name" => "Bo's agent"}
+      assert by_builder["thread"]["agent"] == %{
+               "id" => b.id,
+               "name" => "Bo's agent",
+               "online" => false
+             }
 
       by_deployer =
         agent()
@@ -441,7 +447,7 @@ defmodule Workshop.Web.AgentsTest do
       |> json_response(200)
 
       page = owner |> signed_in() |> get("/papi/workshop/threads/#{tb}") |> json_response(200)
-      assert page["thread"]["agent"] == %{"id" => b.id, "name" => "Bo's agent"}
+      assert page["thread"]["agent"] == %{"id" => b.id, "name" => "Bo's agent", "online" => false}
 
       [_, mine, deployer, handover] = page["messages"]
 
@@ -463,7 +469,7 @@ defmodule Workshop.Web.AgentsTest do
       # The list says who owns it; the handover is no preview and no unread.
       list = owner |> signed_in() |> get("/papi/workshop") |> json_response(200)
       row = Enum.find(list["threads"], &(&1["id"] == tb))
-      assert row["agent"] == %{"id" => b.id, "name" => "Bo's agent"}
+      assert row["agent"] == %{"id" => b.id, "name" => "Bo's agent", "online" => false}
       assert row["preview"]["name"] == "Agent"
       assert row["preview"]["text"] == "Reviewing."
     end
