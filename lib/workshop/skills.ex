@@ -377,6 +377,9 @@ defmodule Workshop.Skills do
     for [_, name] <- Regex.scan(@marker, text), do: name
   end
 
+  @doc "A text with each `skill:<name>` written as the host's name, `workshop-<name>`."
+  def host_names(text), do: Regex.replace(@marker, text, fn _, name -> @prefix <> name end)
+
   defp link(text, names, shown) do
     case Enum.reject(references(text), &(&1 in names)) do
       [] ->

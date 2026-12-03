@@ -193,6 +193,8 @@ defmodule Workshop.Router do
         post "/truths/:id/pin", Workshop.Web.TruthsController, :pin
         post "/truths/:id/unpin", Workshop.Web.TruthsController, :unpin
         post "/truths/:id/retire", Workshop.Web.TruthsController, :people_retire
+        get "/skills", Workshop.Web.SkillsController, :list
+        get "/skills/:name", Workshop.Web.SkillsController, :show
       end
     end
   end

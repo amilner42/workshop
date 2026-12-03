@@ -122,7 +122,7 @@ Each entry is an atom (a function plug in the router), a module, or
 `{plug, opts}`. This defines the pipelines `:workshop_agent` and
 `:workshop_people` and the routes in `docs/workshop.md` ("The API").
 
-The host's own page routes, for the client's six addresses, serve the
+The host's own page routes, for the client's eight addresses, serve the
 app shell only to a role-holder:
 
 ```elixir
@@ -134,6 +134,8 @@ scope "/", MyAppWeb do
   get "/workshop/agent", PageController, :workshop
   get "/workshop/knowledge", PageController, :workshop
   get "/workshop/knowledge/:id", PageController, :workshop
+  get "/workshop/skills", PageController, :workshop
+  get "/workshop/skills/:name", PageController, :workshop
 end
 
 def workshop(conn, _params) do
@@ -642,10 +644,11 @@ and it listens on the same socket and lobby as the page.
 
 **What the client half needs from the host:**
 
-- the app shell at the six page addresses (the list, a thread, the
+- the app shell at the eight page addresses (the list, a thread, the
   releases, "My agent", the knowledge base and one truth:
-  `<page_path>/knowledge` and `<page_path>/knowledge/<id>`, from 0.6.0),
-  for a role-holder only;
+  `<page_path>/knowledge` and `<page_path>/knowledge/<id>`, from 0.6.0;
+  the skills and one skill: `<page_path>/skills` and
+  `<page_path>/skills/<name>`, from 0.7.0), for a role-holder only;
 - the reader's role in the shell's first frame (`Workshop.role/1`) and in
   the host's `/me` (`Workshop.me/1`: `{role, unread}`);
 - optionally, for a member's "Waiting for ..." under a card, the owner's
@@ -978,7 +981,11 @@ mix workshop.skills --write    # copy, update, remove; write the lock
 ```
 
 then commit `.claude/skills/workshop-*` and the lock with the upgrade, so
-its diff shows how the procedures changed. What `--write` does:
+its diff shows how the procedures changed. From 0.7.0 people can also
+read the library's skills in the Workshop (docs/workshop.md, "Skills"):
+the host serves its shell at `<page_path>/skills` and
+`<page_path>/skills/<name>` ("The router"); that page shows the
+library's text at the pinned version and changes nothing an agent loads. What `--write` does:
 
 - Each library skill `skills/<name>/` becomes
   `.claude/skills/workshop-<name>/`. Every file is the library's, byte for

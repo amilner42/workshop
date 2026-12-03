@@ -29,7 +29,7 @@ listed route threads =
         ( model, _ ) =
             Page.init Config.defaults route
     in
-    step (GotListing (Ok { role = "owner", me = "a", shortcuts = [], threads = threads, more = Nothing, people = [], truthsOn = False })) model
+    step (GotListing (Ok { role = "owner", me = "a", shortcuts = [], threads = threads, more = Nothing, people = [], truthsOn = False, skills = 0 })) model
 
 
 step : Msg -> Page.Model -> Page.Model
@@ -104,7 +104,7 @@ suite =
 
                     opened pinned =
                         base
-                            |> step (GotListing (Ok { role = "owner", me = "a", shortcuts = [], threads = [ thread 1 3000 pinned False ], more = Nothing, people = [], truthsOn = False }))
+                            |> step (GotListing (Ok { role = "owner", me = "a", shortcuts = [], threads = [ thread 1 3000 pinned False ], more = Nothing, people = [], truthsOn = False, skills = 0 }))
                             |> step (GotThread (Ok { role = "owner", me = "a", thread = thread 1 3000 pinned False, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], correction = Nothing }))
 
                     head model =

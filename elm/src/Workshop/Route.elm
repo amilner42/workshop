@@ -2,8 +2,10 @@ module Workshop.Route exposing (Route(..), fromPath, fromUrl, toPath)
 
 {-| Where in the Workshop: the Inbox (`<base>`), one thread
 (`<base>/t/:id`), the releases (`<base>/releases`), the reader's own
-agent's panel (`<base>/agent`), the knowledge base (`<base>/knowledge`) or
-one truth (`<base>/knowledge/:id`). The base is the
+agent's panel (`<base>/agent`), the knowledge base (`<base>/knowledge`),
+one truth (`<base>/knowledge/:id`), the library's skills (`<base>/skills`)
+or one skill (`<base>/skills/:name`, `workshop-` and lowercase letters,
+digits and hyphens). The base is the
 host's (`Config.pageBase`, `/workshop` by default). Any other address
 under the base is no Workshop address (`Nothing`): the host's unknown page.
 -}
@@ -18,6 +20,8 @@ type Route
     | MyAgent
     | Knowledge
     | Truth Int
+    | Skills
+    | Skill String
 
 
 {-| The Workshop address a URL names, if any. The query and the fragment
@@ -56,11 +60,29 @@ fromPath base path =
         Just [ "knowledge", id ] ->
             String.toInt id |> Maybe.andThen positive |> Maybe.map Truth
 
+        Just [ "skills" ] ->
+            Just Skills
+
+        Just [ "skills", name ] ->
+            if skillName name then
+                Just (Skill name)
+
+            else
+                Nothing
+
         Just [ "t", id ] ->
             String.toInt id |> Maybe.map Thread
 
         _ ->
             Nothing
+
+
+skillName : String -> Bool
+skillName name =
+    String.startsWith "workshop-" name
+        && String.length name
+        <= 80
+        && String.all (\c -> Char.isLower c || Char.isDigit c || c == '-') name
 
 
 dropPrefix : List String -> List String -> Maybe (List String)
@@ -123,6 +145,12 @@ toPath base route =
 
         Truth id ->
             root ++ "/knowledge/" ++ String.fromInt id
+
+        Skills ->
+            root ++ "/skills"
+
+        Skill name ->
+            root ++ "/skills/" ++ name
 
 
 positive : Int -> Maybe Int
