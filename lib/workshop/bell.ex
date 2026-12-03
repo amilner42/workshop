@@ -214,6 +214,7 @@ defmodule Workshop.Bell do
     line =
       case event.kind do
         "disputed" -> (event.actor || "Someone") <> " says a truth is wrong"
+        "flagged" -> (event.actor || "An agent") <> " flagged a truth"
         "resolved" -> "A truth was corrected"
         "pin_dropped" -> "A pinned truth was replaced"
       end

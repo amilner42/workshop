@@ -815,14 +815,15 @@ defmodule Workshop.BinWorkshopTest do
       {out, 0} = live(c, ["truth", "get", "#{merge}"])
       got = Jason.decode!(out)
 
-      assert got["links_out"] == [
+      assert [
                %{
-                 "id" => gate,
+                 "id" => ^gate,
                  "note" => "the gate runs first",
                  "line" => "The gate command is bin/check.",
-                 "use_when" => "Use this before saying a change passes."
+                 "by" => %{"kind" => "deployer"},
+                 "author" => %{"kind" => "deployer"}
                }
-             ]
+             ] = got["links_out"]
 
       {out, 0} = live(c, ["truths", "--tag", "deploy"])
       lines = out |> String.split("\n", trim: true) |> Enum.map(&Jason.decode!/1)
@@ -836,10 +837,12 @@ defmodule Workshop.BinWorkshopTest do
       {out, 0} =
         live(c, ["truth", "link", "--from", "#{merge}", "--to", "#{gate}", "--note", "again"])
 
-      assert Jason.decode!(out)["link"] == %{"from" => merge, "to" => gate, "note" => "again"}
+      assert %{"from" => ^merge, "to" => ^gate, "note" => "again"} = Jason.decode!(out)["link"]
 
       {out, 0} = live(c, ["truth", "tag", "#{gate}", "--tag", "ci", "--tag", "deploy"])
-      assert Jason.decode!(out)["tags"] == ["ci", "deploy"]
+      tagged = Jason.decode!(out)
+      assert tagged["note"] == Workshop.Truths.note()
+      assert tagged["truth"]["tags"] == ["ci", "deploy"]
 
       {out, 0} =
         live(c, ["send", "--thread", "#{thread}", "--text", "Ran it.", "--cite", "#{gate}"])
@@ -979,7 +982,55 @@ defmodule Workshop.BinWorkshopTest do
       assert {_, 2} = live(c, ["truth", "nope"])
       assert {_, 2} = live(c, ["send", "--thread", "#{thread}", "--text", "x", "--cite", "one"])
       assert {_, 4} = live(c, ["truth", "get", "99999999"])
-      _ = owner
+
+      # A builder's dispute is a flag; the deployer dismisses it.
+      {out, 0} =
+        live(c, ["truth", "dispute", "#{successor}", "--reason", "Looks off."], [
+          {"WORKSHOP_TOKEN", btoken}
+        ])
+
+      assert out =~ ~r/^flagged \d+$/
+      {out, 0} = live(c, ["truth", "dismiss", "#{successor}"])
+      assert Jason.decode!(out) == %{"ok" => true}
+
+      # --asked: the person's message the agent answers.
+      said =
+        owner
+        |> signed_in()
+        |> post("/papi/workshop/threads/#{thread}/messages", %{"text" => "Save the port."})
+        |> json_response(200)
+
+      {out, 0} =
+        live(c, [
+          "truth",
+          "add",
+          "--thread",
+          "#{thread}",
+          "--line",
+          "The port is 4000.",
+          "--when",
+          "Use this when starting a server.",
+          "--tag",
+          "dev",
+          "--asked",
+          "#{said["message"]["id"]}"
+        ])
+
+      asked = out |> String.trim() |> String.to_integer()
+      {out, 0} = live(c, ["truth", "get", "#{asked}"])
+      assert Jason.decode!(out)["truth"]["asked_by"]["id"] == owner.id
+
+      # Off: 18, said plainly, brief included.
+      Application.put_env(:workshop, :truths, false)
+
+      try do
+        assert {out, 18} = live(c, ["brief"])
+        assert out =~ "truths are not turned on for this app yet"
+        assert {out, 18} = live(c, ["truth", "tag", "#{asked}", "--tag", "x"])
+        assert out =~ "Truths are not turned on for this app yet."
+      after
+        Application.put_env(:workshop, :truths, true)
+      end
     end
 
     test "each agent keeps its own cursor, so one never makes another skip a line", c do

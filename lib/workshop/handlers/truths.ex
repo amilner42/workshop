@@ -1,22 +1,25 @@
 defmodule Workshop.Handlers.Truths do
   @moduledoc """
   The knowledge base's doors (docs/workshop.md, "Truths"), for agents
-  under `<path>/agent` (both kinds) and for people under `path`:
+  under `<path>/agent` and for people under `path`:
 
-      GET  agent/brief                     the pinned set, the index, the counts
+      GET  agent/brief                     pinned, the index, the unreviewed, the counts
       GET  agent/truths/search?q=&tag=&limit=
       GET  agent/truths?tag=&before=
       GET  agent/truths/:id                410 for a withheld truth
       POST agent/truths                    a truth and its line (a builder: its own thread)
-      POST agent/truths/:id/links, /unlink, /tags, /retire, /dispute
+      POST agent/truths/:id/links, /unlink, /tags, /retire
+      POST agent/truths/:id/dispute        the deployer: a dispute; a builder: a flag
+      POST agent/truths/:id/dismiss        the deployer: the truth's flags dismissed
       GET  truths?q=&tag=&state=&sort=&before=, GET truths/pinned, GET truths/:id
-      POST truths/:id/confirm, /dispute, /keep, /pin, /unpin, /retire
+      POST truths/:id/confirm, /dispute, /dismiss, /keep, /pin, /unpin, /retire
 
-  Every agent read is live truths only (`Workshop.Truths.Store.live_sql/1`
-  in its query, `Workshop.Truths.agent_may_read?/2` for a truth in hand)
-  and starts with `Workshop.Truths.note/0`. A builder writes only in the
-  threads it owns and changes only truths born in them (403); people never
-  write a truth, and every people's door asks `Workshop.Rules.enter/1`.
+  Off until the host turns truths on (`Workshop.Truths.on?/0`): every write
+  is 409 `truths_off`, every read empty. Every agent read is live truths
+  only and carries `Workshop.Truths.note/0`. A builder writes only in the
+  threads it owns, changes only truths it wrote (never a pinned one), and
+  never withholds: it flags. People never write a truth; every people's
+  door asks `Workshop.Rules.enter/1`.
 
   Nothing here answers, posts, spends or withdraws a card.
   """
@@ -30,10 +33,15 @@ defmodule Workshop.Handlers.Truths do
 
   @store Application.compile_env(:workshop, :store, Workshop.Store)
 
-  defp note, do: {"note", Truths.note()}
+  @doc "The note's field, for every agent answer that carries truths."
+  def note_field, do: {"note", Truths.note()}
+
+  defp note, do: note_field()
 
   defp store_id(%{kind: "builder", id: id}), do: id
   defp store_id(_deployer), do: nil
+
+  defp on, do: if(Truths.on?(), do: :ok, else: {:error, Truths.off_error()})
 
   defp positive(raw) when is_integer(raw) and raw > 0, do: {:ok, raw}
 
@@ -49,60 +57,48 @@ defmodule Workshop.Handlers.Truths do
   defp not_a_request, do: {:error, invalid("That is not a request.")}
 
   # The thread an agent writes a line in: one it may read, and, for a
-  # builder, one it owns (403 otherwise).
+  # builder, one it owns (403 otherwise; the store checks again under the
+  # thread's lock).
   defp writable_thread(agent, id) when is_integer(id) and id > 0 do
     case @store.agent_thread(id) do
-      nil ->
-        {:error, Rules.not_found()}
-
-      thread ->
-        with :ok <- Agent.owns(agent, thread), do: {:ok, thread}
+      nil -> {:error, Rules.not_found()}
+      thread -> with :ok <- Agent.owns(agent, thread), do: {:ok, thread}
     end
   end
 
   defp writable_thread(_agent, _id), do: not_a_request()
 
-  @doc """
-  Whether an agent may change a truth born in thread `thread_id`: the
-  deployer any; a builder only one born in a thread it owns now (403
-  `not_your_truth`).
-  """
-  def owns_truth(%{kind: "deployer"}, _thread_id), do: :ok
-
-  def owns_truth(%{kind: "builder"} = agent, thread_id) when is_integer(thread_id) do
-    case @store.agent_thread(thread_id) do
-      nil ->
-        {:error, Truths.not_your_truth_error()}
-
-      thread ->
-        case Agent.owns(agent, thread) do
-          :ok -> :ok
-          _ -> {:error, Truths.not_your_truth_error()}
-        end
-    end
-  end
-
-  def owns_truth(_agent, _thread_id), do: {:error, Truths.not_your_truth_error()}
-
-  # The truth's birth thread, read under its lock (`Store` passes the
-  # locked row; its thread is read again here).
-  defp owns_locked(agent) do
+  # Under the truth's lock: the agent may change it (the deployer any; a
+  # builder only one it wrote, never a pinned one).
+  defp may_change(agent) do
     fn locked ->
-      case Store.get(locked.id) do
-        nil -> {:error, Rules.not_found()}
-        t -> owns_truth(agent, t.thread_id)
-      end
+      if Truths.agent_may_change?(agent, %{agent_id: locked.agent_id, pinned: locked.pinned}),
+        do: :ok,
+        else: {:error, Truths.not_your_truth_error()}
     end
   end
 
   # ---------- Agents: reads ----------
 
   @doc """
-  `GET brief`: `{note, pinned, withheld_pinned, index, counts, library}`.
-  Counts `boots` for each pinned truth delivered.
+  `GET brief`: `{note, pinned, withheld_pinned, index, unreviewed, counts,
+  library}` (docs/workshop.md, the wire: agents). Counts `boots`.
   """
-  def brief_json(_agent, now_ms) do
-    b = Store.brief()
+  def brief_json(_agent, _now_ms) do
+    b =
+      if Truths.on?(),
+        do: Store.brief(Truths.brief_index(), Truths.brief_unreviewed()),
+        else: %{
+          pinned: [],
+          withheld_pinned: [],
+          index: [],
+          index_more: false,
+          tags: [],
+          unreviewed: [],
+          unreviewed_more: false,
+          counts: %{live: 0, pinned: 0, disputed: 0, flagged: 0, unreviewed: 0}
+        }
+
     Store.bump(:boots, Enum.map(b.pinned, & &1.id))
 
     {:ok,
@@ -111,14 +107,23 @@ defmodule Workshop.Handlers.Truths do
        {"pinned", Enum.map(b.pinned, &TW.truth_json/1)},
        {"withheld_pinned", b.withheld_pinned},
        {"index",
-        Enum.map(b.index, fn {tag, rows} ->
-          object([{"tag", tag}, {"truths", Enum.map(rows, &TW.one_liner_json(&1, now_ms))}])
-        end)},
+        object([
+          {"truths", Enum.map(b.index, &TW.one_liner_json/1)},
+          {"tags", Enum.map(b.tags, fn {t, n} -> object([{"tag", t}, {"count", n}]) end)},
+          {"more", b.index_more}
+        ])},
+       {"unreviewed",
+        object([
+          {"truths", Enum.map(b.unreviewed, &TW.one_liner_json/1)},
+          {"more", b.unreviewed_more}
+        ])},
        {"counts",
         object([
           {"live", b.counts.live},
           {"pinned", b.counts.pinned},
-          {"disputed", b.counts.disputed}
+          {"disputed", b.counts.disputed},
+          {"flagged", b.counts.flagged},
+          {"unreviewed", b.counts.unreviewed}
         ])},
        {"library",
         object([
@@ -133,7 +138,7 @@ defmodule Workshop.Handlers.Truths do
     with {:ok, q} <- query(params["q"]),
          {:ok, tag} <- tag_param(params["tag"]),
          {:ok, limit} <- limit(params["limit"]) do
-      found = Store.search_live(q, tag, limit)
+      found = if Truths.on?(), do: Store.search_live(q, tag, limit), else: []
       Store.bump(:finds, Enum.map(found, & &1.id))
       {:ok, ok([note(), {"truths", Enum.map(found, &TW.truth_json/1)}])}
     end
@@ -184,7 +189,11 @@ defmodule Workshop.Handlers.Truths do
   @doc "`GET truths?tag=&before=`: `{note, truths, more}`, live only, newest first, 100 a page."
   def list_json(_agent, params) do
     with {:ok, tag} <- tag_param(params["tag"]) do
-      page = Store.list_live(tag, before(params["before"]), Truths.agent_page() + 1)
+      page =
+        if Truths.on?(),
+          do: Store.list_live(tag, before(params["before"]), Truths.agent_page() + 1),
+          else: []
+
       more? = length(page) > Truths.agent_page()
       page = Enum.take(page, Truths.agent_page())
 
@@ -198,24 +207,23 @@ defmodule Workshop.Handlers.Truths do
   end
 
   @doc """
-  `GET truths/:id`: `{note, truth, links_out, links_in, history}`; a
-  withheld truth is 410 `withheld` (its id, state and successor, never its
-  words). Counts `gets`.
+  `GET truths/:id`: `{note, truth, links_out, links_in, history,
+  history_more}`; a withheld truth is 410. `links_in` leaves out the
+  pointers a builder made into a truth it did not write. Counts `gets`.
   """
   def get_json(_agent, raw_id) do
-    with {:ok, id} <- positive(raw_id),
+    with :ok <- on() |> off_is_missing(),
+         {:ok, id} <- positive(raw_id),
          %{} = t <- Store.get(id) || {:error, Rules.not_found()},
          true <- Truths.agent_may_read?(t, nil) || {:error, withheld(410, t)} do
       Store.bump(:gets, [id])
+      {history, more?} = Store.history(t, Truths.history_depth())
 
       links_in =
-        for l <- Store.links_in(id), l.truth && Truths.agent_may_read?(l.truth, nil) do
-          object([
-            {"id", l.id},
-            {"note", l.note},
-            {"line", l.truth.line},
-            {"use_when", l.truth.use_when}
-          ])
+        for l <- Store.links_in(id),
+            l.truth && Truths.agent_may_read?(l.truth, nil),
+            l.by.kind != "builder" or l.by.agent_id == t.agent_id do
+          TW.agent_link_json(%{l | truth: l.truth})
         end
 
       {:ok,
@@ -224,33 +232,29 @@ defmodule Workshop.Handlers.Truths do
          {"truth", TW.truth_json(t)},
          {"links_out", Enum.map(Store.links_out(id), &TW.agent_link_json/1)},
          {"links_in", links_in},
-         {"history", Enum.map(Store.history(t), &TW.agent_history_json/1)}
+         {"history", Enum.map(history, &TW.history_json/1)},
+         {"history_more", more?}
        ])}
     end
   end
+
+  defp off_is_missing(:ok), do: :ok
+  defp off_is_missing(_), do: {:error, Rules.not_found()}
 
   defp withheld(status, t),
     do: Truths.withheld_error(status, [%{id: t.id, state: t.state, replaced_by: t.replaced_by}])
 
   # ---------- Agents: writes ----------
 
-  # A truth an agent's write names: there (404 otherwise) and live, or,
-  # where `disputed_ok?` (a replacement, a retirement), disputed; else 422
-  # `withheld`, naming it. Read again under its lock by the write (a lost
-  # race there is 409 `changed`).
+  # A truth an agent's write names: there and live, or (a replacement, a
+  # retirement) disputed; else 422 `withheld`. Read again under its lock
+  # by the write (a lost race there is 409 `changed`).
   defp named_truth(id, disputed_ok? \\ false) do
     case Store.get(id) do
-      nil ->
-        {:error, Rules.not_found()}
-
-      %{state: "active"} = t ->
-        {:ok, t}
-
-      %{state: "disputed"} = t when disputed_ok? ->
-        {:ok, t}
-
-      t ->
-        {:error, withheld(422, t)}
+      nil -> {:error, Rules.not_found()}
+      %{state: "active"} = t -> {:ok, t}
+      %{state: "disputed"} = t when disputed_ok? -> {:ok, t}
+      t -> {:error, withheld(422, t)}
     end
   end
 
@@ -279,7 +283,8 @@ defmodule Workshop.Handlers.Truths do
     if length(links) > Truths.max_links() do
       {:error, invalid("Ten pointers out of a truth at most.")}
     else
-      Enum.reduce_while(links, {:ok, []}, fn
+      links
+      |> Enum.reduce_while({:ok, []}, fn
         %{"to" => to, "note" => note}, {:ok, acc} when is_integer(to) and to > 0 ->
           case Truths.check_note(note) do
             {:ok, n} -> {:cont, {:ok, [{to, n} | acc]}}
@@ -300,18 +305,21 @@ defmodule Workshop.Handlers.Truths do
   defp links_field(_), do: {:ok, []}
 
   @doc """
-  `POST truths {thread_id, line, use_when, body?, tags, links?, replaces?}`:
-  a truth, its pointers and its `truth` line in the thread, in one
-  transaction. A builder: its own thread (403 `not_your_thread`), and with
-  `replaces` a truth born in a thread it owns (403 `not_your_truth`).
+  `POST truths {thread_id, line, use_when, body?, tags, links?, replaces?,
+  asked?}`: a truth, its pointers and its `truth` line, in one
+  transaction. A builder: its own thread (403 `not_your_thread`), with
+  `replaces` only a truth it wrote that is not pinned (403
+  `not_your_truth`); 20 a day and 200 live (the deployer 100 a day).
   `{note, truth, message}`.
   """
-  def create_json(agent, body, now_ms) when is_map(body) do
-    with {:ok, thread_id} <- int_field(body, "thread_id"),
+  def create_json(agent, body, _now_ms) when is_map(body) do
+    with :ok <- on(),
+         {:ok, thread_id} <- int_field(body, "thread_id"),
          {:ok, thread} <- writable_thread(agent, thread_id),
          {:ok, draft} <- Truths.check_draft(body),
          {:ok, links} <- links_field(body),
          {:ok, replaces} <- opt_int(body, "replaces"),
+         {:ok, asked} <- opt_int(body, "asked"),
          :ok <- named_replaces(replaces),
          :ok <- cites_live(Enum.map(links, &elem(&1, 0))),
          {:ok, made} <-
@@ -324,28 +332,24 @@ defmodule Workshop.Handlers.Truths do
              replaces: replaces,
              thread_id: thread.id,
              agent_id: store_id(agent),
-             ok_to_replace: owns_locked(agent)
-           })
-           |> gone_is_error() do
+             asked: asked,
+             ok_to_replace: may_change(agent)
+           }) do
       t = Store.get(made.truth_id)
-      said(thread, made.message, made.events)
+      said(thread, made.message)
       lobby(t)
       if made.replaced, do: lobby(Store.get(made.replaced.id))
-      _ = now_ms
 
       {:ok,
        ok([
          note(),
-         {"truth", TW.truth_json(t)},
+         {"truth", TW.agent_truth_json(t)},
          {"message", agent_line(made.message, thread.title)}
        ])}
     end
   end
 
   def create_json(_agent, _body, _now_ms), do: not_a_request()
-
-  defp gone_is_error({:ok, v}), do: {:ok, v}
-  defp gone_is_error({:error, e}), do: {:error, e}
 
   defp agent_line(message, title),
     do:
@@ -355,19 +359,25 @@ defmodule Workshop.Handlers.Truths do
       |> hd()
       |> Workshop.Wire.agent_message_json(title)
 
-  # A new line said on its thread's channel (with what it carries of
-  # truths), and the bell's events said on the lobby.
-  defp said(thread, message, events) do
+  # A new line said on its thread's channel, with what it carries of truths.
+  defp said(_thread, nil), do: :ok
+
+  defp said(thread, message) do
     [decorated] = TW.decorate_people([message])
     People.announce_message(thread, decorated, nil)
-    # The bell's entries are heard by every bell through the lobby's
-    # `truth` line that follows each transition.
-    _ = events
-    :ok
+  end
+
+  defp said_in(nil), do: :ok
+
+  defp said_in(message) do
+    case @store.thread(message.thread_id) do
+      nil -> :ok
+      thread -> said(thread, message)
+    end
   end
 
   # Every birth and transition, on the lobby: `{kind: "truth", id, state,
-  # pinned}` (no thread: no unread, no order).
+  # pinned}` (no thread: no unread, no order). The bell hears it too.
   defp lobby(nil), do: :ok
 
   defp lobby(t) do
@@ -377,54 +387,79 @@ defmodule Workshop.Handlers.Truths do
     )
   end
 
-  @doc "`POST truths/:id/links {to, note}`: a pointer. `{link}`."
+  @doc "`POST truths/:id/links {to, note}`: a pointer from a truth the agent may change. `{link}`."
   def link_json(agent, raw_id, body) do
-    with {:ok, from} <- positive(raw_id),
-         {:ok, to} <- int_field(body || %{}, "to"),
+    body = body || %{}
+
+    with :ok <- on(),
+         {:ok, from} <- positive(raw_id),
+         {:ok, to} <- int_field(body, "to"),
          {:ok, note} <- Truths.check_note(body["note"]),
          {:ok, _} <- named_truth(from),
          :ok <- cites_live([to]),
-         {:ok, link} <- Store.link(from, to, note, store_id(agent), owns_locked(agent)) do
-      {:ok, ok([{"link", object([{"from", link.from}, {"to", link.to}, {"note", link.note}])}])}
+         {:ok, link} <- Store.link(from, to, note, store_id(agent), may_change(agent)) do
+      {:ok,
+       ok([
+         {"link",
+          object([
+            {"from", link.from},
+            {"to", link.to},
+            {"note", link.note},
+            {"by",
+             object([
+               {"kind", link.by.kind},
+               {"agent_id", link.by.agent_id},
+               {"name", link.by.name}
+             ])}
+          ])}
+       ])}
     end
   end
 
   @doc "`POST truths/:id/unlink {to}`: the pointer removed. `{}`."
   def unlink_json(agent, raw_id, body) do
-    with {:ok, from} <- positive(raw_id),
+    with :ok <- on(),
+         {:ok, from} <- positive(raw_id),
          {:ok, to} <- int_field(body || %{}, "to"),
-         :ok <- Store.unlink(from, to, owns_locked(agent)) do
+         :ok <- Store.unlink(from, to, may_change(agent)) do
       {:ok, ok([])}
     end
   end
 
   @doc "`POST truths/:id/tags {tags}`: the set, replaced. `{note, truth}`."
   def tags_json(agent, raw_id, body) do
-    with {:ok, id} <- positive(raw_id),
+    with :ok <- on(),
+         {:ok, id} <- positive(raw_id),
          {:ok, tags} <- tags_field(body),
          {:ok, _} <- named_truth(id),
-         :ok <- Store.set_tags(id, tags, owns_locked(agent)) do
-      {:ok, ok([note(), {"truth", TW.truth_json(Store.get(id))}])}
+         :ok <- Store.set_tags(id, tags, may_change(agent)) do
+      {:ok, ok([note(), {"truth", TW.agent_truth_json(Store.get(id))}])}
     end
   end
 
   defp tags_field(%{"tags" => tags}) do
-    case Truths.check_tags(tags) do
-      {:ok, t} -> {:ok, t}
-      {:error, sentence} -> {:error, invalid(sentence)}
-    end
+    with {:ok, t} <- invalid_sentence(Truths.check_tags(tags)),
+         :ok <- Truths.check_content(t),
+         do: {:ok, t}
   end
 
   defp tags_field(_), do: not_a_request()
 
+  defp invalid_sentence({:ok, v}), do: {:ok, v}
+  defp invalid_sentence({:error, sentence}), do: {:error, invalid(sentence)}
+
   @doc """
-  `POST truths/:id/retire {thread_id, reason}`: ended, with its `truth`
-  line in that thread (a builder: its own thread, a truth born in one).
-  `{note, truth, message}`.
+  `POST truths/:id/retire {thread_id, reason}`: ended, its `truth` line in
+  that thread (a builder: its own thread, a truth it wrote, not pinned).
+  `{note, truth, message}`, the truth withheld now: by id, state and
+  author.
   """
   def retire_json(agent, raw_id, body) do
-    with {:ok, id} <- positive(raw_id),
-         {:ok, thread_id} <- int_field(body || %{}, "thread_id"),
+    body = body || %{}
+
+    with :ok <- on(),
+         {:ok, id} <- positive(raw_id),
+         {:ok, thread_id} <- int_field(body, "thread_id"),
          {:ok, thread} <- writable_thread(agent, thread_id),
          {:ok, reason} <- Truths.check_retire_reason(body["reason"]),
          {:ok, _} <- named_truth(id, true),
@@ -434,45 +469,66 @@ defmodule Workshop.Handlers.Truths do
              reason,
              {:agent, store_id(agent)},
              {thread.id, store_id(agent)},
-             owns_locked(agent)
+             may_change(agent)
            ) do
       t = Store.get(id)
-      said(thread, done.message, done.events)
+      said(thread, done.message)
       lobby(t)
 
-      # Retired, it is withheld: by id and state, never its words.
       {:ok,
        ok([
          note(),
-         {"truth", TW.agent_history_json(t)},
+         {"truth", TW.history_json(t)},
          {"message", agent_line(done.message, thread.title)}
        ])}
     end
   end
 
   @doc """
-  `POST truths/:id/dispute {reason}`: an agent says a truth is wrong:
-  disputed now, withheld from every agent, a correction thread opened (the
-  deployer's). `{thread}`; one open already: 409 `open` with `thread_id`.
+  `POST truths/:id/dispute {reason}`: the deployer disputes (withheld now,
+  a correction thread; twenty a day): `{thread}`. A builder flags (the
+  truth stays; five a day; the owners' bell): `{flag}`.
   """
+  def dispute_json(%{kind: "builder"} = agent, raw_id, body, _now_ms) do
+    with :ok <- on(),
+         {:ok, id} <- positive(raw_id),
+         {:ok, reason} <- Truths.check_dispute_reason((body || %{})["reason"], false),
+         {:ok, flagged} <- Store.flag(id, store_id(agent), reason) do
+      lobby(Store.get(id))
+      {:ok, ok([{"flag", object([{"id", flagged.flag_id}, {"state", "flagged"}])}])}
+    end
+  end
+
   def dispute_json(agent, raw_id, body, now_ms) do
-    with {:ok, id} <- positive(raw_id),
+    with :ok <- on(),
+         :ok <- Agent.deployer_only(agent),
+         {:ok, id} <- positive(raw_id),
          {:ok, reason} <- Truths.check_dispute_reason((body || %{})["reason"], false) do
-      dispute(id, {:agent, store_id(agent)}, agent.name, reason, now_ms, fn thread, _t ->
+      dispute(id, :deployer, agent.name, reason, fn thread, _t ->
         [{"thread", Workshop.Wire.thread_json(thread, 0, now_ms)}]
       end)
     end
   end
 
-  defp dispute(id, by, name, reason, now_ms, answer) do
+  @doc "`POST truths/:id/dismiss`: the deployer dismisses a truth's open flags. `{}`."
+  def dismiss_json(agent, raw_id) do
+    with :ok <- on(),
+         :ok <- Agent.deployer_only(agent),
+         {:ok, id} <- positive(raw_id),
+         :ok <- Store.dismiss(id) do
+      lobby(Store.get(id))
+      {:ok, ok([])}
+    end
+  end
+
+  defp dispute(id, by, name, reason, answer) do
     case Store.dispute(id, by, name, reason) do
       {:ok, d} ->
         thread = @store.thread(d.thread_id)
-        Enum.each(d.messages, &said_in(&1))
+        Enum.each(d.messages, &said_in/1)
         t = Store.get(id)
         lobby(t)
         @store.announce(:inbox)
-        _ = now_ms
         {:ok, ok(answer.(thread, t))}
 
       {:error, {:open, thread_id}} ->
@@ -487,51 +543,26 @@ defmodule Workshop.Handlers.Truths do
     end
   end
 
-  defp said_in(message) do
-    case @store.thread(message.thread_id) do
-      nil -> :ok
-      thread -> said(thread, message, [])
-    end
-  end
-
   @doc """
-  An agent's message with `cites` (at most ten, each live): `post` writes
-  the message and answers `{:ok, message}`; it runs in one transaction
-  with the citations, which hold each truth FOR SHARE, so a citation of a
-  truth disputed meanwhile writes nothing. A withheld one: 422 `withheld`,
-  naming the ids, nothing written.
+  An agent's message with `cites` (each live): `post` writes the message;
+  in one transaction with the citations, the truths locked first
+  (`Workshop.Truths.Store.cite_post/3`). Off: a citation is refused.
   """
   def with_cites(_agent, [], post), do: post.()
 
   def with_cites(agent, cites, post) do
-    case Store.not_live(cites) do
-      [] ->
-        result =
-          Store.transaction(fn ->
-            case post.() do
-              {:ok, message} ->
-                Store.cite!(message, store_id(agent), cites)
-                message
-
-              {:error, e} ->
-                Store.rollback(e)
-            end
-          end)
-
-        result
-
-      withheld ->
-        {:error, Truths.withheld_error(422, withheld)}
-    end
+    with :ok <- on(), do: Store.cite_post(cites, store_id(agent), post)
   end
 
-  @doc "`:ok` when every truth named is live; else 422 `withheld` naming them."
+  @doc "`:ok` when every truth named is live (and truths are on); else the refusal."
   def cites_live([]), do: :ok
 
   def cites_live(ids) do
-    case Store.not_live(ids) do
-      [] -> :ok
-      withheld -> {:error, Truths.withheld_error(422, withheld)}
+    with :ok <- on() do
+      case Store.not_live(ids) do
+        [] -> :ok
+        withheld -> {:error, Truths.withheld_error(422, withheld)}
+      end
     end
   end
 
@@ -569,10 +600,13 @@ defmodule Workshop.Handlers.Truths do
 
   def cites_field(_), do: not_a_request()
 
+  @doc "Whether truths are on, as `whoami` says it: `\"on\"` or `\"off\"`."
+  def capability, do: if(Truths.on?(), do: "on", else: "off")
+
   @doc "An agent's lines (a thread's, the inbox's), decorated with what they carry of truths."
   def agent_lines(messages), do: TW.decorate_agent(messages)
 
-  @doc "An agent's read of a thread: `{truth}` on a correction thread it may read it in, else nil."
+  @doc "An agent's read of a thread: `{note, truth}` on a correction thread, else nil."
   def agent_correction(thread_id), do: TW.agent_correction(thread_id)
 
   @doc "People's messages, decorated with what they carry of truths."
@@ -583,10 +617,7 @@ defmodule Workshop.Handlers.Truths do
 
   # ---------- People ----------
 
-  @doc """
-  `GET truths?q=&tag=&state=&sort=&before=`: `{truths, tags, more}`, 50 a
-  page. Reads count nothing.
-  """
+  @doc "`GET truths?q=&tag=&state=&sort=&before=`: `{truths, tags, more}`, 50 a page."
   def people_list_json(reader, params) do
     with {:ok, _} <- Rules.enter(reader),
          {:ok, state} <- one_of(params["state"], ~w(live disputed ended all), "live"),
@@ -595,7 +626,7 @@ defmodule Workshop.Handlers.Truths do
          {:ok, q} <- optional_query(params["q"]) do
       size = Truths.people_page()
       from = before(params["before"])
-      page = Store.people_list(state, sort, q, tag, from, size + 1)
+      page = if Truths.on?(), do: Store.people_list(state, sort, q, tag, from, size + 1), else: []
       more? = length(page) > size
       page = Enum.take(page, size)
 
@@ -606,11 +637,12 @@ defmodule Workshop.Handlers.Truths do
           true -> from + size
         end
 
+      tags = if Truths.on?(), do: Store.tag_counts(state), else: []
+
       {:ok,
        ok([
          {"truths", Enum.map(page, &TW.truth_json/1)},
-         {"tags",
-          Enum.map(Store.tag_counts(state), fn {t, n} -> object([{"tag", t}, {"count", n}]) end)},
+         {"tags", Enum.map(tags, fn {t, n} -> object([{"tag", t}, {"count", n}]) end)},
          {"more", more}
        ])}
     end
@@ -629,25 +661,27 @@ defmodule Workshop.Handlers.Truths do
   defp optional_query(""), do: {:ok, nil}
   defp optional_query(q), do: query(q)
 
-  @doc "`GET truths/pinned`: `{truths}`, the pinned set (live and disputed)."
+  @doc "`GET truths/pinned`: `{truths}`."
   def people_pinned_json(reader) do
     with {:ok, _} <- Rules.enter(reader) do
-      {:ok, ok([{"truths", Enum.map(Store.pinned(), &TW.truth_json/1)}])}
+      pinned = if Truths.on?(), do: Store.pinned(), else: []
+      {:ok, ok([{"truths", Enum.map(pinned, &TW.truth_json/1)}])}
     end
   end
 
-  @doc """
-  `GET truths/:id`: `{truth, history, links_out, links_in, cited_in,
-  alongside, disputes}`, any state.
-  """
+  @doc "`GET truths/:id`: its whole story, any state."
   def people_get_json(reader, raw_id) do
     with {:ok, _} <- Rules.enter(reader),
+         :ok <- on() |> off_is_missing(),
          {:ok, id} <- positive(raw_id),
          %{} = t <- Store.get(id) || {:error, Rules.not_found()} do
+      {history, more?} = Store.history(t, Truths.history_depth())
+
       {:ok,
        ok([
          {"truth", TW.truth_json(t)},
-         {"history", Enum.map(Store.history(t), &TW.truth_json/1)},
+         {"history", Enum.map(history, &TW.truth_json/1)},
+         {"history_more", more?},
          {"links_out", Enum.map(Store.links_out(id), &TW.people_link_json/1)},
          {"links_in", Enum.map(Store.links_in(id), &TW.people_link_json/1)},
          {"cited_in",
@@ -663,39 +697,61 @@ defmodule Workshop.Handlers.Truths do
           Enum.map(Store.alongside(id, 5), fn a ->
             object([{"id", a.id}, {"line", a.line}, {"state", a.state}, {"count", a.count}])
           end)},
-         {"disputes",
-          Enum.map(Store.disputes(id), fn d ->
-            object([
-              {"id", d.id},
-              {"state", d.state},
-              {"outcome", d.outcome},
-              {"thread_id", d.thread_id},
-              {"opened_by",
-               d.opened_by && object([{"id", d.opened_by.id}, {"name", d.opened_by.name}])},
-              {"at_ms", d.at_ms},
-              {"resolved_at_ms", d.resolved_at_ms}
-            ])
-          end)}
+         {"disputes", Enum.map(Store.disputes(id), &TW.dispute_json/1)}
        ])}
     end
   end
 
-  # A person at a truth's door: a role-holder, one act of their minute,
-  # the truth there, and their role allowed (else 404, as for anyone).
+  # A person at a truth's door: a role-holder, their role allowed (else
+  # 404, before anything of the truth is said), truths on, one act of
+  # their minute, the truth there.
   defp person(reader, raw_id, act) do
     with {:ok, {user_id, role}} <- Rules.enter(reader),
+         true <- Truths.person_may?(act, role, user_id, :any) || {:error, Rules.not_found()},
+         :ok <- on(),
          :ok <- People.acting(user_id),
          {:ok, id} <- positive(raw_id),
-         %{} = t <- Store.get(id) || {:error, Rules.not_found()},
-         true <- Truths.person_may?(act, role, user_id, :any) || {:error, Rules.not_found()} do
+         %{} = t <- Store.get(id) || {:error, Rules.not_found()} do
       {:ok, user_id, role, t}
     end
   end
 
-  @doc "`POST truths/:id/confirm`: an owner or member; a live truth only. `{truth}`."
+  @doc """
+  `POST truths/:id/confirm`: an owner or member; a live truth only; a
+  member never a truth their own builder wrote. An owner's is a review.
+  `{truth}`.
+  """
   def confirm_json(reader, raw_id) do
-    with {:ok, user_id, _role, t} <- person(reader, raw_id, :confirm),
-         :ok <- Store.confirm(t.id, user_id) do
+    with {:ok, user_id, role, t} <- person(reader, raw_id, :confirm),
+         :ok <- not_own_agent(role, user_id, t),
+         :ok <- Store.confirm(t.id, user_id, role) do
+      t = Store.get(t.id)
+      lobby(t)
+      {:ok, ok([{"truth", TW.truth_json(t)}])}
+    end
+  end
+
+  defp not_own_agent("member", user_id, %{agent_user_id: user_id}) when is_binary(user_id),
+    do: {:error, Truths.own_agent_error()}
+
+  defp not_own_agent(_role, _user_id, _t), do: :ok
+
+  @doc "`POST truths/:id/dispute {reason?}`: an owner or member; ten a day. `{truth, thread}`."
+  def people_dispute_json(reader, raw_id, body, now_ms) do
+    with {:ok, user_id, _role, t} <- person(reader, raw_id, :dispute),
+         {:ok, reason} <- Truths.check_dispute_reason((body || %{})["reason"], true) do
+      name = @store.name(user_id) || "Someone"
+
+      dispute(t.id, {:user, user_id}, name, reason, fn thread, t ->
+        [{"truth", TW.truth_json(t)}, {"thread", Workshop.Wire.thread_json(thread, 0, now_ms)}]
+      end)
+    end
+  end
+
+  @doc "`POST truths/:id/dismiss`: an owner or member dismisses the truth's open flags. `{truth}`."
+  def people_dismiss_json(reader, raw_id) do
+    with {:ok, _user_id, _role, t} <- person(reader, raw_id, :dismiss),
+         :ok <- Store.dismiss(t.id) do
       t = Store.get(t.id)
       lobby(t)
       {:ok, ok([{"truth", TW.truth_json(t)}])}
@@ -703,37 +759,23 @@ defmodule Workshop.Handlers.Truths do
   end
 
   @doc """
-  `POST truths/:id/dispute {reason?}`: an owner or member; ten a day.
-  `{truth, thread}`.
-  """
-  def people_dispute_json(reader, raw_id, body, now_ms) do
-    with {:ok, user_id, _role, t} <- person(reader, raw_id, :dispute),
-         {:ok, reason} <- Truths.check_dispute_reason((body || %{})["reason"], true) do
-      name = @store.name(user_id) || "Someone"
-
-      dispute(t.id, {:user, user_id}, name, reason, now_ms, fn thread, t ->
-        [{"truth", TW.truth_json(t)}, {"thread", Workshop.Wire.thread_json(thread, 0, now_ms)}]
-      end)
-    end
-  end
-
-  @doc """
-  `POST truths/:id/keep`: an owner, or the person who disputed it; an open
-  dispute only. Active again, confirmed now. `{truth}`.
+  `POST truths/:id/keep`: an owner, or the person who disputed it (anyone
+  else 404, whatever the truth's state); an open dispute only. Active
+  again, confirmed now (a review only by an owner). `{truth}`.
   """
   def keep_json(reader, raw_id) do
     with {:ok, {user_id, role}} <- Rules.enter(reader),
+         :ok <- on() |> off_is_missing(),
          :ok <- People.acting(user_id),
          {:ok, id} <- positive(raw_id),
-         %{} <- Store.get(id) || {:error, Rules.not_found()},
          name = @store.name(user_id) || "Someone",
          {:ok, done} <-
-           Store.keep(id, user_id, name, fn _locked, opener ->
+           Store.keep(id, user_id, role, name, fn _locked, opener ->
              if Truths.person_may?(:keep, role, user_id, opener),
                do: :ok,
                else: {:error, Rules.not_found()}
            end) do
-      if done.message, do: said_in(done.message)
+      said_in(done.message)
       t = Store.get(id)
       lobby(t)
       @store.announce(:inbox)

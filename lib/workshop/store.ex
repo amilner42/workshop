@@ -1687,12 +1687,22 @@ defmodule Workshop.Store do
 
       moved =
         query!(
-          "UPDATE workshop_threads SET agent_id = $2 WHERE id = $1 AND ($2::bigint IS NULL OR EXISTS " <>
+          "UPDATE workshop_threads SET agent_id = $2 WHERE id = $1 AND truth_id IS NULL " <>
+            "AND ($2::bigint IS NULL OR EXISTS " <>
             "(SELECT 1 FROM workshop_agents a WHERE a.id = $2 AND #{@active_agent}))",
           [thread_id, agent_id]
         ).num_rows
 
-      if moved != 1, do: repo().rollback(:gone)
+      # A thread that stays the deployer's for good (a correction thread,
+      # v9) is never moved: nothing is written.
+      if moved != 1 do
+        fixed? =
+          query!("SELECT 1 FROM workshop_threads WHERE id = $1 AND truth_id IS NOT NULL", [
+            thread_id
+          ]).num_rows == 1
+
+        repo().rollback(if fixed?, do: :fixed, else: :gone)
+      end
 
       post(%{
         thread_id: thread_id,

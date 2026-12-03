@@ -1,10 +1,11 @@
 defmodule Workshop.Truths.Wire do
   @moduledoc """
-  Truths on the wire (docs/workshop.md, "Truths", the wires): a truth, a
-  one-liner, a pointer, and what a message and a thread carry of truths,
-  for people and for agents. For an agent every truth in hand passes
-  `Workshop.Truths.agent_may_read?/2` before its words are written: a
-  withheld one is named by id and state only.
+  Truths on the wire (docs/workshop.md, "Truths", "Attribution", the
+  wires): a truth, a one-liner, a pointer, a history entry, and what a
+  message and a thread carry of truths, for people and for agents. Every
+  shape says who wrote the truth (`author`) and who last confirmed it
+  (`confirmed`). For an agent every truth in hand passes
+  `Workshop.Truths.agent_may_read?/2` before its words are written.
   """
 
   import Workshop.Json, only: [object: 1]
@@ -14,20 +15,53 @@ defmodule Workshop.Truths.Wire do
 
   @day_ms 86_400_000
 
-  @doc "Who wrote a truth: `{kind, agent_id, name}` (a builder's name, else \"Agent\")."
+  defp now_ms, do: System.system_time(:millisecond)
+
+  @doc "Who wrote a truth: `{kind: deployer|builder|seed, agent_id, name}`."
   def author_json(t) do
-    name =
+    {kind, name} =
       cond do
-        t.author_kind == "seed" -> "Starter"
-        is_binary(t.agent_name) -> t.agent_name
-        true -> Workshop.Store.agent_label()
+        t.author_kind == "seed" -> {"seed", "Starter"}
+        t.agent_id != nil -> {"builder", t.agent_name || "Someone's agent"}
+        true -> {"deployer", Workshop.Store.agent_label()}
       end
 
-    object([{"kind", t.author_kind}, {"agent_id", t.agent_id}, {"name", name}])
+    object([{"kind", kind}, {"agent_id", t.agent_id}, {"name", name}])
   end
+
+  @doc """
+  Who last confirmed it: the newest owner's (a review) when there is one,
+  else the newest member's: `{days, by_role}`; null when nobody has.
+  """
+  def confirmed_json(t) do
+    cond do
+      t.reviewed_ms -> object([{"days", days(t.reviewed_ms)}, {"by_role", "owner"}])
+      t.confirmed_ms -> object([{"days", days(t.confirmed_ms)}, {"by_role", t.confirmed_role}])
+      true -> nil
+    end
+  end
+
+  @doc "Whether an owner has confirmed it."
+  def reviewed?(t), do: t.reviewed_ms != nil
+
+  defp days(ms), do: max(div(now_ms() - ms, @day_ms), 0)
 
   defp person_json(nil), do: nil
   defp person_json(%{id: id, name: name}), do: object([{"id", id}, {"name", name}])
+
+  defp confirmer_json(nil), do: nil
+
+  defp confirmer_json(%{id: id, name: name, role: role}),
+    do: object([{"id", id}, {"name", name}, {"role", role}])
+
+  defp flag_json(f) do
+    object([
+      {"id", f.id},
+      {"by", object([{"kind", "builder"}, {"agent_id", f.agent_id}, {"name", f.name}])},
+      {"reason", f.reason},
+      {"at_ms", f.at_ms}
+    ])
+  end
 
   @doc "A truth in full (people's and agents' alike; an agent's only when it may read it)."
   def truth_json(t) do
@@ -40,16 +74,19 @@ defmodule Workshop.Truths.Wire do
       {"tags", t.tags},
       {"pinned", t.pinned},
       {"author", author_json(t)},
+      {"confirmed", confirmed_json(t)},
+      {"reviewed", reviewed?(t)},
       {"asked_by", person_json(t.asked_by)},
       {"thread_id", t.thread_id},
       {"message_id", t.message_id},
       {"created_at_ms", t.created_ms},
       {"confirmed_at_ms", t.confirmed_ms},
-      {"confirmed_by", person_json(t.confirmed_by)},
+      {"confirmed_by", confirmer_json(t.confirmed_by)},
       {"replaces", t.replaces},
       {"replaced_by", t.replaced_by},
       {"ended_at_ms", t.ended_ms},
       {"retired_reason", t.retired_reason},
+      {"flags", Enum.map(t.flags, &flag_json/1)},
       {"reads",
        object([
          {"cites", t.reads.cites},
@@ -60,64 +97,92 @@ defmodule Workshop.Truths.Wire do
     ])
   end
 
+  @doc """
+  A truth as an agent receives it: in full when it may read it (in the
+  thread `thread_id`, nil for none); else by id, state and author alone.
+  """
+  def agent_truth_json(t, thread_id \\ nil) do
+    if Truths.agent_may_read?(t, thread_id), do: truth_json(t), else: history_json(t)
+  end
+
   @doc "A truth in full, marked `disputed: true` (a correction thread's read, for its agent)."
   def disputed_json(t) do
     %Jason.OrderedObject{values: values} = truth_json(t)
     object(values ++ [{"disputed", t.state == "disputed"}])
   end
 
-  @doc "A one-liner for `brief`'s index: `{id, line, use_when, age_days, confirmed_days}`."
-  def one_liner_json(o, now_ms) do
+  @doc "A one-liner: `{id, line, use_when, tags, author, confirmed, age_days}`."
+  def one_liner_json(t) do
     object([
-      {"id", o.id},
-      {"line", o.line},
-      {"use_when", o.use_when},
-      {"age_days", days(o.created_ms, now_ms)},
-      {"confirmed_days", o.confirmed_ms && days(o.confirmed_ms, now_ms)}
+      {"id", t.id},
+      {"line", t.line},
+      {"use_when", t.use_when},
+      {"tags", t.tags},
+      {"author", author_json(t)},
+      {"confirmed", confirmed_json(t)},
+      {"age_days", days(t.created_ms)}
     ])
   end
 
-  defp days(ms, now_ms), do: max(div(now_ms - ms, @day_ms), 0)
+  defp by_json(%{kind: kind, agent_id: agent, name: name}),
+    do: object([{"kind", kind}, {"agent_id", agent}, {"name", name}])
 
   @doc """
-  A pointer as an agent reads it: `{id, note, line, use_when}` to a truth
-  it may read; `{id, note, withheld: true}` to any other, never followed.
+  A pointer as an agent reads it: `{id, note, by, line, use_when, author,
+  confirmed}` to a truth it may read; `{id, note, by, withheld: true}` to
+  any other, never followed.
   """
-  def agent_link_json(%{id: id, note: note, truth: t}) do
+  def agent_link_json(%{id: id, note: note, by: by, truth: t}) do
     if t && Truths.agent_may_read?(t, nil),
-      do: object([{"id", id}, {"note", note}, {"line", t.line}, {"use_when", t.use_when}]),
-      else: object([{"id", id}, {"note", note}, {"withheld", true}])
+      do:
+        object([
+          {"id", id},
+          {"note", note},
+          {"by", by_json(by)},
+          {"line", t.line},
+          {"use_when", t.use_when},
+          {"author", author_json(t)},
+          {"confirmed", confirmed_json(t)}
+        ]),
+      else: object([{"id", id}, {"note", note}, {"by", by_json(by)}, {"withheld", true}])
   end
 
-  @doc "A pointer as people read it: `{id, note, line, state}`."
-  def people_link_json(%{id: id, note: note, truth: t}) do
+  @doc "A pointer as people read it: `{id, note, by, line, state}`."
+  def people_link_json(%{id: id, note: note, by: by, truth: t}) do
     object([
       {"id", id},
       {"note", note},
+      {"by", by_json(by)},
       {"line", t && t.line},
       {"state", t && t.state}
     ])
   end
 
-  @doc "An agent's history entry: `{id, state, ended_at_ms}`, never words."
-  def agent_history_json(t),
-    do: object([{"id", t.id}, {"state", t.state}, {"ended_at_ms", t.ended_ms}])
+  @doc "A truth by id, state and author, never words (an agent's history; a withheld answer)."
+  def history_json(t),
+    do:
+      object([
+        {"id", t.id},
+        {"state", t.state},
+        {"ended_at_ms", t.ended_ms},
+        {"author", author_json(t)}
+      ])
 
-  @doc "A cited truth on people's wire: `{id, line, state, created_at_ms, confirmed_at_ms}`."
+  @doc "A cited truth on people's wire: `{id, line, state, author, created_at_ms, confirmed_at_ms}`."
   def cite_json(t) do
     object([
       {"id", t.id},
       {"line", t.line},
       {"state", t.state},
+      {"author", author_json(t)},
       {"created_at_ms", t.created_ms},
       {"confirmed_at_ms", t.confirmed_ms}
     ])
   end
 
   @doc """
-  People's messages with what they carry of truths: `truth_json` (a
-  `truth` or `dispute` line's truth, in full, as it is now) and
-  `cites_json` (each cited truth as it is now).
+  People's messages with what they carry of truths: `truth_json` and
+  `cites_json`.
   """
   def decorate_people([]), do: []
 
@@ -136,11 +201,12 @@ defmodule Workshop.Truths.Wire do
   end
 
   @doc """
-  Agents' lines with what they carry of truths: `agent_truth` (`{id,
-  line, state}`, `line` null unless the agent may read it in that line's
-  thread), `agent_cites` (ids), `correction` (`{truth_id}` on a line in a
-  correction thread), and `withheld_text` for a `truth` line whose truth
-  the agent may not read (its words would repeat the truth's).
+  Agents' lines with what they carry of truths: `agent_truth` (`{id, line,
+  state, author}`, `line` null unless the agent may read it in that line's
+  thread), `agent_cites`, `correction`, and `withheld_text` for a `truth`
+  line whose truth it may not read. `Workshop.Wire.agent_message_json/3`
+  shows a `truth` line's words only when `withheld_text` is there and nil:
+  an undecorated line fails closed.
   """
   def decorate_agent([]), do: []
 
@@ -156,7 +222,12 @@ defmodule Workshop.Truths.Wire do
 
       agent_truth =
         t &&
-          object([{"id", t.id}, {"line", if(readable?, do: t.line)}, {"state", t.state}])
+          object([
+            {"id", t.id},
+            {"line", if(readable?, do: t.line)},
+            {"state", t.state},
+            {"author", author_json(t)}
+          ])
 
       correction =
         case Map.get(corrections, m.thread_id) do
@@ -165,7 +236,7 @@ defmodule Workshop.Truths.Wire do
         end
 
       withheld_text =
-        if m.kind == "truth" and tid != nil and not readable?, do: Truths.withheld_line(tid)
+        if m.kind == "truth" and not readable?, do: Truths.withheld_line(tid)
 
       m
       |> Map.put(:agent_truth, agent_truth)
@@ -183,23 +254,21 @@ defmodule Workshop.Truths.Wire do
   end
 
   @doc """
-  An agent's read of a thread: on a correction thread `{truth}`, the truth
-  in full marked `disputed` while the agent may read it there; else nil.
+  An agent's read of a thread: on a correction thread `{note, truth}`, the
+  truth in full marked `disputed` while the agent may read it there; else
+  nil.
   """
   def agent_correction(thread_id) do
     with truth_id when is_integer(truth_id) <- Map.get(Store.corrections([thread_id]), thread_id),
          %{} = t <- Store.get(truth_id),
          true <- Truths.agent_may_read?(t, thread_id) do
-      object([{"truth", disputed_json(t)}])
+      object([{"note", Truths.note()}, {"truth", disputed_json(t)}])
     else
       _ -> nil
     end
   end
 
-  @doc """
-  People's read of a thread: on a correction thread `{truth, dispute,
-  links_out, links_in}`; else nil.
-  """
+  @doc "People's read of a thread: on a correction thread `{truth, dispute, links_out, links_in}`."
   def people_correction(thread_id) do
     with truth_id when is_integer(truth_id) <- Map.get(Store.corrections([thread_id]), thread_id),
          %{} = t <- Store.get(truth_id) do
@@ -207,19 +276,35 @@ defmodule Workshop.Truths.Wire do
 
       object([
         {"truth", truth_json(t)},
-        {"dispute",
-         dispute &&
-           object([
-             {"id", dispute.id},
-             {"state", dispute.state},
-             {"outcome", dispute.outcome},
-             {"opened_by", person_json(dispute.opened_by)}
-           ])},
+        {"dispute", dispute && dispute_json(dispute)},
         {"links_out", Enum.map(Store.links_out(t.id), &people_link_json/1)},
         {"links_in", Enum.map(Store.links_in(t.id), &people_link_json/1)}
       ])
     else
       _ -> nil
     end
+  end
+
+  @doc "A dispute or flag on people's wire."
+  def dispute_json(d) do
+    opened =
+      object(
+        [{"kind", d.opened_by.kind}, {"id", d.opened_by.id}, {"name", d.opened_by.name}] ++
+          if(Map.has_key?(d.opened_by, :agent_id),
+            do: [{"agent_id", d.opened_by.agent_id}],
+            else: []
+          )
+      )
+
+    object([
+      {"id", d.id},
+      {"state", d.state},
+      {"outcome", d.outcome},
+      {"thread_id", d.thread_id},
+      {"opened_by", opened},
+      {"reason", d.reason},
+      {"at_ms", d.at_ms},
+      {"resolved_at_ms", d.resolved_at_ms}
+    ])
   end
 end

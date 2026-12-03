@@ -1,24 +1,26 @@
 defmodule Workshop.Web.TruthsTest do
   @moduledoc """
-  The knowledge base through its doors (docs/workshop.md, "Truths"):
+  The knowledge base through its doors (docs/workshop.md, "Truths"),
+  against its threat: a hostile member, or a stolen builder token, trying
+  to steer or starve the deployer.
 
-  - saving a truth: its line in the thread, both wires, who asked, the
-    limits, the content check, an agent's day;
-  - the lifecycle: dispute (a correction thread, the deployer's; dispute
-    lines in the threads that cited it), keep, replace, retire, and each
-    transition's lost race (409); a pin dropped on replacement;
-  - who may: a builder only in its own threads and on truths born there;
-    people never write; members confirm and dispute; owners pin, unpin and
-    retire; keep is an owner's or the disputer's; the caps;
-  - citing: `cites` on a message (each live), never on a card;
-  - search, the list, a truth, brief, and the counters;
-  - the inbox, the bell and the lobby.
+  - saving: both wires, the asker only as the agent names them, limits,
+    the content check, each agent's day and a builder's live cap;
+  - a builder never withholds: it flags; flags are seen, rung, promoted
+    or dismissed; a builder writes no line outside its threads;
+  - a builder changes only truths it wrote, never a pinned one, whoever
+    owns the birth thread now; its pointers carry it and stay out of
+    others' `links_in`;
+  - correction threads are nobody's, titled by id, never moved;
+  - confirmations by role; `brief`'s caps and its `unreviewed`;
+    attribution; the switch; the lock order; the note; the bell.
   """
   use Workshop.ConnCase, async: false
 
   import Workshop.TruthFixtures
 
   alias Workshop.Agents
+  alias Workshop.Truths.Store
 
   defp mint(user, person) do
     Repo.query!("UPDATE users SET name = $2 WHERE id = $1::text::uuid", [user.id, person])
@@ -27,7 +29,8 @@ defmodule Workshop.Web.TruthsTest do
     %{token: token, id: id}
   end
 
-  defp count(table), do: Repo.query!("SELECT count(*) FROM #{table}", []).rows |> hd() |> hd()
+  defp count(table, where \\ "TRUE"),
+    do: Repo.query!("SELECT count(*) FROM #{table} WHERE #{where}", []).rows |> hd() |> hd()
 
   defp truth_row(id, cols),
     do: Repo.query!("SELECT #{cols} FROM workshop_truths WHERE id = $1", [id]).rows |> hd()
@@ -38,14 +41,23 @@ defmodule Workshop.Web.TruthsTest do
     agent_get("/inbox?after=#{after_id}", token) |> ok!() |> Map.fetch!("messages")
   end
 
+  defp seed_rows(n, extra_cols, extra_vals) do
+    Repo.query!(
+      "INSERT INTO workshop_truths (line, use_when, state, valid_from, author_kind, inserted_at#{extra_cols}) " <>
+        "SELECT 'Seeded line number ' || g, 'u', 'active', now(), 'agent', (now() AT TIME ZONE 'UTC')#{extra_vals} " <>
+        "FROM generate_series(1, #{n}) g",
+      []
+    )
+  end
+
   describe "saving a truth" do
-    test "the truth, its line in the thread on both wires, who asked, the note first" do
+    test "the truth and its line on both wires, attributed; the note first; asked_by only as named" do
       owner = account("owner")
       t = thread()
 
-      owner
-      |> person_post("/threads/#{t}/messages", %{"text" => "Remember the gate command."})
-      |> ok!()
+      said =
+        person_post(owner, "/threads/#{t}/messages", %{"text" => "Remember the gate command."})
+        |> ok!()
 
       conn =
         agent_post("/truths", %{
@@ -53,55 +65,61 @@ defmodule Workshop.Web.TruthsTest do
           "line" => "The gate command runs every suite.",
           "use_when" => "Use this before saying a change passes.",
           "body" => "It takes about a minute.",
-          "tags" => ["deploy", "app"]
+          "tags" => ["deploy", "app"],
+          "asked" => said["message"]["id"]
         })
 
       answer = ok!(conn)
 
-      # The note comes first, before any truth.
       assert [{"ok", true}, {"note", _} | _] =
                Jason.decode!(conn.resp_body, objects: :ordered_objects).values
 
-      assert answer["note"] == Workshop.Truths.note()
       truth = answer["truth"]
 
       assert %{
-               "line" => "The gate command runs every suite.",
                "state" => "active",
                "tags" => ["app", "deploy"],
-               "pinned" => false,
-               "author" => %{"kind" => "agent", "agent_id" => nil, "name" => "Agent"},
-               "thread_id" => ^t,
-               "replaces" => nil,
-               "replaced_by" => nil,
-               "reads" => %{"cites" => 0, "gets" => 0, "finds" => 0, "boots" => 0}
+               "author" => %{"kind" => "deployer", "agent_id" => nil, "name" => "Agent"},
+               "confirmed" => nil,
+               "reviewed" => false,
+               "flags" => [],
+               "thread_id" => ^t
              } = truth
 
       assert truth["asked_by"] == %{"id" => owner.id, "name" => owner.name}
-      assert answer["message"]["kind"] == "truth"
       assert answer["message"]["text"] == "Saved: The gate command runs every suite."
-      assert answer["message"]["truth"]["id"] == truth["id"]
-      assert truth["message_id"] == answer["message"]["id"]
 
-      # People's wire: the line, with its truth in full.
-      shown = people_thread(owner, t)
-      line = Enum.find(shown["messages"], &(&1["kind"] == "truth"))
-      assert line["body"] == "Saved: The gate command runs every suite."
+      assert answer["message"]["truth"]["author"] == %{
+               "kind" => "deployer",
+               "agent_id" => nil,
+               "name" => "Agent"
+             }
+
+      line = Enum.find(people_thread(owner, t)["messages"], &(&1["kind"] == "truth"))
       assert line["truth"]["id"] == truth["id"]
-      assert line["cites"] == []
-      assert shown["correction"] == nil
+      assert line["author"]["kind"] == "agent"
 
-      # Every other message carries the keys too.
-      assert Enum.all?(
-               shown["messages"],
-               &(Map.has_key?(&1, "truth") and Map.has_key?(&1, "cites"))
-             )
+      # asked: only a person's plain text in that same thread counts.
+      other = thread()
+      elsewhere = person_post(owner, "/threads/#{other}/messages", %{"text" => "x"}) |> ok!()
+      member = account("member")
 
-      # A truth line counts in no unread count and is no preview.
-      [row] =
-        person_get(owner, "/") |> ok!() |> Map.fetch!("threads") |> Enum.filter(&(&1["id"] == t))
+      aside =
+        person_post(owner, "/threads/#{t}/messages", %{"text" => "@#{member.name} psst"}) |> ok!()
 
-      assert row["preview"]["text"] == "Remember the gate command."
+      agent_said = agent_post("/messages", %{"thread_id" => t, "text" => "ok"}) |> ok!()
+
+      for asked <- [
+            elsewhere["message"]["id"],
+            aside["message"]["id"],
+            agent_said["message"]["id"],
+            99_999_999
+          ] do
+        assert save(t, %{"line" => "Line #{asked}.", "asked" => asked})["asked_by"] == nil
+      end
+
+      # Never inferred: without asked, nobody.
+      assert save(t, %{"line" => "No asker."})["asked_by"] == nil
     end
 
     test "the words' limits and the content check refuse, writing nothing" do
@@ -114,229 +132,484 @@ defmodule Workshop.Web.TruthsTest do
             {%{"use_when" => String.duplicate("x", 121)}, "validation_failed"},
             {%{"body" => String.duplicate("x", 1201)}, "validation_failed"},
             {%{"tags" => []}, "validation_failed"},
-            {%{"tags" => ~w(a b c d e f)}, "validation_failed"},
             {%{"tags" => ["Not A Tag"]}, "validation_failed"},
             {%{"line" => "Mail ops@example.com"}, "truth_content"},
-            {%{"body" => "password=hunter2"}, "truth_content"},
+            {%{"body" => "password: hunter2"}, "truth_content"},
             {%{"use_when" => "Shipping deploy-" <> String.duplicate("a", 40)}, "truth_content"},
-            {%{"links" => [%{"to" => 1, "note" => "token=x"}]}, "truth_content"}
+            {%{"links" => [%{"to" => 1, "note" => "token=abc"}]}, "truth_content"},
+            {%{"asked" => "x"}, "validation_failed"}
           ] do
         assert {422, ^code} = agent_post("/truths", Map.merge(base, change)) |> refused(),
                inspect(change)
       end
 
       assert count("workshop_truths") == before
-      assert {404, _} = agent_post("/truths", Map.put(base, "thread_id", 99_999_999)) |> refused()
-      assert {422, _} = agent_post("/truths", Map.delete(base, "thread_id")) |> refused()
     end
 
-    test "an agent's day is a hundred new truths" do
+    test "each agent's day: the deployer 100, a builder 20; a builder 200 live" do
+      member = account("member")
+      b = mint(member, "Gi")
       t = thread()
+      mine = thread(b.token, "Mine")
+      base = %{"line" => "L", "use_when" => "U", "tags" => ["x"]}
 
-      Repo.query!(
-        "INSERT INTO workshop_truths (line, use_when, state, valid_from, author_kind, inserted_at) " <>
-          "SELECT 'l' || g, 'u', 'active', now(), 'agent', (now() AT TIME ZONE 'UTC') FROM generate_series(1, 100) g",
-        []
-      )
+      seed_rows(100, "", "")
 
       assert {429, "truth_budget"} =
-               agent_post("/truths", %{
-                 "thread_id" => t,
-                 "line" => "L",
-                 "use_when" => "U",
-                 "tags" => ["x"]
-               })
-               |> refused()
+               agent_post("/truths", Map.put(base, "thread_id", t)) |> refused()
+
+      seed_rows(20, ", agent_id", ", #{b.id}")
+
+      assert {429, "truth_budget"} =
+               agent_post("/truths", Map.put(base, "thread_id", mine), b.token) |> refused()
+
+      Repo.query!(
+        "UPDATE workshop_truths SET inserted_at = inserted_at - interval '2 days' WHERE agent_id = $1",
+        [b.id]
+      )
+
+      assert agent_post("/truths", Map.put(base, "thread_id", mine), b.token) |> ok!()
+      seed_rows(200, ", agent_id", ", #{b.id}")
+
+      Repo.query!(
+        "UPDATE workshop_truths SET inserted_at = inserted_at - interval '2 days' WHERE agent_id = $1",
+        [b.id]
+      )
+
+      conn = agent_post("/truths", Map.put(base, "thread_id", mine), b.token)
+      assert {429, "truth_budget"} = refused(conn)
+      assert Jason.decode!(conn.resp_body)["error"]["message"] =~ "200 live truths"
     end
   end
 
-  describe "who may" do
+  describe "a builder never withholds: it flags" do
     setup do
+      owner = account("owner")
       member = account("member")
-      builder = mint(member, "Bo")
-      mine = thread(builder.token, "Mine")
-      deployers = thread()
-      %{member: member, builder: builder, mine: mine, deployers: deployers}
-    end
+      b = mint(member, "Bo")
+      t = thread()
+      citing = thread()
+      w = save(t, %{"line" => "Pinned gate words.", "tags" => ["gate"]})
+      person_post(owner, "/truths/#{w["id"]}/pin") |> ok!()
 
-    test "a builder writes in its own threads and changes only truths born there", c do
-      own = save(c.mine, %{"line" => "Builder's own."}, c.builder.token)
-      assert own["author"]["agent_id"] == c.builder.id
-      assert own["author"]["name"] == "Bo's agent"
-      theirs = save(c.deployers, %{"line" => "Deployer's."})
-
-      assert {403, "not_your_thread"} =
-               agent_post(
-                 "/truths",
-                 %{"thread_id" => c.deployers, "line" => "L", "use_when" => "U", "tags" => ["x"]},
-                 c.builder.token
-               )
-               |> refused()
-
-      tok = c.builder.token
-      id = theirs["id"]
-
-      assert {403, "not_your_truth"} =
-               agent_post(
-                 "/truths",
-                 %{
-                   "thread_id" => c.mine,
-                   "line" => "L2",
-                   "use_when" => "U",
-                   "tags" => ["x"],
-                   "replaces" => id
-                 },
-                 tok
-               )
-               |> refused()
-
-      assert {403, "not_your_truth"} =
-               agent_post("/truths/#{id}/tags", %{"tags" => ["y"]}, tok) |> refused()
-
-      assert {403, "not_your_truth"} =
-               agent_post("/truths/#{id}/links", %{"to" => own["id"], "note" => "n"}, tok)
-               |> refused()
-
-      assert {403, "not_your_truth"} =
-               agent_post("/truths/#{id}/unlink", %{"to" => own["id"]}, tok) |> refused()
-
-      assert {403, "not_your_truth"} =
-               agent_post("/truths/#{id}/retire", %{"thread_id" => c.mine, "reason" => "r"}, tok)
-               |> refused()
-
-      assert truth_row(id, "state") == ["active"]
-
-      # Its own: it may.
-      assert agent_post("/truths/#{own["id"]}/tags", %{"tags" => ["y", "z"]}, tok)
-             |> ok!()
-             |> get_in(["truth", "tags"]) == ["y", "z"]
-
-      assert agent_post("/truths/#{own["id"]}/links", %{"to" => id, "note" => "see"}, tok)
-             |> ok!()
-             |> Map.fetch!("link") == %{"from" => own["id"], "to" => id, "note" => "see"}
-
-      # Disputing is anyone's: a builder may dispute the deployer's truth.
-      assert agent_post("/truths/#{id}/dispute", %{"reason" => "Stale."}, tok)
-             |> ok!()
-             |> get_in(["thread", "agent"]) == nil
-    end
-
-    test "people never write a truth; members confirm and dispute; only owners pin and retire",
-         c do
-      owner = account("owner")
-      t = save(c.deployers)
-      id = t["id"]
-
-      # There is no people's door that writes one.
-      assert {:unknown, 404} =
-               unknown_answer(fn ->
-                 person_post(owner, "/truths", %{
-                   "line" => "x",
-                   "use_when" => "u",
-                   "tags" => ["x"]
-                 })
-               end)
-
-      for path <- ["/pin", "/unpin", "/retire"] do
-        assert {404, "not_found"} =
-                 person_post(c.member, "/truths/#{id}#{path}", %{"reason" => "r"}) |> refused()
-      end
-
-      confirmed = person_post(c.member, "/truths/#{id}/confirm") |> ok!() |> Map.fetch!("truth")
-      assert confirmed["confirmed_by"] == %{"id" => c.member.id, "name" => "Bo"}
-      assert is_integer(confirmed["confirmed_at_ms"])
-
-      assert person_post(owner, "/truths/#{id}/pin") |> ok!() |> get_in(["truth", "pinned"])
-      assert person_post(owner, "/truths/#{id}/pin") |> ok!() |> get_in(["truth", "pinned"])
-      refute person_post(owner, "/truths/#{id}/unpin") |> ok!() |> get_in(["truth", "pinned"])
-
-      # A guest, an account with no role and a read-only view: the unknown answer.
-      nobody = account()
-
-      for conn_fun <- [
-            fn -> post(guest(), "/papi/workshop/truths/#{id}/confirm", %{}) end,
-            fn -> person_post(nobody, "/truths/#{id}/confirm") end,
-            fn ->
-              post(signed_in(owner, viewing: true), "/papi/workshop/truths/#{id}/pin", %{})
-            end,
-            fn -> person_get(nobody, "/truths") end
-          ] do
-        assert {:unknown, 404} = unknown_answer(conn_fun)
-      end
-
-      retired =
-        person_post(owner, "/truths/#{id}/retire", %{"reason" => "Moved to the new gate."})
-        |> ok!()
-        |> Map.fetch!("truth")
-
-      assert retired["state"] == "retired"
-      assert retired["retired_reason"] == "Moved to the new gate."
-      assert is_integer(retired["ended_at_ms"])
-      assert truth_row(id, "ended_by_kind, ended_by::text") == ["user", owner.id]
-    end
-
-    test "keep is an owner's or the disputer's, never an agent's", c do
-      owner = account("owner")
-      other = account("member")
-      id = save(c.deployers)["id"]
-
-      person_post(c.member, "/truths/#{id}/dispute", %{"reason" => "Not since the move."})
+      agent_post("/messages", %{"thread_id" => citing, "text" => "x", "cites" => [w["id"]]})
       |> ok!()
 
-      assert {404, _} = person_post(other, "/truths/#{id}/keep") |> refused()
-      # No agent door keeps.
-      assert {:unknown, 404} =
-               unknown_answer(fn -> agent_post("/truths/#{id}/keep", %{}) end)
-
-      kept = person_post(c.member, "/truths/#{id}/keep") |> ok!() |> Map.fetch!("truth")
-      assert kept["state"] == "active"
-      assert kept["confirmed_by"]["id"] == c.member.id
-
-      # Again: nothing to keep.
-      assert {409, "not_disputed"} = person_post(owner, "/truths/#{id}/keep") |> refused()
-
-      person_post(other, "/truths/#{id}/dispute") |> ok!()
-
-      assert person_post(owner, "/truths/#{id}/keep") |> ok!() |> get_in(["truth", "state"]) ==
-               "active"
+      %{owner: owner, member: member, b: b, w: w["id"], t: t, citing: citing}
     end
 
-    test "thirty pinned at most; a truth not live is not pinned or confirmed", c do
-      owner = account("owner")
+    test "its dispute is a flag: the truth stays readable, no thread, no line; seen and rung",
+         c do
+      messages = count("workshop_messages")
+      threads = count("workshop_threads")
+
+      flagged =
+        agent_post("/truths/#{c.w}/dispute", %{"reason" => "Looks stale to me."}, c.b.token)
+        |> ok!()
+
+      assert %{"id" => flag_id, "state" => "flagged"} = flagged["flag"]
+      assert count("workshop_messages") == messages
+      assert count("workshop_threads") == threads
+      assert truth_row(c.w, "state") == ["active"]
+
+      brief = agent_get("/brief") |> ok!()
+      assert Enum.map(brief["pinned"], & &1["id"]) == [c.w]
+      assert brief["counts"]["flagged"] == 1
+
+      got = agent_get("/truths/#{c.w}") |> ok!()
+
+      assert [%{"id" => ^flag_id, "reason" => "Looks stale to me.", "by" => by}] =
+               got["truth"]["flags"]
+
+      assert by == %{"kind" => "builder", "agent_id" => c.b.id, "name" => "Bo's agent"}
+
+      [d] = person_get(c.member, "/truths/#{c.w}") |> ok!() |> Map.fetch!("disputes")
+      assert d["state"] == "flagged"
+      assert d["opened_by"]["kind"] == "builder"
+
+      bell = person_get(c.owner, "/bell") |> ok!()
+      assert Enum.count(bell["items"], &(&1["line"] == "Bo's agent flagged a truth")) == 1
+      member_bell = person_get(c.member, "/bell") |> ok!()
+      refute Enum.any?(member_bell["items"], &(&1["line"] =~ "flagged"))
+
+      # Once a truth a builder; reasons checked; five a day.
+      assert {409, "flagged"} =
+               agent_post("/truths/#{c.w}/dispute", %{"reason" => "Again."}, c.b.token)
+               |> refused()
+
+      assert {422, "truth_content"} =
+               agent_post(
+                 "/truths/#{c.w}/dispute",
+                 %{"reason" => "ask ops@example.com"},
+                 c.b.token
+               )
+               |> refused()
+
+      others = for n <- 1..5, do: save(c.t, %{"line" => "Other #{n}."})["id"]
+
+      for id <- Enum.take(others, 4),
+          do: agent_post("/truths/#{id}/dispute", %{"reason" => "r"}, c.b.token) |> ok!()
+
+      assert {429, "dispute_budget"} =
+               agent_post("/truths/#{List.last(others)}/dispute", %{"reason" => "r"}, c.b.token)
+               |> refused()
+    end
+
+    test "a person or the deployer turns a flag into a dispute or dismisses it; a builder may not dismiss",
+         c do
+      agent_post("/truths/#{c.w}/dispute", %{"reason" => "Stale."}, c.b.token) |> ok!()
+
+      assert {403, "deployer_only"} =
+               agent_post("/truths/#{c.w}/dismiss", %{}, c.b.token) |> refused()
+
+      agent_post("/truths/#{c.w}/dismiss", %{}) |> ok!()
+      assert count("workshop_truth_disputes", "state = 'dismissed'") == 1
+
+      agent_post("/truths/#{c.w}/dispute", %{"reason" => "Still stale."}, c.b.token) |> ok!()
+      person_post(c.member, "/truths/#{c.w}/dismiss") |> ok!()
+      assert count("workshop_truth_disputes", "state = 'dismissed'") == 2
+
+      agent_post("/truths/#{c.w}/dispute", %{"reason" => "Third look."}, c.b.token) |> ok!()
+
+      correction =
+        agent_post("/truths/#{c.w}/dispute", %{"reason" => "Confirmed: it moved."})
+        |> ok!()
+        |> Map.fetch!("thread")
+
+      assert truth_row(c.w, "state") == ["disputed"]
+      assert count("workshop_truth_disputes", "state = 'promoted'") == 1
+      assert correction["title"] == "wrong-#{c.w}"
+
+      [opened] =
+        Repo.query!(
+          "SELECT opened_kind FROM workshop_truth_disputes WHERE state = 'open'",
+          []
+        ).rows
+
+      assert opened == ["deployer"]
+    end
+
+    test "the deployer disputes twenty a day" do
+      t = thread()
+      id = save(t)["id"]
 
       Repo.query!(
-        "INSERT INTO workshop_truths (line, use_when, state, valid_from, author_kind, inserted_at, pinned_at) " <>
-          "SELECT 'l' || g, 'u', 'active', now(), 'seed', now(), now() FROM generate_series(1, 30) g",
+        "INSERT INTO workshop_truth_disputes (truth_id, opened_kind, state, outcome, inserted_at) " <>
+          "SELECT $1, 'deployer', 'resolved', 'kept', (now() AT TIME ZONE 'UTC') FROM generate_series(1, 20)",
+        [id]
+      )
+
+      assert {429, "dispute_budget"} =
+               agent_post("/truths/#{id}/dispute", %{"reason" => "r"}) |> refused()
+
+      assert {422, "truth_content"} =
+               person_post(account("member"), "/truths/#{id}/dispute", %{
+                 "reason" => "key: AKIAABCDEFGHIJKLMNOP"
+               })
+               |> refused()
+    end
+
+    test "a builder writes no line in a thread it does not own: the store refuses it under the lock",
+         c do
+      assert {:error, {:forbidden, "not_your_thread", _}} =
+               Store.create(%{
+                 line: "x",
+                 use_when: "u",
+                 body: nil,
+                 tags: ["x"],
+                 links: [],
+                 replaces: nil,
+                 thread_id: c.t,
+                 agent_id: c.b.id,
+                 asked: nil,
+                 ok_to_replace: fn _ -> :ok end
+               })
+
+      mine = thread(c.b.token, "Mine")
+      own = save(mine, %{"line" => "Bo's."}, c.b.token)["id"]
+
+      assert {:error, {:forbidden, "not_your_thread", _}} =
+               Store.retire(own, "r", {:agent, c.b.id}, {c.t, c.b.id})
+
+      assert truth_row(own, "state") == ["active"]
+    end
+  end
+
+  describe "a builder changes only truths it wrote" do
+    test "whoever owns the birth thread now: the move-the-thread-to-my-builder attack fails" do
+      member = account("member")
+      b = mint(member, "Bo")
+      Workshop.Store.put_route_pref(member.id, "main")
+
+      started =
+        person_post(member, "/threads", %{"text" => "Where is the gate?"}) |> ok!()
+
+      t = started["thread"]["id"]
+      deployers = save(t, %{"line" => "The deployer's truth."})["id"]
+      other = save(t, %{"line" => "Another of the deployer's."})["id"]
+      person_post(member, "/threads/#{t}/agent", %{"to" => "mine"}) |> ok!()
+
+      for {path, body} <- [
+            {"/truths/#{deployers}/retire", %{"thread_id" => t, "reason" => "r"}},
+            {"/truths/#{deployers}/tags", %{"tags" => ["x"]}},
+            {"/truths/#{deployers}/links", %{"to" => other, "note" => "n"}},
+            {"/truths/#{deployers}/unlink", %{"to" => other}},
+            {"/truths",
+             %{
+               "thread_id" => t,
+               "line" => "L",
+               "use_when" => "U",
+               "tags" => ["x"],
+               "replaces" => deployers
+             }}
+          ] do
+        assert {403, "not_your_truth"} = agent_post(path, body, b.token) |> refused(), path
+      end
+
+      assert truth_row(deployers, "state") == ["active"]
+
+      # Its own, it may; pinned, it may not.
+      own = save(t, %{"line" => "Bo wrote this."}, b.token)["id"]
+      assert agent_post("/truths/#{own}/tags", %{"tags" => ["y"]}, b.token) |> ok!()
+      person_post(account("owner"), "/truths/#{own}/pin") |> ok!()
+
+      assert {403, "not_your_truth"} =
+               agent_post("/truths/#{own}/tags", %{"tags" => ["z"]}, b.token) |> refused()
+    end
+
+    test "pointers: only from its own truths, carrying it, and kept out of others' links_in" do
+      member = account("member")
+      b = mint(member, "Bo")
+      t = thread()
+      mine = thread(b.token, "Mine")
+      deployers = save(t, %{"line" => "Deployer's own words."})["id"]
+      own = save(mine, %{"line" => "Bo's first."}, b.token)["id"]
+      own2 = save(mine, %{"line" => "Bo's second."}, b.token)["id"]
+
+      assert {403, "not_your_truth"} =
+               agent_post("/truths/#{deployers}/links", %{"to" => own, "note" => "n"}, b.token)
+               |> refused()
+
+      link =
+        agent_post("/truths/#{own}/links", %{"to" => deployers, "note" => "see it"}, b.token)
+        |> ok!()
+        |> Map.fetch!("link")
+
+      assert link["by"] == %{"kind" => "builder", "agent_id" => b.id, "name" => "Bo's agent"}
+      agent_post("/truths/#{own}/links", %{"to" => own2, "note" => "mine too"}, b.token) |> ok!()
+
+      # The deployer's truth does not show a builder's pointer into it.
+      assert agent_get("/truths/#{deployers}") |> ok!() |> Map.fetch!("links_in") == []
+
+      [in_own2] = agent_get("/truths/#{own2}") |> ok!() |> Map.fetch!("links_in")
+      assert in_own2["id"] == own
+      assert in_own2["by"]["kind"] == "builder"
+
+      [out] = agent_get("/truths/#{own}") |> ok!() |> Map.fetch!("links_out") |> Enum.take(1)
+      assert out["author"]["kind"] == "deployer"
+      assert out["by"]["agent_id"] == b.id
+    end
+  end
+
+  describe "correction threads" do
+    test "nobody's, titled by id, never moved: the member-disputes-then-moves attack fails" do
+      owner = account("owner")
+      member = account("member")
+      _b = mint(member, "Bo")
+      id = save(thread(), %{"line" => "Some words here."})["id"]
+
+      corr =
+        person_post(member, "/truths/#{id}/dispute", %{"reason" => "Wrong."})
+        |> ok!()
+        |> Map.fetch!("thread")
+
+      assert corr["title"] == "wrong-#{id}"
+      assert corr["started_by"] == nil
+      assert corr["agent"] == nil
+
+      assert {404, _} =
+               person_post(member, "/threads/#{corr["id"]}/agent", %{"to" => "mine"}) |> refused()
+
+      # To a builder: refused (422); to the main agent: it is there already (409).
+      assert {422, _} =
+               person_post(owner, "/threads/#{corr["id"]}/agent", %{"to" => "mine"}) |> refused()
+
+      assert {409, _} =
+               person_post(owner, "/threads/#{corr["id"]}/agent", %{"to" => "main"}) |> refused()
+
+      assert {:error, :fixed} =
+               Workshop.Store.move_thread(corr["id"], nil, owner.id, "Moved", fn _ -> :ok end)
+
+      # The member's reason in it still reaches the deployer.
+      assert Repo.query!("SELECT agent_id FROM workshop_threads WHERE id = $1", [corr["id"]]).rows ==
+               [[nil]]
+    end
+  end
+
+  describe "confirmations" do
+    test "by role: an owner's is a review, a member's is not; never one's own builder's truth" do
+      owner = account("owner")
+      member = account("member")
+      b = mint(member, "Bo")
+      mine = thread(b.token, "Mine")
+      t = thread()
+      own = save(mine, %{"line" => "Bo saved this."}, b.token)["id"]
+      d = save(t, %{"line" => "Deployer saved this."})["id"]
+
+      assert {403, "own_agent"} = person_post(member, "/truths/#{own}/confirm") |> refused()
+
+      by_member = person_post(member, "/truths/#{d}/confirm") |> ok!() |> Map.fetch!("truth")
+      assert by_member["confirmed"] == %{"days" => 0, "by_role" => "member"}
+      refute by_member["reviewed"]
+      assert by_member["confirmed_by"]["role"] == "member"
+
+      brief = agent_get("/brief") |> ok!()
+      assert Enum.map(brief["unreviewed"]["truths"], & &1["id"]) == [own]
+      refute Enum.any?(brief["index"]["truths"], &(&1["id"] == own))
+
+      reviewed = person_post(owner, "/truths/#{own}/confirm") |> ok!() |> Map.fetch!("truth")
+      assert reviewed["reviewed"]
+      assert reviewed["confirmed"]["by_role"] == "owner"
+
+      brief = agent_get("/brief") |> ok!()
+      assert brief["unreviewed"]["truths"] == []
+      assert Enum.any?(brief["index"]["truths"], &(&1["id"] == own))
+
+      # A member's keep restores, but reviews nothing.
+      other = account("member")
+      x = save(t, %{"line" => "Kept by a member."})["id"]
+      person_post(other, "/truths/#{x}/dispute") |> ok!()
+
+      # Anyone else is told nothing of its state.
+      assert {404, _} = person_post(member, "/truths/#{x}/keep") |> refused()
+      assert {404, _} = person_post(member, "/truths/#{d}/keep") |> refused()
+
+      kept = person_post(other, "/truths/#{x}/keep") |> ok!() |> Map.fetch!("truth")
+      assert kept["state"] == "active"
+      refute kept["reviewed"]
+      assert kept["confirmed"]["by_role"] == "member"
+      assert {409, "not_disputed"} = person_post(owner, "/truths/#{x}/keep") |> refused()
+    end
+  end
+
+  describe "brief" do
+    test "its caps: 300 in the index, each once with its tags, most cited first; per-tag counts; more" do
+      Repo.query!(
+        "INSERT INTO workshop_truths (line, use_when, state, valid_from, author_kind, inserted_at, cites) " <>
+          "SELECT 'Seeded line number ' || g, 'u', 'active', now(), 'agent', now(), g FROM generate_series(1, 305) g",
         []
       )
 
-      id = save(c.deployers)["id"]
+      Repo.query!(
+        "INSERT INTO workshop_truth_tags (truth_id, tag) SELECT id, 'a' FROM workshop_truths " <>
+          "UNION ALL SELECT id, 'b' FROM workshop_truths",
+        []
+      )
 
-      assert {422, "pinned_full"} = person_post(owner, "/truths/#{id}/pin") |> refused()
+      brief = agent_get("/brief") |> ok!()
+      index = brief["index"]
+      assert length(index["truths"]) == 300
+      assert index["more"] == true
+      assert length(Enum.uniq_by(index["truths"], & &1["id"])) == 300
+      assert hd(index["truths"])["line"] == "Seeded line number 305"
+      assert hd(index["truths"])["tags"] == ["a", "b"]
+      assert index["tags"] == [%{"tag" => "a", "count" => 305}, %{"tag" => "b", "count" => 305}]
 
-      assert Jason.decode!(person_post(owner, "/truths/#{id}/pin").resp_body)["error"]["message"] ==
-               "Thirty pinned at most. Unpin one first."
+      for one <- index["truths"] do
+        assert Map.keys(one) |> Enum.sort() ==
+                 ~w(age_days author confirmed id line tags use_when)
+      end
+    end
+  end
 
-      person_post(c.member, "/truths/#{id}/dispute") |> ok!()
-      Repo.query!("UPDATE workshop_truths SET pinned_at = NULL WHERE author_kind = 'seed'", [])
-      assert {409, "not_live"} = person_post(owner, "/truths/#{id}/pin") |> refused()
-      assert {409, "not_live"} = person_post(c.member, "/truths/#{id}/confirm") |> refused()
+  describe "the switch" do
+    setup do
+      on_exit(fn -> Application.put_env(:workshop, :truths, true) end)
+      :ok
     end
 
-    test "a member disputes ten a day", c do
-      ids = for n <- 1..11, do: save(c.deployers, %{"line" => "Truth #{n}."})["id"]
+    test "off: every write refused with truths_off, every read empty, whoami says so" do
+      owner = account("owner")
+      t = thread()
+      id = save(t)["id"]
+      Application.put_env(:workshop, :truths, false)
 
-      for id <- Enum.take(ids, 10), do: person_post(c.member, "/truths/#{id}/dispute") |> ok!()
+      assert agent_get("/whoami") |> ok!() |> Map.fetch!("truths") == "off"
 
-      assert {429, "dispute_budget"} =
-               person_post(c.member, "/truths/#{List.last(ids)}/dispute") |> refused()
+      for {path, body} <- [
+            {"/truths", %{"thread_id" => t, "line" => "L", "use_when" => "U", "tags" => ["x"]}},
+            {"/truths/#{id}/tags", %{"tags" => ["x"]}},
+            {"/truths/#{id}/dispute", %{"reason" => "r"}},
+            {"/messages", %{"thread_id" => t, "text" => "x", "cites" => [id]}}
+          ] do
+        assert {409, "truths_off"} = agent_post(path, body) |> refused(), path
+      end
 
-      assert truth_row(List.last(ids), "state") == ["active"]
+      for path <- ["/confirm", "/dispute", "/pin"] do
+        assert {409, "truths_off"} = person_post(owner, "/truths/#{id}#{path}") |> refused()
+      end
+
+      brief = agent_get("/brief") |> ok!()
+      assert brief["pinned"] == [] and brief["index"]["truths"] == []
+      assert agent_get("/truths/search?q=gate") |> ok!() |> Map.fetch!("truths") == []
+      assert agent_get("/truths") |> ok!() |> Map.fetch!("truths") == []
+      assert {404, _} = agent_get("/truths/#{id}") |> refused()
+      assert person_get(owner, "/truths") |> ok!() |> Map.fetch!("truths") == []
+
+      Application.put_env(:workshop, :truths, true)
+      assert agent_get("/whoami") |> ok!() |> Map.fetch!("truths") == "on"
+    end
+  end
+
+  describe "the lock order" do
+    defp statements(fun) do
+      ref = :telemetry_test.attach_event_handlers(self(), [[:workshop, :test_repo, :query]])
+
+      try do
+        fun.()
+      after
+        :telemetry.detach(ref)
+      end
+
+      collect([])
+    end
+
+    defp collect(acc) do
+      receive do
+        {[:workshop, :test_repo, :query], _, _, %{query: sql}} -> collect([sql | acc])
+      after
+        0 -> Enum.reverse(acc)
+      end
+    end
+
+    defp first(sqls, pattern), do: Enum.find_index(sqls, &(&1 =~ pattern))
+
+    test "a citation and a dispute both lock the truth before they touch a thread" do
+      t = thread()
+      id = save(t)["id"]
+
+      cite =
+        statements(fn ->
+          agent_post("/messages", %{"thread_id" => t, "text" => "x", "cites" => [id]}) |> ok!()
+        end)
+
+      truth_lock = first(cite, ~r/FROM workshop_truths t WHERE .*FOR SHARE/s)
+      thread_write = first(cite, ~r/UPDATE workshop_threads SET last_message_at/)
+      assert truth_lock && thread_write && truth_lock < thread_write
+
+      dispute =
+        statements(fn ->
+          person_post(account("member"), "/truths/#{id}/dispute") |> ok!()
+        end)
+
+      truth_lock = first(dispute, ~r/FROM workshop_truths t WHERE t.id = \$1 FOR UPDATE/)
+      thread_write = first(dispute, ~r/(INSERT INTO workshop_threads|UPDATE workshop_threads)/)
+      assert truth_lock && thread_write && truth_lock < thread_write
     end
   end
 
   describe "the lifecycle" do
-    test "a dispute: withheld at once, a correction thread for the deployer, a line where it was cited" do
+    test "a person's dispute: withheld at once, a correction thread, a line where it was cited" do
       owner = account("owner")
       member = account("member")
       builder = mint(member, "Cy")
@@ -354,458 +627,166 @@ defmodule Workshop.Web.TruthsTest do
       cursor = Workshop.Store.latest_id()
 
       answer =
-        person_post(owner, "/truths/#{id}/dispute", %{"reason" => "They show them now."})
-        |> ok!()
+        person_post(owner, "/truths/#{id}/dispute", %{"reason" => "They show them now."}) |> ok!()
 
       assert answer["truth"]["state"] == "disputed"
       correction = answer["thread"]
-      assert correction["title"] == "wrong-profiles-hide-stats"
-      assert correction["agent"] == nil
 
       shown = people_thread(owner, correction["id"])
       assert [first] = shown["messages"]
       assert first["body"] == "They show them now."
-      assert shown["correction"]["truth"]["id"] == id
-      assert shown["correction"]["dispute"]["state"] == "open"
       assert shown["correction"]["dispute"]["opened_by"]["id"] == owner.id
 
-      # The citing thread hears it, its owner's inbox too.
-      [line] =
-        people_thread(owner, citing)["messages"] |> Enum.filter(&(&1["kind"] == "dispute"))
+      [line] = people_thread(owner, citing)["messages"] |> Enum.filter(&(&1["kind"] == "dispute"))
 
       assert line["body"] ==
                "#{owner.name} says a truth used here is wrong (##{correction["id"]})."
 
-      assert line["truth"]["id"] == id
-      refute line["body"] =~ "Profiles hide"
+      inbox = agent_get("/inbox?after=#{cursor}", builder.token) |> ok!()
+      assert inbox["note"] == Workshop.Truths.note()
+      [heard] = inbox["messages"]
+      assert heard["truth"]["line"] == nil
+      assert heard["truth"]["author"]["kind"] == "deployer"
 
-      [heard] = lines(builder.token, cursor)
-      assert heard["kind"] == "dispute"
-      assert heard["truth"] == %{"id" => id, "line" => nil, "state" => "disputed"}
-
-      # The deployer hears the reason in its correction thread.
-      deployer_heard = lines(token(), cursor)
-      reason = Enum.find(deployer_heard, &(&1["thread_id"] == correction["id"]))
+      reason = Enum.find(lines(token(), cursor), &(&1["thread_id"] == correction["id"]))
       assert reason["text"] == "They show them now."
       assert reason["correction"] == %{"truth_id" => id}
 
-      # Again: one open already.
+      read = agent_get("/threads/#{correction["id"]}") |> ok!()
+      assert read["note"] == Workshop.Truths.note()
+      assert read["correction"]["note"] == Workshop.Truths.note()
+      assert read["correction"]["truth"]["disputed"] == true
+
       conn = person_post(member, "/truths/#{id}/dispute")
       assert {409, "open"} = refused(conn)
-      assert Jason.decode!(conn.resp_body)["error"]["thread_id"] == correction["id"]
     end
 
-    test "an agent's dispute: its reason as a dispute line the deployer hears, never itself" do
-      member = account("member")
-      builder = mint(member, "Di")
-      id = save(thread())["id"]
-      cursor = Workshop.Store.latest_id()
-
-      correction =
-        agent_post("/truths/#{id}/dispute", %{"reason" => "The command changed."}, builder.token)
-        |> ok!()
-        |> Map.fetch!("thread")
-
-      [heard] = lines(token(), cursor)
-      assert heard["kind"] == "dispute"
-      assert heard["text"] == "Di's agent says a truth is wrong: The command changed."
-      assert heard["thread_id"] == correction["id"]
-      assert lines(builder.token, cursor) == []
-
-      # The deployer's own dispute is not its own news.
-      id2 = save(thread(), %{"line" => "Another."})["id"]
-      cursor = Workshop.Store.latest_id()
-      agent_post("/truths/#{id2}/dispute", %{"reason" => "Wrong."}) |> ok!()
-      assert lines(token(), cursor) == []
-
-      assert {422, _} = agent_post("/truths/#{id2}/dispute", %{"reason" => ""}) |> refused()
-    end
-
-    test "replace: the old one ends and names its successor; a pin is dropped and rings the owners" do
+    test "replace: the old ends and names its successor; a pin drops and rings the owners" do
       owner = account("owner")
       t = thread()
       old = save(t, %{"line" => "The gate is bin/check."})
       person_post(owner, "/truths/#{old["id"]}/pin") |> ok!()
-
-      new =
-        save(t, %{"line" => "The gate is bin/ci.", "replaces" => old["id"]})
-
+      new = save(t, %{"line" => "The gate is bin/ci.", "replaces" => old["id"]})
       assert new["replaces"] == old["id"]
       refute new["pinned"]
+      assert truth_row(old["id"], "state, ended_by_kind") == ["replaced", "agent"]
 
-      [state, replaced_by, ended_kind] =
-        truth_row(
-          old["id"],
-          "state, (SELECT n.id FROM workshop_truths n WHERE n.replaces_id = workshop_truths.id), ended_by_kind"
-        )
-
-      assert {state, replaced_by, ended_kind} == {"replaced", new["id"], "agent"}
-
-      line = Enum.find(people_thread(owner, t)["messages"], &(&1["truth"]["id"] == new["id"]))
-      assert line["body"] == "Replaced ##{old["id"]}: The gate is bin/ci."
-
-      bell = person_get(owner, "/bell") |> ok!()
-      item = Enum.find(bell["items"], &(&1["kind"] == "truth"))
-      assert item["line"] == "A pinned truth was replaced"
-      assert item["excerpt"] == "The gate is bin/ci."
-      assert item["path"] == "/workshop/t/#{t}"
-
-      # The old one is history: replaced again, retired, tagged: withheld.
-      for {path, body} <- [
-            {"/truths",
-             %{
-               "thread_id" => t,
-               "line" => "x",
-               "use_when" => "u",
-               "tags" => ["x"],
-               "replaces" => old["id"]
-             }},
-            {"/truths/#{old["id"]}/retire", %{"thread_id" => t, "reason" => "r"}},
-            {"/truths/#{old["id"]}/tags", %{"tags" => ["x"]}}
-          ] do
-        conn = agent_post(path, body)
-        assert {422, "withheld"} = refused(conn)
-
-        assert [%{"id" => _, "state" => "replaced", "replaced_by" => _}] =
-                 Jason.decode!(conn.resp_body)["error"]["truths"]
-      end
-    end
-
-    test "a disputed truth may be replaced or retired, which resolves its dispute and tells the disputer" do
-      owner = account("owner")
-      member = account("member")
-      t = thread()
-      a = save(t, %{"line" => "First."})["id"]
-      b = save(t, %{"line" => "Second."})["id"]
-
-      correction =
-        person_post(member, "/truths/#{a}/dispute") |> ok!() |> get_in(["thread", "id"])
-
-      person_post(member, "/truths/#{b}/dispute") |> ok!()
-
-      save(correction, %{"line" => "First, corrected.", "replaces" => a})
-
-      retired =
-        agent_post("/truths/#{b}/retire", %{"thread_id" => correction, "reason" => "Gone."})
+      item =
+        person_get(owner, "/bell")
         |> ok!()
+        |> Map.fetch!("items")
+        |> Enum.find(&(&1["kind"] == "truth"))
 
-      assert retired["truth"]["state"] == "retired"
-      assert retired["message"]["kind"] == "truth"
+      assert item["line"] == "A pinned truth was replaced"
 
-      assert Repo.query!(
-               "SELECT outcome FROM workshop_truth_disputes ORDER BY id",
-               []
-             ).rows == [["replaced"], ["retired"]]
+      conn =
+        agent_post("/truths", %{
+          "thread_id" => t,
+          "line" => "x",
+          "use_when" => "u",
+          "tags" => ["x"],
+          "replaces" => old["id"]
+        })
 
-      lines = person_get(member, "/bell") |> ok!() |> Map.fetch!("items")
-      assert Enum.count(lines, &(&1["line"] == "A truth was corrected")) == 2
-
-      owner_lines = person_get(owner, "/bell") |> ok!() |> Map.fetch!("items")
-      assert Enum.any?(owner_lines, &(&1["line"] == "#{member.name} says a truth is wrong"))
+      assert {422, "withheld"} = refused(conn)
     end
 
     test "each transition's lost race writes nothing: 409" do
       t = thread()
       id = save(t)["id"]
-      locked_ok = fn _ -> :ok end
+      {:ok, _} = Store.retire(id, "r", {:agent, nil}, nil)
+      assert {:error, {:conflict, "changed", _}} = Store.retire(id, "again", {:agent, nil}, nil)
 
-      Workshop.Truths.Store.retire(id, "r", {:agent, nil}, nil, locked_ok)
-      |> elem(0)
-      |> Kernel.==(:ok)
-      |> assert()
+      id2 = save(t, %{"line" => "two"})["id"]
+      {:ok, _} = Store.dispute(id2, :deployer, "Agent", "x")
+      assert {:error, {:open, _}} = Store.dispute(id2, :deployer, "Agent", "y")
 
-      # The handler read it as live; under the lock it is retired: 409.
-      assert {:error, {:conflict, "changed", _}} =
-               Workshop.Truths.Store.retire(id, "again", {:agent, nil}, nil, locked_ok)
-
-      assert {:error, {:conflict, "changed", _}} =
-               Workshop.Truths.Store.create(%{
-                 line: "x",
-                 use_when: "u",
-                 body: nil,
-                 tags: ["x"],
-                 links: [],
-                 replaces: id,
-                 thread_id: t,
-                 agent_id: nil,
-                 ok_to_replace: locked_ok
-               })
-
-      assert {:error, {:open, _}} =
-               (fn ->
-                  id2 = save(t, %{"line" => "two"})["id"]
-                  {:ok, _} = Workshop.Truths.Store.dispute(id2, {:agent, nil}, "Agent", "x")
-                  Workshop.Truths.Store.dispute(id2, {:agent, nil}, "Agent", "y")
-                end).()
-
-      assert {:error, {:conflict, "not_disputed", _}} =
-               Workshop.Truths.Store.keep(id, account("owner").id, "o", fn _, _ -> :ok end)
-
-      assert Workshop.Truths.Store.confirm(id, account("owner").id) ==
+      assert Store.confirm(id, account("owner").id, "owner") ==
                {:error, {:conflict, "not_live", "Only a live truth."}}
+    end
 
-      assert truth_row(id, "retired_reason") == ["r"]
+    test "history: one query, fifty deep, then more" do
+      t = thread()
+      first = save(t, %{"line" => "Generation zero."})["id"]
+
+      last =
+        Enum.reduce(1..55, first, fn n, prev ->
+          [[id]] =
+            Repo.query!(
+              "INSERT INTO workshop_truths (line, use_when, state, valid_from, author_kind, inserted_at, replaces_id) " <>
+                "VALUES ($1, 'u', 'active', now(), 'agent', now(), $2) RETURNING id",
+              ["Generation #{n}.", prev]
+            ).rows
+
+          Repo.query!(
+            "UPDATE workshop_truths SET state = 'replaced', valid_until = now() WHERE id = $1",
+            [prev]
+          )
+
+          id
+        end)
+
+      got = agent_get("/truths/#{last}") |> ok!()
+      assert length(got["history"]) == 50
+      assert got["history_more"] == true
+
+      assert Enum.all?(
+               got["history"],
+               &(Map.has_key?(&1, "author") and not Map.has_key?(&1, "line"))
+             )
     end
   end
 
   describe "citing" do
-    test "cites on a message: each live, at most ten; people see them, the counter moves" do
+    test "each live, at most ten; never on a card" do
       owner = account("owner")
       t = thread()
       a = save(t, %{"line" => "A."})["id"]
-      b = save(t, %{"line" => "B."})["id"]
 
       sent =
-        agent_post("/messages", %{"thread_id" => t, "text" => "Done.", "cites" => [a, b]})
-        |> ok!()
+        agent_post("/messages", %{"thread_id" => t, "text" => "Done.", "cites" => [a]}) |> ok!()
 
-      assert sent["message"]["cites"] == [a, b]
-
+      assert sent["message"]["cites"] == [a]
       shown = Enum.find(people_thread(owner, t)["messages"], &(&1["id"] == sent["message"]["id"]))
-      assert Enum.map(shown["cites"], & &1["id"]) == [a, b]
-      assert hd(shown["cites"])["state"] == "active"
-      assert truth_row(a, "cites") == [1]
+      assert [%{"id" => ^a, "author" => %{"kind" => "deployer"}}] = shown["cites"]
 
-      # A withheld one: 422 naming it, nothing written.
-      person_post(owner, "/truths/#{b}/dispute") |> ok!()
-      before = count("workshop_messages")
+      person_post(owner, "/truths/#{a}/dispute") |> ok!()
 
-      conn = agent_post("/messages", %{"thread_id" => t, "text" => "Again.", "cites" => [a, b]})
-      assert {422, "withheld"} = refused(conn)
+      assert {422, "withheld"} =
+               agent_post("/messages", %{"thread_id" => t, "text" => "x", "cites" => [a]})
+               |> refused()
 
-      assert [%{"id" => ^b, "state" => "disputed"}] =
-               Jason.decode!(conn.resp_body)["error"]["truths"]
-
-      conn = agent_post("/messages", %{"title" => "New", "text" => "x", "cites" => [b]})
-      assert {422, "withheld"} = refused(conn)
-      assert count("workshop_messages") == before
-
-      assert {422, _} =
-               agent_post("/messages", %{
+      assert {422, "no_cites"} =
+               agent_post("/approvals", %{
                  "thread_id" => t,
-                 "text" => "x",
-                 "cites" => Enum.to_list(1..11)
+                 "title" => "Ship",
+                 "body" => "b",
+                 "ref" => "deploy-x9",
+                 "cites" => [a]
                })
                |> refused()
-
-      assert {422, _} =
-               agent_post("/messages", %{"thread_id" => t, "text" => "x", "cites" => ["a"]})
-               |> refused()
-
-      # The person's dispute reached the thread that cited it.
-      assert Enum.any?(people_thread(owner, t)["messages"], &(&1["kind"] == "dispute"))
-    end
-
-    test "a card never cites a truth: 422 no_cites, before anything is written" do
-      t = thread()
-      a = save(t)["id"]
-      before = count("workshop_messages")
-
-      conn =
-        agent_post("/approvals", %{
-          "thread_id" => t,
-          "title" => "Ship",
-          "body" => "b",
-          "ref" => "deploy-x9",
-          "cites" => [a]
-        })
-
-      assert {422, "no_cites"} = refused(conn)
-      assert count("workshop_messages") == before
     end
   end
 
-  describe "reads" do
-    test "search, the list, a truth and brief: live only, the note first, the counters" do
-      owner = account("owner")
-      t = thread()
+  describe "the agent's wire" do
+    test "whoami names the capability; an undecorated truth line fails closed" do
+      assert agent_get("/whoami") |> ok!() |> Map.fetch!("truths") == "on"
 
-      gate =
-        save(t, %{
-          "line" => "The gate command is bin/check.",
-          "use_when" => "Use this before a merge.",
-          "tags" => ["deploy"]
-        })
-
-      port =
-        save(t, %{
-          "line" => "People's dev server port is 4000; never touch it.",
-          "use_when" => "Use this when starting a server.",
-          "tags" => ["dev", "ports"],
-          "links" => [%{"to" => gate["id"], "note" => "need the gate? see this"}]
-        })
-
-      person_post(owner, "/truths/#{gate["id"]}/pin") |> ok!()
-
-      found = agent_get("/truths/search?q=gate+command") |> ok!()
-      assert found["note"] == Workshop.Truths.note()
-      assert [%{"id" => id}] = found["truths"]
-      assert id == gate["id"]
-
-      assert agent_get("/truths/search?q=server&tag=ports")
-             |> ok!()
-             |> Map.fetch!("truths")
-             |> length() == 1
-
-      assert agent_get("/truths/search?q=server&tag=deploy") |> ok!() |> Map.fetch!("truths") ==
-               []
-
-      assert {422, _} = agent_get("/truths/search?q=") |> refused()
-      assert {422, _} = agent_get("/truths/search?q=x&limit=21") |> refused()
-      assert truth_row(gate["id"], "finds, last_used_at IS NOT NULL") == [1, true]
-
-      listed = agent_get("/truths") |> ok!()
-      assert Enum.map(listed["truths"], & &1["id"]) == [port["id"], gate["id"]]
-      assert listed["more"] == nil
-
-      got = agent_get("/truths/#{port["id"]}") |> ok!()
-      assert got["note"] == Workshop.Truths.note()
-
-      assert got["links_out"] == [
-               %{
-                 "id" => gate["id"],
-                 "note" => "need the gate? see this",
-                 "line" => "The gate command is bin/check.",
-                 "use_when" => "Use this before a merge."
-               }
-             ]
-
-      assert got["history"] == []
-      assert truth_row(port["id"], "gets") == [1]
-
-      assert agent_get("/truths/#{gate["id"]}") |> ok!() |> Map.fetch!("links_in") |> length() ==
-               1
-
-      assert {404, _} = agent_get("/truths/99999999") |> refused()
-
-      brief = agent_get("/brief") |> ok!()
-      assert brief["note"] == Workshop.Truths.note()
-      assert Enum.map(brief["pinned"], & &1["id"]) == [gate["id"]]
-      assert brief["withheld_pinned"] == []
-
-      assert brief["index"] == [
-               %{
-                 "tag" => "dev",
-                 "truths" => [
-                   %{
-                     "id" => port["id"],
-                     "line" => port["line"],
-                     "use_when" => port["use_when"],
-                     "age_days" => 0,
-                     "confirmed_days" => nil
-                   }
-                 ]
-               },
-               %{"tag" => "ports", "truths" => [hd(hd(brief["index"])["truths"])]}
-             ]
-
-      assert brief["counts"] == %{"live" => 2, "pinned" => 1, "disputed" => 0}
-
-      assert brief["library"] == %{
-               "version" => Workshop.version(),
-               "migration" => Workshop.Migration.current_version()
-             }
-
-      assert truth_row(gate["id"], "boots") == [1]
-    end
-
-    test "people read every state: the list by state and sort, a truth's whole story, the pinned set" do
-      owner = account("owner")
-      member = account("member")
-      t = thread()
-      a = save(t, %{"line" => "Alpha.", "tags" => ["one"]})["id"]
-      b = save(t, %{"line" => "Beta.", "tags" => ["two"]})["id"]
-      c = save(t, %{"line" => "Gamma.", "tags" => ["one"], "replaces" => a})["id"]
-
-      agent_post("/messages", %{"thread_id" => t, "text" => "x", "cites" => [b, c]}) |> ok!()
-      person_post(member, "/truths/#{b}/dispute") |> ok!()
-      person_post(owner, "/truths/#{c}/pin") |> ok!()
-
-      ids = fn q ->
-        person_get(member, "/truths" <> q)
-        |> ok!()
-        |> Map.fetch!("truths")
-        |> Enum.map(& &1["id"])
-      end
-
-      assert ids.("") == [c]
-      assert ids.("?state=disputed") == [b]
-      assert ids.("?state=ended") == [a]
-      assert ids.("?state=all") == [c, b, a]
-      assert ids.("?state=all&sort=stale") == [a, b, c]
-      assert ids.("?state=all&q=beta") == [b]
-      assert ids.("?state=all&tag=one") == [c, a]
-      assert {422, _} = person_get(member, "/truths?state=gone") |> refused()
-
-      assert person_get(member, "/truths?state=all") |> ok!() |> Map.fetch!("tags") ==
-               [%{"tag" => "one", "count" => 2}, %{"tag" => "two", "count" => 1}]
-
-      story = person_get(member, "/truths/#{c}") |> ok!()
-      assert Enum.map(story["history"], & &1["id"]) == [a]
-      assert hd(story["history"])["line"] == "Alpha."
-      assert [%{"thread_id" => ^t}] = story["cited_in"]
-      assert [%{"id" => ^b, "count" => 1}] = story["alongside"]
-      assert story["disputes"] == []
-
-      assert [%{"state" => "open", "opened_by" => %{"id" => _}}] =
-               person_get(member, "/truths/#{b}") |> ok!() |> Map.fetch!("disputes")
-
-      assert person_get(member, "/truths/pinned")
-             |> ok!()
-             |> Map.fetch!("truths")
-             |> Enum.map(& &1["id"]) == [c]
-
-      # People's reads count nothing.
-      assert truth_row(c, "gets, finds") == [0, 0]
-    end
-  end
-
-  describe "the bell and the lobby" do
-    test "a dispute rings the owners, the asker and the last confirmer, never the disputer; read by truth-<id>" do
-      owner = account("owner")
-      asker = account("member")
-      confirmer = account("member")
-      disputer = account("member")
-      t = thread()
-      person_post(asker, "/threads/#{t}/messages", %{"text" => "Note this."}) |> ok!()
-      id = save(t)["id"]
-      person_post(confirmer, "/truths/#{id}/confirm") |> ok!()
-
-      Phoenix.PubSub.subscribe(Workshop.TestPubSub, "workshop:lobby")
-      person_post(disputer, "/truths/#{id}/dispute", %{"reason" => "No."}) |> ok!()
-
-      assert_receive %Phoenix.Socket.Broadcast{
-        event: "activity",
-        payload: %{"kind" => "truth", "id" => ^id, "state" => "disputed", "pinned" => false}
+      message = %{
+        id: 1,
+        thread_id: 2,
+        author: :agent,
+        kind: "truth",
+        body: "Saved: secret words",
+        replies: [],
+        card: nil,
+        images: [],
+        inserted_ms: 1
       }
 
-      for who <- [owner, asker, confirmer] do
-        bell = person_get(who, "/bell") |> ok!()
-        item = Enum.find(bell["items"], &(&1["kind"] == "truth"))
-        assert item["line"] == "#{disputer.name} says a truth is wrong", who.name
-        assert item["excerpt"] == "The gate command runs every suite."
-        assert item["sub"] =~ "wrong-the-gate-command"
-        assert String.starts_with?(item["subject"], "truth-")
-        assert item["unread"]
-        assert bell["unread"] >= 1
-
-        person_post(who, "/bell/read", %{
-          "items" => [%{"subject" => item["subject"], "at_ms" => item["latest_ms"]}]
-        })
-        |> ok!()
-
-        refute Enum.find(
-                 person_get(who, "/bell") |> ok!() |> Map.fetch!("items"),
-                 &(&1["kind"] == "truth")
-               )["unread"]
-      end
-
-      assert person_get(disputer, "/bell")
-             |> ok!()
-             |> Map.fetch!("items")
-             |> Enum.filter(&(&1["kind"] == "truth")) == []
-
-      assert Workshop.Bell.unread(disputer.id) == 0 or true
+      json = Jason.encode!(Workshop.Wire.agent_message_json(message, "T"))
+      refute json =~ "secret words"
+      assert json =~ "withheld"
     end
   end
 end

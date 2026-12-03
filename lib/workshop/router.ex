@@ -137,6 +137,9 @@ defmodule Workshop.Router do
 
         post "/truths/:id/dispute", Workshop.Web.TruthsController, :dispute,
           private: %{workshop_agent_kinds: :both}
+
+        post "/truths/:id/dismiss", Workshop.Web.TruthsController, :dismiss,
+          private: %{workshop_agent_kinds: :deployer}
       end
 
       scope @workshop_path, alias: false do
@@ -179,6 +182,7 @@ defmodule Workshop.Router do
         get "/truths/:id", Workshop.Web.TruthsController, :people_get
         post "/truths/:id/confirm", Workshop.Web.TruthsController, :confirm
         post "/truths/:id/dispute", Workshop.Web.TruthsController, :people_dispute
+        post "/truths/:id/dismiss", Workshop.Web.TruthsController, :people_dismiss
         post "/truths/:id/keep", Workshop.Web.TruthsController, :keep
         post "/truths/:id/pin", Workshop.Web.TruthsController, :pin
         post "/truths/:id/unpin", Workshop.Web.TruthsController, :unpin

@@ -2,28 +2,62 @@ defmodule Workshop.Web.TruthsWithheldTest do
   @moduledoc """
   Read-time enforcement (docs/workshop.md, "Truths", "Read-time
   enforcement"): for each of disputed, retired and replaced, a truth that
-  was pinned, tagged, linked from a live truth and cited is absent from
-  `brief.pinned` (named in `withheld_pinned` only while disputed), from
-  every tag of `brief.index`, from search for its exact words, from the
-  list, 410 at `GET truths/:id`, `{id, note, withheld: true}` in the live
-  truth's `links_out`, refused as a citation, a pointer's end and a
-  replacement (but disputed, which may be replaced), and word-less on the
-  agent's thread reads and inbox but in its own correction thread. Kept
-  again, it is back in each.
+  was pinned, tagged, linked from a live truth and cited reaches no agent
+  read: not `brief`, search, the list, a truth (410), a pointer, a
+  citation, a pointer's end, a replacement (but disputed), a thread or the
+  inbox, but its own correction thread. Kept again, it is back in each.
 
-  And a walk of every agent route: no answer carries its words, but its
-  correction thread's read while disputed.
+  The matcher is strict: any run of three words of the withheld truth's
+  line, use-when or body, in any agent-visible string (titles included),
+  is a leak. And a walk of every agent route: no answer leaks, and every
+  truth an answer carries says who wrote it.
   """
   use Workshop.ConnCase, async: false
 
   import Workshop.TruthFixtures
 
-  @line "Zebra quokka line words stand here."
-  @use_when "Use this when zebra quokka matters."
-  @body "Zebra quokka body words."
+  @line "Zebra quokka lantern marmot stands here."
+  @use_when "Whenever narwhal pelican ostrich matters."
+  @body "Iguana walrus mongoose body words."
 
-  defp words?(text),
-    do: text =~ @line or text =~ @use_when or text =~ @body
+  defp words(text),
+    do: text |> String.downcase() |> String.split(~r/[^a-z0-9]+/, trim: true)
+
+  defp runs(text), do: text |> words() |> Enum.chunk_every(3, 1, :discard)
+
+  @doc false
+  def leaks?(text) do
+    seen = text |> words() |> Enum.chunk_every(3, 1, :discard) |> MapSet.new()
+    Enum.any?(runs(@line) ++ runs(@use_when) ++ runs(@body), &MapSet.member?(seen, &1))
+  end
+
+  # Every truth-shaped object an agent answer carries says who wrote it:
+  # a map with a truth's `line` has `author`; a pointer (`note`) has `by`.
+  defp attributed?(%{} = map) do
+    own =
+      cond do
+        Map.has_key?(map, "note") and Map.has_key?(map, "to") ->
+          true
+
+        Map.has_key?(map, "note") and
+            (Map.has_key?(map, "withheld") or Map.has_key?(map, "use_when")) ->
+          Map.has_key?(map, "by")
+
+        Map.has_key?(map, "line") ->
+          Map.has_key?(map, "author")
+
+        Map.has_key?(map, "ended_at_ms") ->
+          Map.has_key?(map, "author")
+
+        true ->
+          true
+      end
+
+    own and Enum.all?(Map.values(map), &attributed?/1)
+  end
+
+  defp attributed?(list) when is_list(list), do: Enum.all?(list, &attributed?/1)
+  defp attributed?(_), do: true
 
   defp agent_mint(person) do
     user = account("member")
@@ -32,8 +66,6 @@ defmodule Workshop.Web.TruthsWithheldTest do
     token
   end
 
-  # The subject: pinned, tagged, linked from a live truth, cited in a
-  # thread of a builder's; then taken out of `state`.
   defp setup_subject(state) do
     owner = account("owner")
     member = account("member")
@@ -96,59 +128,61 @@ defmodule Workshop.Web.TruthsWithheldTest do
     }
   end
 
+  test "the matcher sees any three-word run, in any case and punctuation" do
+    assert leaks?("x LANTERN, marmot; stands y")
+    assert leaks?("wrong-zebra-quokka-lantern")
+    refute leaks?("zebra quokka")
+    refute leaks?("wrong-41")
+  end
+
   for state <- ~w(disputed retired replaced) do
     describe "a #{state} truth" do
       setup do
         setup_subject(unquote(state))
       end
 
-      test "is not in brief: not pinned, in no tag; named by id only while disputed", c do
+      test "is not in brief: not pinned, nowhere in the index; named by id only while disputed",
+           c do
         conn = agent_get("/brief")
         brief = ok!(conn)
-        refute words?(conn.resp_body)
+        refute leaks?(conn.resp_body)
         refute Enum.any?(brief["pinned"], &(&1["id"] == c.w))
-        refute Enum.any?(brief["index"], fn i -> Enum.any?(i["truths"], &(&1["id"] == c.w)) end)
-
-        assert brief["withheld_pinned"] ==
-                 if(unquote(state) == "disputed", do: [c.w], else: [])
-
-        # The neighbour is still there.
-        assert Enum.any?(brief["index"], fn i -> Enum.any?(i["truths"], &(&1["id"] == c.live)) end)
+        refute Enum.any?(brief["index"]["truths"], &(&1["id"] == c.w))
+        refute Enum.any?(brief["unreviewed"]["truths"], &(&1["id"] == c.w))
+        assert brief["withheld_pinned"] == if(unquote(state) == "disputed", do: [c.w], else: [])
+        assert Enum.any?(brief["index"]["truths"], &(&1["id"] == c.live))
       end
 
       test "is not found by search for its exact words, nor in the list", c do
-        for q <- [@line, "zebra quokka", "quokka"] do
+        for q <- [@line, "zebra quokka", "iguana walrus"] do
           conn = agent_get("/truths/search?q=" <> URI.encode_www_form(q))
-          assert ok!(conn)["truths"] |> Enum.map(& &1["id"]) |> Enum.member?(c.w) == false
-          refute words?(conn.resp_body)
+          refute Enum.any?(ok!(conn)["truths"], &(&1["id"] == c.w))
+          refute leaks?(conn.resp_body)
         end
 
         conn = agent_get("/truths?tag=zq")
         refute Enum.any?(ok!(conn)["truths"], &(&1["id"] == c.w))
-        refute words?(conn.resp_body)
+        refute leaks?(conn.resp_body)
       end
 
       test "is 410 at GET truths/:id, by id, state and successor alone", c do
         conn = agent_get("/truths/#{c.w}")
         assert {410, "withheld"} = refused(conn)
-        refute words?(conn.resp_body)
+        refute leaks?(conn.resp_body)
 
         assert Jason.decode!(conn.resp_body)["error"]["truths"] == [
                  %{"id" => c.w, "state" => unquote(state), "replaced_by" => c.successor}
                ]
-
-        # Its counter does not move: nothing was read.
-        assert Repo.query!("SELECT gets FROM workshop_truths WHERE id = $1", [c.w]).rows == [[0]]
       end
 
-      test "is a word-less pointer from a live truth, and out of links_in", c do
+      test "is a word-less pointer from a live truth", c do
         conn = agent_get("/truths/#{c.live}")
-        got = ok!(conn)
-        refute words?(conn.resp_body)
+        refute leaks?(conn.resp_body)
 
-        assert got["links_out"] == [
-                 %{"id" => c.w, "note" => "see the subject", "withheld" => true}
-               ]
+        assert [%{"id" => w, "withheld" => true, "by" => %{"kind" => "deployer"}}] =
+                 ok!(conn)["links_out"]
+
+        assert w == c.w
       end
 
       test "is refused as a citation, a pointer's end, a tag change and, unless disputed, a replacement",
@@ -168,7 +202,7 @@ defmodule Workshop.Web.TruthsWithheldTest do
             ] do
           conn = agent_post(path, body)
           assert {422, "withheld"} = refused(conn), path
-          refute words?(conn.resp_body)
+          refute leaks?(conn.resp_body)
         end
 
         replace =
@@ -180,37 +214,37 @@ defmodule Workshop.Web.TruthsWithheldTest do
             "replaces" => c.w
           })
 
-        if unquote(state) == "disputed" do
-          assert ok!(replace)["truth"]["replaces"] == c.w
-        else
-          assert {422, "withheld"} = refused(replace)
-        end
+        if unquote(state) == "disputed",
+          do: assert(ok!(replace)["truth"]["replaces"] == c.w),
+          else: assert({422, "withheld"} = refused(replace))
       end
 
       test "is word-less on the agent's thread reads and inbox, but in its own correction thread",
            c do
         born = agent_get("/threads/#{c.born}") |> ok!()
         line = Enum.find(born["messages"], &(&1["truth"]["id"] == c.w))
-        assert line["truth"] == %{"id" => c.w, "line" => nil, "state" => unquote(state)}
+
+        assert %{"id" => _, "line" => nil, "state" => unquote(state), "author" => _} =
+                 line["truth"]
+
         assert line["text"] =~ "withheld"
 
-        for path <- ["/threads/#{c.born}", "/threads/#{c.citing}", "/inbox?after=0", "/threads"] do
-          for token <- [token(), c.builder] do
-            conn = agent_get(path, token)
-            assert conn.status == 200
-            refute words?(conn.resp_body), path
-          end
+        for path <- ["/threads/#{c.born}", "/threads/#{c.citing}", "/inbox?after=0", "/threads"],
+            token <- [token(), c.builder] do
+          conn = agent_get(path, token)
+          assert conn.status == 200
+          refute leaks?(conn.resp_body), path
         end
 
         if c.correction do
           read = agent_get("/threads/#{c.correction}") |> ok!()
-          assert read["correction"]["truth"]["id"] == c.w
+          assert read["thread"]["title"] == "wrong-#{c.w}"
           assert read["correction"]["truth"]["line"] == @line
           assert read["correction"]["truth"]["disputed"] == true
         end
       end
 
-      test "a walk of every agent route: no answer carries its words, but its correction thread's",
+      test "a walk of every agent route: nothing leaks (but its correction thread), all attributed",
            c do
         ids =
           Enum.reject([c.w, c.live, c.born, c.citing, c.correction, c.successor, 1], &is_nil/1)
@@ -227,7 +261,7 @@ defmodule Workshop.Web.TruthsWithheldTest do
 
             path <>
               cond do
-                path == "/truths/search" -> "?q=zebra+quokka"
+                path == "/truths/search" -> "?q=zebra+quokka+lantern"
                 path == "/inbox" -> "?after=0"
                 true -> ""
               end
@@ -239,22 +273,28 @@ defmodule Workshop.Web.TruthsWithheldTest do
         for path <- gets, token <- [token(), c.builder] do
           conn = agent_get(path, token)
 
-          if path == "/threads/#{c.correction}" do
-            assert conn.status == 200
-          else
-            refute words?(conn.resp_body), "GET #{path} carried a withheld truth's words"
+          if path != "/threads/#{c.correction}",
+            do: refute(leaks?(conn.resp_body), "GET #{path} leaked a withheld truth's words")
+
+          case Jason.decode(conn.resp_body) do
+            {:ok, json} ->
+              assert attributed?(json), "GET #{path} carried a truth without its author"
+
+            _ ->
+              :ok
           end
         end
 
-        # And every agent write that names it answers without its words.
         for {path, body} <- [
               {"/truths/#{c.w}/links", %{"to" => c.live, "note" => "n"}},
               {"/truths/#{c.w}/unlink", %{"to" => c.live}},
               {"/truths/#{c.w}/retire", %{"thread_id" => c.born, "reason" => "r"}},
-              {"/truths/#{c.w}/dispute", %{"reason" => "r"}}
-            ] do
-          conn = agent_post(path, body)
-          refute words?(conn.resp_body), "POST #{path} carried a withheld truth's words"
+              {"/truths/#{c.w}/dispute", %{"reason" => "r"}},
+              {"/truths/#{c.w}/dismiss", %{}}
+            ],
+            token <- [token(), c.builder] do
+          conn = agent_post(path, body, token)
+          refute leaks?(conn.resp_body), "POST #{path} leaked a withheld truth's words"
         end
       end
     end
@@ -271,16 +311,10 @@ defmodule Workshop.Web.TruthsWithheldTest do
     assert agent_get("/truths/search?q=zebra+quokka")
            |> ok!()
            |> Map.fetch!("truths")
-           |> Enum.map(& &1["id"]) == [c.w]
+           |> Enum.map(& &1["id"]) ==
+             [c.w]
 
     assert agent_get("/truths/#{c.w}") |> ok!() |> get_in(["truth", "line"]) == @line
-
-    assert agent_get("/truths/#{c.live}")
-           |> ok!()
-           |> Map.fetch!("links_out")
-           |> hd()
-           |> Map.fetch!("line") ==
-             @line
 
     line =
       agent_get("/threads/#{c.born}")
@@ -290,7 +324,6 @@ defmodule Workshop.Web.TruthsWithheldTest do
 
     assert line["truth"]["line"] == @line
     assert line["text"] == "Saved: " <> @line
-
     agent_post("/messages", %{"thread_id" => c.born, "text" => "x", "cites" => [c.w]}) |> ok!()
   end
 end

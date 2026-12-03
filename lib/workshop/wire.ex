@@ -394,10 +394,21 @@ defmodule Workshop.Wire do
 
     text =
       case {facts?, message.kind, message.card} do
-        {false, "approval", %{title: title}} -> title <> "\n\n" <> message.body
-        # A `truth` line whose truth the agent may not read: never its words.
-        {_, "truth", _} -> Map.get(message, :withheld_text) || message.body
-        _ -> message.body
+        {false, "approval", %{title: title}} ->
+          title <> "\n\n" <> message.body
+
+        # A `truth` line: its words only when the decoration says the agent
+        # may read them (`withheld_text` there and nil); an undecorated
+        # line fails closed.
+        {_, "truth", _} ->
+          case Map.fetch(message, :withheld_text) do
+            {:ok, nil} -> message.body
+            {:ok, text} -> text
+            :error -> Workshop.Truths.withheld_line(nil)
+          end
+
+        _ ->
+          message.body
       end
 
     object([

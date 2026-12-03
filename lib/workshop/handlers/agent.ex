@@ -199,7 +199,13 @@ defmodule Workshop.Handlers.Agent do
         _ -> nil
       end
 
-    {:ok, ok([{"agent", Wire.agent_json(agent)}, {"works_for", works_for}])}
+    {:ok,
+     ok([
+       {"agent", Wire.agent_json(agent)},
+       {"works_for", works_for},
+       # v9: this server knows truths, and says whether they are on.
+       {"truths", TruthDoors.capability()}
+     ])}
   end
 
   defp parse_int(raw, fallback) do
@@ -250,7 +256,8 @@ defmodule Workshop.Handlers.Agent do
        {"messages",
         Enum.map(found, &Wire.agent_message_json(&1, Map.get(titles, &1.thread_id, "")))},
        {"cursor", cursor},
-       {"latest_id", max(@store.latest_id(), cursor)}
+       {"latest_id", max(@store.latest_id(), cursor)},
+       TruthDoors.note_field()
      ])}
   end
 
@@ -681,7 +688,8 @@ defmodule Workshop.Handlers.Agent do
           Enum.map(page, &Wire.agent_message_json(&1, thread.title, card_facts: deployer?))},
          {"more", more?},
          # v9: on a correction thread, the truth under correction in full.
-         {"correction", TruthDoors.agent_correction(thread.id)}
+         {"correction", TruthDoors.agent_correction(thread.id)},
+         TruthDoors.note_field()
        ])}
     end
   end

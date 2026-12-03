@@ -69,6 +69,10 @@ defmodule Workshop.Migrations.V9 do
       add :asked_by, references(:users, type: :uuid, on_delete: :nilify_all)
       add :confirmed_at, :utc_datetime_usec
       add :confirmed_by, references(:users, type: :uuid, on_delete: :nilify_all)
+      # The newest confirmation's role (any); the newest owner's is a review.
+      add :confirmed_role, :text
+      add :reviewed_at, :utc_datetime_usec
+      add :reviewed_by, references(:users, type: :uuid, on_delete: :nilify_all)
       add :pinned_at, :utc_datetime_usec
       add :pinned_by, references(:users, type: :uuid, on_delete: :nilify_all)
       # Who ended it (replaced or retired): a person, or an agent (a
@@ -120,6 +124,10 @@ defmodule Workshop.Migrations.V9 do
       check: "ended_by_kind IS NULL OR ended_by_kind IN ('user', 'agent')"
     )
 
+    constraint!(:workshop_truths, :workshop_truths_confirmed_role,
+      check: "confirmed_role IS NULL OR confirmed_role IN ('owner', 'member')"
+    )
+
     create_if_not_exists unique_index(:workshop_truths, [:replaces_id],
                            where: "replaces_id IS NOT NULL",
                            name: :workshop_truths_replaced_once
@@ -159,6 +167,7 @@ defmodule Workshop.Migrations.V9 do
 
       add :to_id, references(:workshop_truths, type: :bigint, on_delete: :nothing), null: false
       add :note, :text, null: false
+      add :by_kind, :text, null: false
       add :agent_id, references(:workshop_agents, type: :bigint, on_delete: :nilify_all)
       add :inserted_at, :utc_datetime_usec, null: false
     end
@@ -169,6 +178,10 @@ defmodule Workshop.Migrations.V9 do
 
     constraint!(:workshop_truth_links, :workshop_truth_links_not_self, check: "from_id <> to_id")
 
+    constraint!(:workshop_truth_links, :workshop_truth_links_by_kind,
+      check: "by_kind IN ('deployer', 'builder')"
+    )
+
     create_if_not_exists unique_index(:workshop_truth_links, [:from_id, :to_id])
     create_if_not_exists index(:workshop_truth_links, [:to_id])
 
@@ -178,8 +191,10 @@ defmodule Workshop.Migrations.V9 do
       add :truth_id, references(:workshop_truths, type: :bigint, on_delete: :nothing), null: false
 
       add :thread_id, references(:workshop_threads, type: :bigint, on_delete: :nilify_all)
+      add :opened_kind, :text, null: false
       add :opened_by, references(:users, type: :uuid, on_delete: :nilify_all)
       add :opened_agent_id, references(:workshop_agents, type: :bigint, on_delete: :nilify_all)
+      add :reason, :text
       add :state, :text, null: false
       add :outcome, :text
       add :resolved_by, references(:users, type: :uuid, on_delete: :nilify_all)
@@ -189,10 +204,19 @@ defmodule Workshop.Migrations.V9 do
 
     constraint!(:workshop_truth_disputes, :workshop_truth_disputes_state,
       check:
-        "state IN ('open', 'resolved') AND " <>
+        "state IN ('flagged', 'dismissed', 'promoted', 'open', 'resolved') AND " <>
           "(outcome IS NULL OR outcome IN ('kept', 'replaced', 'retired')) AND " <>
-          "(state = 'open') = (outcome IS NULL)"
+          "(state = 'resolved') = (outcome IS NOT NULL) AND " <>
+          "opened_kind IN ('user', 'deployer', 'builder') AND " <>
+          "(state IN ('flagged', 'dismissed', 'promoted')) = (opened_kind = 'builder') AND " <>
+          "(reason IS NULL OR char_length(reason) <= 2000)"
     )
+
+    # A builder flags a truth once at a time.
+    create_if_not_exists unique_index(:workshop_truth_disputes, [:truth_id, :opened_agent_id],
+                           where: "state = 'flagged'",
+                           name: :workshop_truth_disputes_one_flag
+                         )
 
     create_if_not_exists unique_index(:workshop_truth_disputes, [:truth_id],
                            where: "state = 'open'",
@@ -213,7 +237,7 @@ defmodule Workshop.Migrations.V9 do
     end
 
     constraint!(:workshop_truth_events, :workshop_truth_events_kind,
-      check: "kind IN ('disputed', 'resolved', 'pin_dropped')"
+      check: "kind IN ('disputed', 'flagged', 'resolved', 'pin_dropped')"
     )
 
     create_if_not_exists table(:workshop_truth_event_reads, primary_key: false) do

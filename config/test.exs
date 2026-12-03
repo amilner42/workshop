@@ -21,7 +21,9 @@ config :workshop,
   host: Workshop.TestHost,
   # The handlers' IO, through a stand-in that a test may override per
   # process (test/support/test_store.ex); it is Workshop.Store otherwise.
-  store: Workshop.TestStore
+  store: Workshop.TestStore,
+  # The knowledge base on (docs/host.md, "Truths (v9)"); a test turns it off.
+  truths: true
 
 config :phoenix, :json_library, Jason
 config :logger, level: :warning

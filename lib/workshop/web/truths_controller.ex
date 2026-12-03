@@ -41,6 +41,8 @@ defmodule Workshop.Web.TruthsController do
   def dispute(conn, %{"id" => id}),
     do: reply(conn, Truths.dispute_json(agent(conn), id, conn.body_params, now()))
 
+  def dismiss(conn, %{"id" => id}), do: reply(conn, Truths.dismiss_json(agent(conn), id))
+
   # ---- people ----
 
   def people_list(conn, params), do: reply(conn, Truths.people_list_json(reader(conn), params))
@@ -52,6 +54,10 @@ defmodule Workshop.Web.TruthsController do
     do: reply(conn, Truths.people_dispute_json(reader(conn), id, conn.body_params, now()))
 
   def keep(conn, %{"id" => id}), do: reply(conn, Truths.keep_json(reader(conn), id))
+
+  def people_dismiss(conn, %{"id" => id}),
+    do: reply(conn, Truths.people_dismiss_json(reader(conn), id))
+
   def pin(conn, %{"id" => id}), do: reply(conn, Truths.pin_json(reader(conn), id, true))
   def unpin(conn, %{"id" => id}), do: reply(conn, Truths.pin_json(reader(conn), id, false))
 

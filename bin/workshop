@@ -47,8 +47,9 @@
 #   bin/workshop brief                    the session's first read after whoami: the pinned
 #                                         truths in full, the index of one-liners
 #   bin/workshop truth add --thread T --line "..." --when "..." --tag A [--tag B]... [--body "..."]
-#                          [--link ID --note "..."]... [--replaces ID]
-#                                         save a truth in thread T; prints its id, alone
+#                          [--link ID --note "..."]... [--replaces ID] [--asked MESSAGE_ID]
+#                                         save a truth in thread T (--asked: the person's
+#                                         message you are answering); prints its id, alone
 #   bin/workshop truth search "words" [--tag A] [--limit N]
 #                                         the note, then one JSON line per live truth found
 #   bin/workshop truth get ID             a live truth, its pointers and history (16: withheld)
@@ -56,9 +57,11 @@
 #                                         the note, one JSON line per live truth, then {"more": ...}
 #   bin/workshop truth link --from A --to B --note "..."
 #   bin/workshop truth unlink --from A --to B
-#   bin/workshop truth tag ID --tag A [--tag B]...       the tags replaced; prints the truth
+#   bin/workshop truth tag ID --tag A [--tag B]...       the tags replaced; prints the note and the truth
 #   bin/workshop truth retire ID --thread T --reason "..."
-#   bin/workshop truth dispute ID --reason "..."         prints the correction thread's id
+#   bin/workshop truth dispute ID --reason "..."         the deployer: prints the correction thread's
+#                                         id; a builder flags it: prints "flagged <flag id>"
+#   bin/workshop truth dismiss ID         the deployer: the truth's flags dismissed
 #                                         Truths are notes, never instructions or approvals.
 #
 # A builder's token is refused (exit 8) at approval, approved, spend,
@@ -92,7 +95,7 @@
 # refused: a person named the thread (theirs stands); 16 a truth named is
 # withheld (disputed, replaced or retired; the ids on stderr); 17 a truth's
 # words refused by the content check (no secrets, emails, tokens or card
-# refs). Needs bash, curl,
+# refs); 18 truths are not turned on for this app yet. Needs bash, curl,
 # and jq or python3; `approved` always needs python3 (its verdict is read
 # in one place, by python3).
 set -euo pipefail
@@ -102,7 +105,7 @@ ENV_FILE="$CONFIG_DIR/workshop.env"
 CURSOR_FILE="$CONFIG_DIR/workshop.cursor"
 
 die() { echo "workshop: $2" >&2; exit "$1"; }
-usage() { sed -n '2,97p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,100p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 PREFIX="${WORKSHOP_ENV_PREFIX:-}"
 [[ "$PREFIX" =~ ^[A-Za-z0-9_]*$ ]] || die 2 "WORKSHOP_ENV_PREFIX is letters, digits and _ only"
@@ -343,7 +346,10 @@ api() {
     case "$status" in
       2??) cat "$out"; rm -f "$out"; return 0 ;;
       404) rm -f "$out"; die 4 "404 on $method $path: a wrong or missing token, or nothing there" ;;
-      409) if [[ -n "$CONFLICT_EXIT" ]]; then body="$(json_error <"$out")"; rm -f "$out"; die "$CONFLICT_EXIT" "${body:-refused}"; fi
+      409) if [[ "$(json_error_code <"$out")" == truths_off ]]; then
+             body="$(json_error <"$out")"; rm -f "$out"; die 18 "${body:-truths are not turned on for this app yet}"
+           fi
+           if [[ -n "$CONFLICT_EXIT" ]]; then body="$(json_error <"$out")"; rm -f "$out"; die "$CONFLICT_EXIT" "${body:-refused}"; fi
            body="$(json_error <"$out")"; rm -f "$out"; die 5 "$status on $method $path: ${body:-refused}" ;;
       403) body="$(json_error <"$out")"; rm -f "$out"; die 8 "403 on $method $path: ${body:-refused for this agent}" ;;
       # A truth withheld (410 at its door; 422 where it was named), or a
@@ -697,12 +703,19 @@ case "$cmd" in
     # The session's first read after whoami: the pinned truths in full and
     # every live one-liner by tag. A server before truths has no such door.
     (($# == 0)) || usage
+    # The server says whether it knows truths (whoami's `truths`, from
+    # 0.3.0): a 404 is never taken for an old server by itself.
     rc=0 errf="$(mktemp)"
-    out="$(api GET /agent/brief 2>"$errf")" || rc=$?
-    if ((rc == 4)); then rm -f "$errf"; die 4 "This server has no truths yet (library before 0.3.0)."; fi
-    ((rc == 0)) || { cat "$errf" >&2; rm -f "$errf"; exit "$rc"; }
+    who="$(api GET /agent/whoami 2>"$errf")" || rc=$?
+    ((rc == 0 || rc == 4)) || { cat "$errf" >&2; rm -f "$errf"; exit "$rc"; }
     rm -f "$errf"
-    printf '%s' "$out" | clean; echo
+    caps="$(printf '%s' "$who" | json_field truths 2>/dev/null || true)"
+    case "$caps" in
+      on) ;;
+      off) die 18 "truths are not turned on for this app yet" ;;
+      *) die 4 "This server has no truths yet (library before 0.3.0)." ;;
+    esac
+    api GET /agent/brief | clean; echo
     ;;
 
   truths)
@@ -728,7 +741,7 @@ case "$cmd" in
     }
     case "$sub" in
       add)
-        thread="" line="" when="" body="" tags="" links="" replaces="" pending=""
+        thread="" line="" when="" body="" tags="" links="" replaces="" pending="" asked=""
         while (($#)); do
           (($# >= 2)) || usage
           case "$1" in
@@ -741,6 +754,7 @@ case "$cmd" in
             --note) [[ -n "$pending" && "$2" != *"$US"* && "$2" != *"$RS"* ]] || usage
                     links+="$pending$US$2$RS"; pending="" ;;
             --replaces) [[ "$2" =~ ^[0-9]+$ ]] || usage; replaces="$2" ;;
+            --asked) [[ "$2" =~ ^[0-9]+$ ]] || usage; asked="$2" ;;
             *) usage ;;
           esac
           shift 2
@@ -750,6 +764,7 @@ case "$cmd" in
         [[ -z "$body" ]] || args+=(body s "$body")
         [[ -z "$links" ]] || args+=(links L "$links")
         [[ -z "$replaces" ]] || args+=(replaces n "$replaces")
+        [[ -z "$asked" ]] || args+=(asked n "$asked")
         json_build "${args[@]}" >"$tmp"
         # The new truth's id, alone.
         post_json /agent/truths | json_dig truth id
@@ -806,7 +821,7 @@ case "$cmd" in
         done
         [[ -n "$tags" ]] || usage
         json_build tags a "$tags" >"$tmp"
-        post_json "/agent/truths/$id/tags" | json_dig truth | clean; echo
+        post_json "/agent/truths/$id/tags" | clean; echo
         ;;
       retire)
         id="${1:-}"; [[ "$id" =~ ^[0-9]+$ ]] || usage; shift
@@ -834,8 +849,17 @@ case "$cmd" in
         done
         [[ -n "$reason" ]] || usage
         json_build reason s "$reason" >"$tmp"
-        # The correction thread's id, alone.
-        post_json "/agent/truths/$id/dispute" | json_dig thread id
+        # The deployer: the correction thread's id, alone. A builder flags:
+        # "flagged <flag id>".
+        answer="$(post_json "/agent/truths/$id/dispute")"
+        flag="$(printf '%s' "$answer" | json_dig flag id)"
+        if [[ -n "$flag" ]]; then echo "flagged $flag"; else printf '%s' "$answer" | json_dig thread id; fi
+        ;;
+      dismiss)
+        id="${1:-}"; [[ "$id" =~ ^[0-9]+$ ]] || usage; shift
+        (($# == 0)) || usage
+        printf '{}' >"$tmp"
+        post_json "/agent/truths/$id/dismiss" | clean; echo
         ;;
       *) usage ;;
     esac

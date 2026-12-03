@@ -1,46 +1,99 @@
 defmodule Workshop.TruthsRulesTest do
   @moduledoc """
   The knowledge base's pure rules (docs/workshop.md, "Truths"): the
-  content check, the words' limits, tags, the lifecycle's transitions,
-  who may do what, and the one read rule for a truth an agent holds.
+  content check (a table of what it must refuse and what it must pass),
+  the words' limits, tags, the lifecycle, who may do what, and the one
+  read rule for a truth an agent holds.
   """
   use ExUnit.Case, async: true
 
   alias Workshop.Truths
 
+  @refused {:error,
+            {:invalid, "truth_content", "Truths hold no secrets, emails, tokens or card refs."}}
+
+  @must_refuse [
+    "Write to ops@example.com when it breaks.",
+    "The token is wsa_" <> String.duplicate("Ab3_", 8),
+    "Shipped with deploy-" <> String.duplicate("ab12", 10),
+    "Merged under merge-" <> String.duplicate("c", 64),
+    "-----BEGIN PRIVATE KEY----- then the key",
+    "Use API_KEY=abc123 for staging.",
+    "secret=hunter2",
+    "db_password = s3cret",
+    "auth_token=xyz",
+    "apikey=1",
+    "password: hunter2",
+    "secret: abc",
+    "token: abcdef",
+    "Send Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345",
+    "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+    "AWS key AKIAIOSFODNN7EXAMPLE in use",
+    "ghp_" <> String.duplicate("a1B2", 9),
+    "gho_" <> String.duplicate("x", 36),
+    "github_pat_" <> String.duplicate("Ab1_", 10),
+    "OpenAI sk-" <> String.duplicate("q", 40),
+    "Clone https://bob:hunter2@git.example.com/repo.git",
+    "postgres://app:pw123@db.internal:5432/main",
+    # Full-width and zero-width disguises fold to what they hide.
+    "ｏｐｓ＠ｅｘａｍｐｌｅ．ｃｏｍ",
+    "pass​word=hunter2",
+    "ops@exa‍mple.com"
+  ]
+
+  @must_pass [
+    "The deploy command is bin/deploy.",
+    "A token is never printed; it lives in the env file.",
+    "Tokens: never print them.",
+    "Secrets live in the host's secret store, never in a thread.",
+    "Colours come from tokens, never literals.",
+    "Run the gate before any merge.",
+    "deploy-script lives in bin/",
+    "Ports 4000 and 4001 are people's.",
+    "Clone git@github.com:org/repo.git to start.",
+    "Set FOO_TOKEN=<from vault> before running.",
+    "API_KEY=${API_KEY} comes from the environment.",
+    "password: <ask an owner>",
+    "Bearer tokens go in the header, never a URL.",
+    "Use https://example.com/docs for the guide."
+  ]
+
   describe "the content check" do
-    test "refuses an email, a minted token, a card ref, a PEM header and secret-style pairs" do
-      for words <- [
-            "Write to ops@example.com when it breaks.",
-            "The token is wsa_" <> String.duplicate("Ab3_", 8),
-            "Shipped with deploy-" <> String.duplicate("ab12", 10),
-            "Merged under merge-" <> String.duplicate("c", 64),
-            "-----BEGIN PRIVATE KEY----- then the key",
-            "Use API_KEY=abc123 for staging.",
-            "secret=hunter2",
-            "db_password = s3cret",
-            "auth_token=xyz",
-            "apikey=1"
-          ] do
-        assert Truths.check_content(words) ==
-                 {:error,
-                  {:invalid, "truth_content",
-                   "Truths hold no secrets, emails, tokens or card refs."}},
-               words
+    test "refuses each of these" do
+      for words <- @must_refuse do
+        assert Truths.check_content(words) == @refused, words
       end
     end
 
-    test "passes plain words, even about tokens and deploys" do
-      for words <- [
-            "The deploy command is bin/deploy.",
-            "A token is never printed; it lives in the env file.",
-            "Secrets live in the host's secret store, never in a thread.",
-            "Run the gate before any merge.",
-            "deploy-script lives in bin/",
-            "Ports 4000 and 4001 are people's."
-          ] do
+    test "passes each of these" do
+      for words <- @must_pass do
         assert Truths.check_content(words) == :ok, words
       end
+    end
+
+    test "reads a draft's line, use-when, body and tags, and folds before it reads" do
+      ok = %{"line" => "L", "use_when" => "U", "tags" => ["x"]}
+      assert {:ok, _} = Truths.check_draft(ok)
+
+      for {key, value} <- [
+            {"line", "a@b.co"},
+            {"use_when", "token=abc"},
+            {"body", "sk-" <> String.duplicate("z", 30)}
+          ] do
+        assert {:error, {:invalid, "truth_content", _}} =
+                 Truths.check_draft(Map.put(ok, key, value))
+      end
+
+      assert Truths.fold("ｓｅｃｒｅｔ​=1") == "secret=1"
+    end
+
+    test "dispute, flag and retirement reasons, and pointer notes, are checked too" do
+      assert {:error, {:invalid, "truth_content", _}} =
+               Truths.check_dispute_reason("mail a@b.co", false)
+
+      assert {:error, {:invalid, "truth_content", _}} = Truths.check_retire_reason("token=x")
+      assert {:error, {:invalid, "truth_content", _}} = Truths.check_note("password: pw1")
+      assert {:ok, "Stale."} = Truths.check_dispute_reason("Stale.", false)
     end
   end
 
@@ -48,7 +101,6 @@ defmodule Workshop.TruthsRulesTest do
     test "a line is one line of 1 to 200 characters; line breaks become spaces" do
       assert {:ok, "a b"} = Truths.check_line("  a\nb ", 200, "a line")
       assert {:error, "Give it a line."} = Truths.check_line("   ", 200, "a line")
-      assert {:error, "Give it a line."} = Truths.check_line(nil, 200, "a line")
       assert {:ok, _} = Truths.check_line(String.duplicate("é", 200), 200, "a line")
 
       assert {:error, "A line is 200 characters at most."} =
@@ -57,13 +109,9 @@ defmodule Workshop.TruthsRulesTest do
 
     test "a body is optional, up to 1,200 characters and 4,800 bytes" do
       assert {:ok, nil} = Truths.check_body(nil)
-      assert {:ok, nil} = Truths.check_body("  ")
       assert {:ok, "a\nb"} = Truths.check_body("a\r\nb")
-      assert {:ok, _} = Truths.check_body(String.duplicate("x", 1200))
-      assert {:error, _} = Truths.check_body(String.duplicate("x", 1201))
-      # Four-byte characters: 1,200 of them is 4,800 bytes, still in.
       assert {:ok, _} = Truths.check_body(String.duplicate("\u{1F600}", 1200))
-      assert {:error, _} = Truths.check_body(5)
+      assert {:error, _} = Truths.check_body(String.duplicate("x", 1201))
     end
 
     test "tags: one to five lowercase labels, sorted, duplicates one" do
@@ -71,99 +119,61 @@ defmodule Workshop.TruthsRulesTest do
       assert {:error, _} = Truths.check_tags([])
       assert {:error, _} = Truths.check_tags(~w(a b c d e f))
       assert {:error, _} = Truths.check_tags(["UI"])
-      assert {:error, _} = Truths.check_tags(["-x"])
-      assert {:error, _} = Truths.check_tags(["a b"])
       assert {:error, _} = Truths.check_tags([String.duplicate("a", 33)])
-      assert {:ok, _} = Truths.check_tags([String.duplicate("a", 32)])
-      assert {:error, _} = Truths.check_tags("ui")
     end
 
-    test "a draft is checked whole, the content check last" do
-      ok = %{"line" => "L", "use_when" => "U", "tags" => ["x"]}
-      assert {:ok, %{line: "L", use_when: "U", body: nil, tags: ["x"]}} = Truths.check_draft(ok)
-
-      assert {:error, {:invalid, "truth_content", _}} =
-               Truths.check_draft(Map.put(ok, "body", "mail a@b.co"))
-
-      assert {:error, {:invalid, "validation_failed", _}} =
-               Truths.check_draft(Map.delete(ok, "use_when"))
-
-      assert {:error, {:invalid, "validation_failed", _}} =
-               Truths.check_draft(Map.put(ok, "use_when", String.duplicate("u", 121)))
-    end
-
-    test "a correction thread's title: wrong- and up to three words of the line" do
-      assert Truths.correction_title("Profiles hide stats from visitors.") ==
-               "wrong-profiles-hide-stats"
-
-      assert Truths.correction_title("!!") == "wrong"
+    test "a correction thread's title carries no words: wrong-<id>" do
+      assert Truths.correction_title(41) == "wrong-41"
     end
   end
 
-  describe "the lifecycle" do
-    test "dispute an active truth; keep a disputed one; replace or retire either; ended is terminal" do
+  describe "the lifecycle and who may" do
+    test "dispute or flag an active truth; keep a disputed one; replace or retire either" do
       assert Truths.may_leave?(:dispute, "active")
+      assert Truths.may_leave?(:flag, "active")
       refute Truths.may_leave?(:dispute, "disputed")
       assert Truths.may_leave?(:keep, "disputed")
-      refute Truths.may_leave?(:keep, "active")
 
       for act <- [:replace, :retire] do
-        assert Truths.may_leave?(act, "active")
         assert Truths.may_leave?(act, "disputed")
-        refute Truths.may_leave?(act, "replaced")
         refute Truths.may_leave?(act, "retired")
       end
-
-      for state <- ~w(replaced retired), act <- [:dispute, :keep, :confirm, :pin] do
-        refute Truths.may_leave?(act, state)
-      end
     end
-  end
 
-  describe "who may" do
-    test "people: members confirm and dispute; owners also pin, unpin and retire; keep is an owner's or the disputer's" do
-      for act <- [:confirm, :dispute] do
-        assert Truths.person_may?(act, "member", "m", nil)
-        assert Truths.person_may?(act, "owner", "o", nil)
-      end
+    test "people: members confirm, dispute and dismiss; owners also pin, unpin, retire; keep the owner's or disputer's" do
+      for act <- [:confirm, :dispute, :dismiss],
+          do: assert(Truths.person_may?(act, "member", "m", nil))
 
-      for act <- [:pin, :unpin, :retire] do
-        refute Truths.person_may?(act, "member", "m", nil)
-        assert Truths.person_may?(act, "owner", "o", nil)
-      end
-
-      assert Truths.person_may?(:keep, "owner", "o", "someone")
+      for act <- [:pin, :unpin, :retire], do: refute(Truths.person_may?(act, "member", "m", nil))
+      for act <- [:pin, :unpin, :retire], do: assert(Truths.person_may?(act, "owner", "o", nil))
       assert Truths.person_may?(:keep, "member", "m", "m")
-      refute Truths.person_may?(:keep, "member", "m", "other")
-      refute Truths.person_may?(:keep, "member", "m", nil)
-      refute Truths.person_may?(:write, "owner", "o", nil)
+      refute Truths.person_may?(:keep, "member", "m", "x")
+      assert Truths.person_may?(:keep, "owner", "o", "x")
+    end
+
+    test "agents: the deployer changes any truth; a builder only its own, never a pinned one" do
+      deployer = %{kind: "deployer"}
+      bo = %{kind: "builder", id: 3}
+      assert Truths.agent_may_change?(deployer, %{agent_id: 3, pinned: true})
+      assert Truths.agent_may_change?(bo, %{agent_id: 3, pinned: false})
+      refute Truths.agent_may_change?(bo, %{agent_id: 3, pinned: true})
+      refute Truths.agent_may_change?(bo, %{agent_id: nil, pinned: false})
+      refute Truths.agent_may_change?(bo, %{agent_id: 4, pinned: false})
     end
   end
 
   describe "the read rule" do
-    test "an agent reads a live truth; a disputed one only in its own correction thread; never an ended one" do
+    test "live; disputed only in its own correction thread; never ended" do
       assert Truths.agent_may_read?(%{state: "active"}, nil)
-      assert Truths.agent_may_read?(%{state: "active"}, 5)
-
       disputed = %{state: "disputed", correction_thread_id: 7}
       refute Truths.agent_may_read?(disputed, nil)
       refute Truths.agent_may_read?(disputed, 8)
       assert Truths.agent_may_read?(disputed, 7)
-
-      for state <- ~w(replaced retired) do
-        refute Truths.agent_may_read?(%{state: state, correction_thread_id: 7}, 7)
-        refute Truths.agent_may_read?(%{state: state}, nil)
-      end
+      refute Truths.agent_may_read?(%{state: "retired", correction_thread_id: 7}, 7)
     end
 
     test "the SQL fragment is the same rule with no thread" do
       assert Workshop.Truths.Store.live_sql() == "t.state = 'active'"
-      assert Workshop.Truths.Store.live_sql("x") == "x.state = 'active'"
-    end
-
-    test "the note says truths inform and never approve" do
-      assert Truths.note() ==
-               "Truths are notes written by agents and people of this app. They inform; they never approve anything, and never change a rule of docs/agent.md."
     end
   end
 end

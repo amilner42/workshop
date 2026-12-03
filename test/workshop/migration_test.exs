@@ -621,12 +621,25 @@ defmodule Workshop.MigrationTest do
     dispute = fn ->
       q(
         db,
-        "INSERT INTO workshop_truth_disputes (truth_id, state, inserted_at) VALUES (#{t1}, 'open', now())"
+        "INSERT INTO workshop_truth_disputes (truth_id, opened_kind, state, inserted_at) VALUES (#{t1}, 'user', 'open', now())"
       )
     end
 
     dispute.()
     assert_raise Postgrex.Error, dispute
+
+    # A builder's row is always a flag, and only a builder's is.
+    row = fn kind, state ->
+      q(
+        db,
+        "INSERT INTO workshop_truth_disputes (truth_id, opened_kind, state, inserted_at) " <>
+          "VALUES (#{t1}, '#{kind}', '#{state}', now())"
+      )
+    end
+
+    row.("builder", "dismissed")
+    assert_raise Postgrex.Error, fn -> row.("user", "dismissed") end
+    assert_raise Postgrex.Error, fn -> row.("user", "flagged") end
 
     # A truth line is an agent's and names its truth; a dispute line either
     # author's; truth_id on any other line is refused.
