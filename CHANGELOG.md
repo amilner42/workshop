@@ -33,22 +33,51 @@ reads the catalog.
   statement on `users`: when the role column and its check are there it
   issues none; when they are missing it adds both in one statement. A
   call that goes on to v2 no longer makes the one-owner index only for v2
-  to drop it. Within one `up/1` call the statements that take ACCESS
-  EXCLUSIVE on `users` (v1's column and check, v2's index drop) now run
-  last, just before the stamp, so reads of `users` wait only for the end
-  of the migration. Every catalog check is scoped to its own table, so
+  to drop it. Every catalog check is scoped to its own table, so
   another schema's same-named constraint can never make one be skipped.
   Nothing writes a row outside the Workshop's tables; a test captures
   every statement, up and down, and holds the list and order of those
   naming `users` and the text of every `DO` block.
+- **No lock upgrade on `users`.** Within one `up/1` call every statement
+  that needs ACCESS EXCLUSIVE on `users` (v1's column and check, v2's
+  index drop) runs before any that takes a weaker lock on it (the
+  foreign keys, the index), so a migration never deadlocks with an app
+  transaction that read `users` and then writes it. docs/host.md shows
+  the two-migration pattern for a busy `users` table (`adopt` and
+  `up(version: 2)`, then `up(version: 8)`), each holding one kind of lock.
+- **`keep_one_owner_index: true`** on `up/1` passes over v2 without
+  dropping v1's one-owner index: no ACCESS EXCLUSIVE on `users` at all.
+  `Workshop.Migration.allow_several_owners/1` drops it later, alone and
+  idempotently. While it is there a second owner's grant is refused with
+  `{:error, :one_owner_index}` and a sentence, never a raw unique
+  violation.
 - **`lock_timeout:`** (default `"5s"`) on `up/1`, `adopt/1` and `down/1`,
   set with `SET LOCAL`: a lock that cannot be had fails the migration
   whole. A call outside the migration's transaction is refused.
 - **`bin/workshop`**: an optional `WORKSHOP_DEFAULT_URL`, used only when
-  neither the environment nor `workshop.env` names a URL (the file is now
-  read for its URL even when the token comes from the environment); under
+  neither the environment nor `workshop.env` names a URL; under
   `WORKSHOP_ENV_PREFIX` only the prefixed default counts; when used, one
   line on stderr names its origin.
+
+### Changed
+
+- **`bin/workshop` under `WORKSHOP_ENV_PREFIX` reads only the prefixed
+  names.** With `WORKSHOP_ENV_PREFIX=MYAPP_`, `MYAPP_WORKSHOP_URL` and
+  `MYAPP_WORKSHOP_TOKEN` are read from the environment and from
+  `workshop.env`, and the plain `WORKSHOP_URL` and `WORKSHOP_TOKEN` are no
+  longer a fallback in either place. A wrapper that set the prefix but
+  relied on a plain name now stops with "no URL: set MYAPP_WORKSHOP_URL
+  ..." (exit 2) or "no token: set MYAPP_WORKSHOP_TOKEN ..." (exit 3)
+  instead of using it: write the prefixed names. This keeps one app's
+  token from ever going to another app's address.
+- **`workshop.env` is also read when the token comes from the environment
+  but the URL does not** (before, a token in the environment meant the
+  file was never read, and its URL ignored). Its mode-600 and ownership
+  checks then apply too: a file that is not mode 600 now stops such a run
+  with exit 3.
+- **`up/1` refuses Workshop tables with no version recorded** (made before
+  the library) until `adopt/1` has checked them; before, it ran v1 over
+  them unchecked.
 - `Workshop.version/0`; this changelog; docs: "Adopting tables you
   already have" and "What the migrations touch outside workshop_*" in
   docs/host.md, and the rows of v6 and v7 in docs/workshop.md.

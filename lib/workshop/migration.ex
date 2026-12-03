@@ -98,6 +98,17 @@ defmodule Workshop.Migration do
   interval such as `"500ms"` or `"1min"`, or an integer of milliseconds;
   `"0"` waits forever), set with `SET LOCAL` before the first statement.
 
+  `keep_one_owner_index: true` (default false): passing over v2 without
+  dropping v1's one-owner index, so the call takes no ACCESS EXCLUSIVE
+  lock on `users` (from an empty database, the index is made). The
+  database is then at the version asked, with the index still there; no
+  later `up/1` drops it (v2 is behind it), and a second owner's grant is
+  refused with a sentence until `allow_several_owners/1` drops it.
+
+  Within one call, every statement that takes ACCESS EXCLUSIVE on `users`
+  runs before any that takes a weaker lock on it: never an upgrade, so
+  never a lock-order deadlock with an app transaction.
+
   Raises `Workshop.Migration.ShapeError`, changing nothing, when the
   Workshop's tables are already there with no version recorded: they were
   made before the library, and `adopt/1` checks them first.
@@ -105,6 +116,7 @@ defmodule Workshop.Migration do
   def up(opts \\ []) do
     to = version!(opts, @current)
     timeout = lock_timeout!(opts)
+    keep = keep_one_owner_index!(opts)
     settle()
 
     case state() do
@@ -123,24 +135,28 @@ defmodule Workshop.Migration do
           set_lock_timeout(timeout)
 
           versions = (from + 1)..to//1
+          keep_index? = keep or to < 2
 
-          # The Workshop's own tables first, version by version.
-          for v <- versions do
-            case v do
-              1 -> Workshop.Migrations.V1.tables()
-              2 -> :later
-              v -> module(v).up()
-            end
+          # First, the statements that take ACCESS EXCLUSIVE on the host's
+          # users table (v1's role column and check, when missing; v2's
+          # index drop), before anything takes a weaker lock on users (the
+          # foreign keys' SHARE ROW EXCLUSIVE, the index's SHARE): a
+          # transaction that asked for a weaker lock and then a stronger one
+          # could deadlock with an app transaction that read users and then
+          # writes it. Postgres would abort one of the two.
+          if 1 in versions, do: Workshop.Migrations.V1.role_column()
+          if 2 in versions and not keep_index?, do: Workshop.Migrations.V2.up()
+
+          # Then the Workshop's own tables, version by version.
+          for v <- versions, v != 2 do
+            if v == 1, do: Workshop.Migrations.V1.tables(), else: module(v).up()
           end
 
-          # Last, just before the stamp and the commit: the statements that
-          # take ACCESS EXCLUSIVE on the host's users table (v1's role column
-          # and check, v2's index drop), so that lock is held for as short a
-          # time as the transaction allows. Nothing in v3.. depends on them.
-          # v1's one-owner index is left out when v2 (which drops it) runs in
-          # the same call: users is not indexed only to be unindexed.
-          if 1 in versions, do: Workshop.Migrations.V1.users(one_owner_index: to < 2)
-          if 2 in versions, do: Workshop.Migrations.V2.up()
+          # v1's one-owner index (SHARE: weaker than the foreign keys' lock
+          # already held, so never a wait) only when it is to stay: a call
+          # that goes on to v2 drops it, so users is not indexed only to be
+          # unindexed.
+          if 1 in versions and keep_index?, do: Workshop.Migrations.V1.owner_index()
 
           record(to)
         end
@@ -263,6 +279,52 @@ defmodule Workshop.Migration do
     end
 
     :ok
+  end
+
+  @doc """
+  Allow any number of owners on a database whose `up/1` kept v1's
+  one-owner index (`keep_one_owner_index: true`): drop
+  `users_one_workshop_owner`, alone, in its own host migration (ACCESS
+  EXCLUSIVE on `users` for the drop, no scan). At version 1 it is v2 (the
+  drop and the stamp). Idempotent: with the index already gone it issues
+  nothing. Options: `lock_timeout:` as in `up/1`.
+  """
+  def allow_several_owners(opts \\ []) do
+    timeout = lock_timeout!(opts)
+    settle()
+
+    case state() do
+      :empty ->
+        raise ShapeError,
+              "Workshop.Migration.allow_several_owners/1 refused: there are no Workshop tables " <>
+                "here; nothing was changed. Run Workshop.Migration.up/1."
+
+      :unversioned ->
+        raise ShapeError,
+              "Workshop.Migration.allow_several_owners/1 refused: the Workshop's tables are here " <>
+                "with no version recorded; nothing was changed. Call Workshop.Migration.adopt() first."
+
+      {:at, 1} ->
+        up(version: 2, lock_timeout: timeout)
+
+      {:at, _} ->
+        if owner_index?() do
+          transactional!("allow_several_owners/1")
+          set_lock_timeout(timeout)
+          Workshop.Migrations.V2.up()
+        end
+
+        :ok
+    end
+  end
+
+  @doc "Whether v1's one-owner index is on the host's users table."
+  def owner_index? do
+    repo().query!(
+      "SELECT 1 FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid " <>
+        "WHERE x.indrelid = to_regclass('users') AND i.relname = 'users_one_workshop_owner'",
+      []
+    ).rows != []
   end
 
   @doc """
@@ -447,6 +509,17 @@ defmodule Workshop.Migration do
   end
 
   # ---- options, locks and the transaction ----
+
+  defp keep_one_owner_index!(opts) do
+    case Keyword.get(opts, :keep_one_owner_index, false) do
+      b when is_boolean(b) ->
+        b
+
+      other ->
+        raise ArgumentError,
+              "keep_one_owner_index must be true or false, not #{inspect(other)}"
+    end
+  end
 
   defp version!(opts, default) do
     case Keyword.get(opts, :version, default) do

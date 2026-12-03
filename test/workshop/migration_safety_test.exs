@@ -252,17 +252,21 @@ defmodule Workshop.MigrationSafetyTest do
     ~s{CREATE TABLE IF NOT EXISTS "workshop_pins" ("user_id" uuid, CONSTRAINT "workshop_pins_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "thread_id" bigint, CONSTRAINT "workshop_pins_thread_id_fkey" FOREIGN KEY ("thread_id") REFERENCES "workshop_threads"("id") ON DELETE CASCADE, "pinned_at" timestamp NOT NULL, PRIMARY KEY ("user_id","thread_id"))}
   ]
 
-  # From an empty database to the newest version: the catalog is read
-  # (at once, so first), the Workshop's tables are made, and only then,
-  # last before the stamp, the statements that take ACCESS EXCLUSIVE on
-  # users: the role column and its check in one statement (no one-owner
-  # index: v2 would drop it), and v2's drop (a no-op here).
-  @users_from_empty [@catalog_column, @catalog_check] ++
-                      @v1_tables ++ @later_tables ++ [@alter_users, @drop_index]
+  # From an empty database to the newest version: the catalog is read (at
+  # once, so first); then, before anything takes a weaker lock on users,
+  # the statements that take ACCESS EXCLUSIVE on it: the role column and
+  # its check in one statement (no one-owner index: v2 would drop it), and
+  # v2's drop (a no-op here); then the Workshop's tables.
+  @users_from_empty [@catalog_column, @catalog_check, @alter_users, @drop_index] ++
+                      @v1_tables ++ @later_tables
 
-  # From the adopted reference shape: v1 does not run; the later tables
-  # reference users(id), then v2 drops the one-owner index, last.
-  @users_from_adopted @later_tables ++ [@drop_index]
+  # From the adopted reference shape: v1 does not run; v2 drops the
+  # one-owner index first, then the later tables reference users(id).
+  @users_from_adopted [@drop_index] ++ @later_tables
+
+  @catalog_owner_index "SELECT 1 FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid WHERE x.indrelid = to_regclass('users') AND i.relname = 'users_one_workshop_owner'"
+
+  @owner_index ~s{CREATE UNIQUE INDEX "users_one_workshop_owner" ON "users" ("workshop_role") WHERE workshop_role = 'owner'}
 
   # v1's down, last in down(version: 1).
   @users_down_v1 [
@@ -331,19 +335,22 @@ defmodule Workshop.MigrationSafetyTest do
 
   defp users_exclusive?(sql), do: sql =~ ~r/^ALTER TABLE "?users"? / or sql == @drop_index
 
-  # Once a statement takes ACCESS EXCLUSIVE on users, nothing follows it
-  # but more of the same and the version stamp.
-  defp assert_users_exclusive_last(statements) do
-    i = Enum.find_index(statements, &users_exclusive?/1)
-    assert i, "no statement takes ACCESS EXCLUSIVE on users"
-    tail = Enum.drop(statements, i)
+  # A statement that takes a weaker lock on users: a foreign key to it
+  # (SHARE ROW EXCLUSIVE), an index on it (SHARE).
+  defp users_weaker?(sql),
+    do: sql =~ ~s{REFERENCES "users"} or sql =~ ~r/^CREATE (UNIQUE )?INDEX .* ON "?users"? /
 
-    assert Enum.all?(
-             tail,
-             &(users_exclusive?(&1) or
-                 &1 =~ ~r/^COMMENT ON TABLE public\.workshop_threads IS '\d+'$/)
-           ),
-           inspect(tail, pretty: true)
+  # No statement taking a lock on users precedes one taking ACCESS
+  # EXCLUSIVE on it: the transaction never asks for a stronger lock on
+  # users than one it holds, so it cannot deadlock with an app transaction
+  # that read users and then writes it.
+  defp assert_users_exclusive_first(statements) do
+    exclusive = for {s, i} <- Enum.with_index(statements), users_exclusive?(s), do: i
+    weaker = for {s, i} <- Enum.with_index(statements), users_weaker?(s), do: i
+
+    if exclusive != [] and weaker != [] do
+      assert Enum.max(exclusive) < Enum.min(weaker), inspect(statements, pretty: true)
+    end
   end
 
   test "every statement up/1 issues: no row written outside workshop_*, users named exactly as listed, host rows unchanged" do
@@ -358,7 +365,7 @@ defmodule Workshop.MigrationSafetyTest do
     assert writes_outside_workshop(statements) == []
     refute Enum.any?(statements, &(&1 =~ "host_orders"))
     assert naming_users(statements) == @users_from_empty
-    assert_users_exclusive_last(statements)
+    assert_users_exclusive_first(statements)
 
     assert Enum.filter(statements, &String.starts_with?(&1, "DO")) ==
              Enum.map(@do_blocks, &String.trim/1)
@@ -390,12 +397,9 @@ defmodule Workshop.MigrationSafetyTest do
     assert writes_outside_workshop(statements) == []
     refute Enum.any?(statements, &(&1 =~ "host_orders"))
     assert naming_users(statements) == @users_from_adopted
-    assert_users_exclusive_last(statements)
+    assert_users_exclusive_first(statements)
 
-    assert Enum.take(statements, -2) == [
-             @drop_index,
-             "COMMENT ON TABLE public.workshop_threads IS '8'"
-           ]
+    assert List.last(statements) == "COMMENT ON TABLE public.workshop_threads IS '8'"
 
     assert sums(ref) == before
 
@@ -413,13 +417,13 @@ defmodule Workshop.MigrationSafetyTest do
     assert sums(ref) == before
   end
 
-  test "a call that stops at v2 still drops the one-owner index, last" do
+  test "a call that stops at v2 still drops the one-owner index" do
     {ref, _} = fresh("workshop_test_audit_v2")
     reference(ref)
     migrate(ref, fn -> Workshop.Migration.adopt() end)
     statements = audit(fn -> migrate(ref, fn -> Workshop.Migration.up(version: 2) end) end)
     assert naming_users(statements) == [@drop_index]
-    assert_users_exclusive_last(statements)
+    assert_users_exclusive_first(statements)
 
     assert one(
              ref,
@@ -427,6 +431,125 @@ defmodule Workshop.MigrationSafetyTest do
            ) ==
              0
   end
+
+  test "the short-lock pattern: adopt + up(2), then up(8), each holding one kind of lock on users" do
+    {ref, _} = fresh("workshop_test_two_step")
+    reference(ref)
+    seed_host(ref)
+    before = sums(ref)
+
+    one =
+      audit(fn ->
+        migrate(ref, fn ->
+          Workshop.Migration.adopt()
+          Workshop.Migration.up(version: 2)
+        end)
+      end)
+
+    two = audit(fn -> migrate(ref, fn -> Workshop.Migration.up(version: 8) end) end)
+
+    # Transaction one: the index drop is its only contact with users.
+    assert naming_users(one) == [@drop_index]
+    # Transaction two: no ACCESS EXCLUSIVE on users, only foreign keys.
+    refute Enum.any?(two, &users_exclusive?/1)
+    assert naming_users(two) == @later_tables
+    assert writes_outside_workshop(one ++ two) == []
+    assert version(ref) == "8"
+    assert sums(ref) == before
+
+    # The same end as one up(8).
+    {single, _} = fresh("workshop_test_two_step_single")
+    reference(single)
+    seed_host(single)
+
+    migrate(single, fn ->
+      Workshop.Migration.adopt()
+      Workshop.Migration.up(version: 8)
+    end)
+
+    assert shape(ref) == shape(single)
+  end
+
+  test "keep_one_owner_index: no ACCESS EXCLUSIVE on users; allow_several_owners drops it alone, once" do
+    {ref, _} = fresh("workshop_test_keep_index")
+    reference(ref)
+    seed_host(ref)
+    before = sums(ref)
+
+    statements =
+      audit(fn ->
+        migrate(ref, fn ->
+          Workshop.Migration.adopt()
+          Workshop.Migration.up(version: 8, keep_one_owner_index: true)
+        end)
+      end)
+
+    assert version(ref) == "8"
+    assert naming_users(statements) == @later_tables
+    refute Enum.any?(statements, &users_exclusive?/1)
+    assert owner_index(ref) == 1
+    assert sums(ref) == before
+
+    # Re-runs, kept or not, change nothing: v2 is behind the database.
+    for opts <- [[keep_one_owner_index: true], []] do
+      again = audit(fn -> migrate(ref, fn -> Workshop.Migration.up([version: 8] ++ opts) end) end)
+      assert Enum.all?(again, &String.starts_with?(&1, "SELECT")), inspect(again)
+      assert owner_index(ref) == 1
+    end
+
+    # The shape is a v8 one plus v1's index.
+    {lib, _} = fresh("workshop_test_keep_index_lib")
+    users(lib)
+    seed_host(lib)
+    migrate(lib, fn -> Workshop.Migration.up(version: 8) end)
+    kept = shape(ref)
+    assert Map.delete(kept, :indexes) == Map.delete(shape(lib), :indexes)
+
+    assert Enum.reject(kept.indexes, fn [_, name, _] -> name == "users_one_workshop_owner" end) ==
+             shape(lib).indexes
+
+    # Allowing several owners: the drop, alone; then nothing.
+    dropping = audit(fn -> migrate(ref, fn -> Workshop.Migration.allow_several_owners() end) end)
+    assert naming_users(dropping) == [@catalog_owner_index, @drop_index]
+    assert owner_index(ref) == 0
+    assert version(ref) == "8"
+    assert shape(ref) == shape(lib)
+
+    again = audit(fn -> migrate(ref, fn -> Workshop.Migration.allow_several_owners() end) end)
+    assert Enum.all?(again, &String.starts_with?(&1, "SELECT")), inspect(again)
+
+    # At version 1 it is v2: the drop and the stamp.
+    {v1, _} = fresh("workshop_test_keep_index_v1")
+    reference(v1)
+    migrate(v1, fn -> Workshop.Migration.adopt() end)
+    migrate(v1, fn -> Workshop.Migration.allow_several_owners() end)
+    assert version(v1) == "2"
+    assert owner_index(v1) == 0
+
+    # From an empty database the index is made, after the tables (SHARE,
+    # under the foreign keys' stronger lock already held).
+    {empty, _} = fresh("workshop_test_keep_index_empty")
+    users(empty)
+
+    statements =
+      audit(fn ->
+        migrate(empty, fn -> Workshop.Migration.up(version: 8, keep_one_owner_index: true) end)
+      end)
+
+    assert naming_users(statements) ==
+             [@catalog_column, @catalog_check, @catalog_owner_index, @alter_users] ++
+               @v1_tables ++ @later_tables ++ [@owner_index]
+
+    assert_users_exclusive_first(statements)
+    assert owner_index(empty) == 1
+
+    assert_raise ArgumentError, fn ->
+      migrate(empty, fn -> Workshop.Migration.up(keep_one_owner_index: "yes") end)
+    end
+  end
+
+  defp owner_index(pid),
+    do: one(pid, "SELECT count(*) FROM pg_indexes WHERE indexname = 'users_one_workshop_owner'")
 
   test "the down paths: no row written outside workshop_*, users named exactly as listed, locks before counts" do
     {db, _} = fresh("workshop_test_audit_down")
@@ -492,7 +615,7 @@ defmodule Workshop.MigrationSafetyTest do
     users_ddl = naming_users(statements) -- [@catalog_column, @catalog_check]
 
     refute Enum.any?(users_ddl, &String.starts_with?(&1, "ALTER TABLE users")), inspect(users_ddl)
-    assert users_ddl == @v1_tables ++ @later_tables ++ [@drop_index]
+    assert users_ddl == [@drop_index] ++ @v1_tables ++ @later_tables
   end
 
   test "a decoy schema's same-named objects never make a check be skipped" do

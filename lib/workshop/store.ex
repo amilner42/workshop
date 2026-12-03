@@ -62,6 +62,28 @@ defmodule Workshop.Store do
   def set_role(user_id, role) when role in [nil, "owner", "member"] do
     query!("UPDATE users SET workshop_role = $2 WHERE id = $1::text::uuid", [user_id, role])
     :ok
+  rescue
+    # A host that kept v1's one-owner index (docs/host.md, "Keeping one
+    # owner"): a second owner is refused by it, said as a sentence.
+    e in Postgrex.Error ->
+      if one_owner_violation?(e), do: {:error, :one_owner_index}, else: reraise(e, __STACKTRACE__)
+  end
+
+  defp one_owner_violation?(%Postgrex.Error{postgres: %{code: :unique_violation} = pg}),
+    do: Map.get(pg, :constraint) == "users_one_workshop_owner"
+
+  defp one_owner_violation?(_), do: false
+
+  @doc """
+  Whether v1's one-owner index is still there (a host that kept it:
+  docs/host.md, "Keeping one owner"), so a second owner would be refused.
+  """
+  def one_owner_index? do
+    query!(
+      "SELECT 1 FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid " <>
+        "WHERE x.indrelid = to_regclass('users') AND i.relname = 'users_one_workshop_owner'",
+      []
+    ).rows != []
   end
 
   @doc "Every account holding a role, `[{id, name}]` (whom a message may tag)."

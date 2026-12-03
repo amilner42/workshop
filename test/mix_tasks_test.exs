@@ -57,6 +57,38 @@ defmodule Workshop.MixTasksTest do
     assert role_of(second.id) == nil
   end
 
+  test "while the host keeps v1's one-owner index, a second owner is refused with a sentence" do
+    first = account("owner")
+    second = account("member")
+
+    # As a host that kept it (docs/host.md, "Keeping one owner"); the
+    # sandbox rolls it back with the test.
+    Repo.query!(
+      "CREATE UNIQUE INDEX users_one_workshop_owner ON users (workshop_role) " <>
+        "WHERE workshop_role = 'owner'",
+      []
+    )
+
+    assert Workshop.Roles.grant(second.name, "owner", false) == {:error, :one_owner_index}
+    assert Workshop.Roles.grant(second.name, "owner", true) == {:error, :one_owner_index}
+
+    Mix.Tasks.Workshop.Grant.run([second.name, "--role", "owner", "--write"])
+    assert_received {:mix_shell, :info, [line]}
+    assert line == Workshop.Release.one_owner_sentence()
+    assert line =~ "This Workshop allows one owner at most"
+    assert line =~ "Workshop.Migration.allow_several_owners()"
+    assert role_of(second.id) == "member"
+    assert role_of(first.id) == "owner"
+
+    # The owner again, and a member: unchanged rules.
+    assert {:ok, _} = Workshop.Roles.grant(first.name, "owner", true)
+    assert {:ok, _} = Workshop.Roles.grant(second.name, "member", true)
+
+    # A race past the check (two grants at once): the index's refusal is
+    # the same answer, never a raw unique violation.
+    assert Workshop.Store.set_role(second.id, "owner") == {:error, :one_owner_index}
+  end
+
   test "mint, list and revoke a builder agent, dry runs first; the token once" do
     user = account("member")
     Mix.Tasks.Workshop.Agent.run(["mint", user.name])

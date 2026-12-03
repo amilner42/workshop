@@ -81,9 +81,22 @@ defmodule Workshop.Release do
 
       {:error, :bad_role} ->
         say.("The role is owner or member")
+
+      {:error, :one_owner_index} ->
+        say.(one_owner_sentence())
     end
 
     result
+  end
+
+  @doc """
+  What a second owner's grant answers while the host keeps v1's one-owner
+  index (docs/host.md, "Keeping one owner").
+  """
+  def one_owner_sentence do
+    "This Workshop allows one owner at most (it keeps the users_one_workshop_owner index): " <>
+      "make the owner a member first, or allow several owners with a migration calling " <>
+      "Workshop.Migration.allow_several_owners()"
   end
 
   @doc """

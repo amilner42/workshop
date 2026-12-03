@@ -38,15 +38,17 @@ defmodule Workshop.Migrations.V1 do
   @role_check "workshop_role IS NULL OR workshop_role IN ('owner', 'member')"
 
   def up do
+    role_column()
     tables()
-    users(one_owner_index: true)
+    owner_index()
   end
 
   @doc """
   The Workshop's own v1 tables (no statement on `users` but their foreign
-  keys to it). `Workshop.Migration.up/1` runs these first and `users/1`
-  last, so the ACCESS EXCLUSIVE lock on `users` is taken just before the
-  commit.
+  keys to it, SHARE ROW EXCLUSIVE). `Workshop.Migration.up/1` runs
+  `role_column/0` (ACCESS EXCLUSIVE on `users`, when anything is missing)
+  before these and `owner_index/0` (SHARE) after, so a call never asks
+  for a stronger lock on `users` than one it already holds.
   """
   def tables do
     create_if_not_exists table(:workshop_threads, primary_key: false) do
@@ -180,16 +182,14 @@ defmodule Workshop.Migrations.V1 do
   end
 
   @doc """
-  The host's users table: the catalog is read first, and a statement is
-  issued only for what is missing, so a users table that already holds
-  the role column, its check (and the index) sees no DDL and no lock.
-  When both are missing they are added in one statement: one lock, one
-  check of the (all null) column. `one_owner_index: false` leaves out the
-  one-owner index, for a run that goes on to v2 (which drops it): users is
-  then never indexed only to be unindexed. The catalog is read for the
+  The host's users table's role column and its check: the catalog is read
+  first, and a statement is issued only for what is missing, so a users
+  table that already holds both sees no DDL and no lock. When both are
+  missing they are added in one statement (ACCESS EXCLUSIVE: no rewrite,
+  one pass to check the all-null column). The catalog is read for the
   `users` that `to_regclass` resolves, never another schema's.
   """
-  def users(opts) do
+  def role_column do
     column? = exists?("SELECT 1 FROM pg_attribute
        WHERE attrelid = to_regclass('users') AND attname = 'workshop_role' AND NOT attisdropped")
 
@@ -211,10 +211,15 @@ defmodule Workshop.Migrations.V1 do
           "ALTER TABLE users ADD CONSTRAINT users_workshop_role_known CHECK (#{@role_check})"
         )
     end
+  end
 
-    # One owner at most: the one account whose tap approves.
-    if Keyword.fetch!(opts, :one_owner_index) and
-         not exists?("SELECT 1 FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
+  @doc """
+  One owner at most (the one account whose tap approves): v1's unique
+  partial index, made only where it is missing (SHARE on `users`, one
+  pass). Left out by a call that goes on to v2, which drops it.
+  """
+  def owner_index do
+    if not exists?("SELECT 1 FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
             WHERE x.indrelid = to_regclass('users') AND i.relname = 'users_one_workshop_owner'") do
       create unique_index(:users, [:workshop_role],
                where: "workshop_role = 'owner'",
