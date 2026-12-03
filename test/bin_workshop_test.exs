@@ -1017,8 +1017,9 @@ defmodule Workshop.BinWorkshopTest do
         ])
 
       asked = out |> String.trim() |> String.to_integer()
-      {out, 0} = live(c, ["truth", "get", "#{asked}"])
-      assert Jason.decode!(out)["truth"]["asked_by"]["id"] == owner.id
+
+      assert Repo.query!("SELECT asked_by::text FROM workshop_truths WHERE id = $1", [asked]).rows ==
+               [[owner.id]]
 
       # Off: 18, said plainly, brief included.
       Application.put_env(:workshop, :truths, false)

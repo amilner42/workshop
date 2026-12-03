@@ -38,13 +38,11 @@ defmodule Workshop.Truths.Store do
   @now "(now() AT TIME ZONE 'UTC')"
   defp ms(col), do: "(extract(epoch from #{col}) * 1000)::bigint"
 
-  @agent_name "(coalesce((SELECT u.name FROM users u WHERE u.id = a.user_id), 'Someone') || '''s agent')"
-
   @cols """
   t.id, t.line, t.use_when, t.body, t.state, t.replaces_id,
   (SELECT n.id FROM workshop_truths n WHERE n.replaces_id = t.id),
   t.retired_reason, t.thread_id, t.message_id, t.author_kind, t.agent_id,
-  (SELECT #{@agent_name} FROM workshop_agents a WHERE a.id = t.agent_id),
+  (coalesce((SELECT u.name FROM users u WHERE u.id = t.author_person), 'Someone') || '''s agent'),
   t.asked_by::text, (SELECT u.name FROM users u WHERE u.id = t.asked_by),
   (extract(epoch from t.inserted_at) * 1000)::bigint,
   (extract(epoch from t.confirmed_at) * 1000)::bigint,
@@ -55,7 +53,8 @@ defmodule Workshop.Truths.Store do
   t.boots, t.finds, t.gets, t.cites,
   coalesce((SELECT array_agg(g.tag ORDER BY g.tag) FROM workshop_truth_tags g WHERE g.truth_id = t.id), '{}'),
   (SELECT d.thread_id FROM workshop_truth_disputes d WHERE d.truth_id = t.id AND d.state = 'open'),
-  (SELECT a.user_id::text FROM workshop_agents a WHERE a.id = t.agent_id)
+  t.author_person::text, t.asked_message_id, t.builder_cites,
+  (SELECT count(DISTINCT c.thread_id) FROM workshop_truth_cites c WHERE c.truth_id = t.id AND c.by_kind = 'deployer')
   """
 
   defp truth_map([
@@ -88,7 +87,10 @@ defmodule Workshop.Truths.Store do
          cites,
          tags,
          correction_thread_id,
-         agent_user_id
+         agent_user_id,
+         asked_message_id,
+         builder_cites,
+         deployer_threads
        ]) do
     %{
       id: id,
@@ -106,6 +108,7 @@ defmodule Workshop.Truths.Store do
       agent_name: agent_name,
       agent_user_id: agent_user_id,
       asked_by: asked_by && %{id: asked_by, name: asked_name || "Someone"},
+      asked_message_id: asked_message_id,
       created_ms: created_ms,
       confirmed_ms: confirmed_ms,
       confirmed_by:
@@ -113,9 +116,11 @@ defmodule Workshop.Truths.Store do
           %{id: confirmed_by, name: confirmed_name || "Someone", role: confirmed_role},
       confirmed_role: confirmed_role,
       reviewed_ms: reviewed_ms,
+      reviewed: reviewed_ms != nil,
       pinned: pinned,
       ended_ms: ended_ms,
-      reads: %{boots: boots, finds: finds, gets: gets, cites: cites},
+      reads: %{boots: boots, finds: finds, gets: gets, cites: cites, builder_cites: builder_cites},
+      deployer_threads: deployer_threads,
       tags: tags || [],
       correction_thread_id: correction_thread_id,
       flags: []
@@ -134,8 +139,8 @@ defmodule Workshop.Truths.Store do
   defp flags_of(ids) do
     query!(
       "SELECT d.truth_id, d.id, d.opened_agent_id, " <>
-        "(SELECT #{@agent_name} FROM workshop_agents a WHERE a.id = d.opened_agent_id), d.reason, " <>
-        "#{ms("d.inserted_at")} FROM workshop_truth_disputes d " <>
+        "(coalesce((SELECT u.name FROM users u WHERE u.id = d.opened_person), 'Someone') || '''s agent'), " <>
+        "d.reason, #{ms("d.inserted_at")} FROM workshop_truth_disputes d " <>
         "WHERE d.truth_id = ANY($1) AND d.state = 'flagged' ORDER BY d.id",
       [ids]
     ).rows
@@ -191,8 +196,8 @@ defmodule Workshop.Truths.Store do
   """
   def bump(_column, []), do: :ok
 
-  def bump(column, ids) when column in [:boots, :finds, :gets, :cites] do
-    used = if column == :boots, do: "", else: ", last_used_at = #{@now}"
+  def bump(column, ids) when column in [:boots, :finds, :gets, :cites, :builder_cites] do
+    used = if column in [:boots, :builder_cites], do: "", else: ", last_used_at = #{@now}"
 
     sql =
       "UPDATE workshop_truths SET #{column} = #{column} + 1#{used} WHERE id IN " <>
@@ -218,7 +223,7 @@ defmodule Workshop.Truths.Store do
   # ---------- An agent's reads ----------
 
   # Unreviewed: a builder wrote it and no owner has confirmed it.
-  @unreviewed "(t.agent_id IS NOT NULL AND t.reviewed_at IS NULL)"
+  @unreviewed "(t.author_kind = 'builder' AND t.reviewed_at IS NULL)"
 
   @doc """
   `brief`'s rows: the live pinned truths; the ids of pinned truths now
@@ -245,14 +250,16 @@ defmodule Workshop.Truths.Store do
     index =
       truths(
         "SELECT #{@cols} FROM workshop_truths t WHERE #{live_sql()} AND t.pinned_at IS NULL " <>
-          "AND NOT #{@unreviewed} ORDER BY t.cites DESC, t.id DESC LIMIT $1",
+          "AND NOT #{@unreviewed} ORDER BY (t.reviewed_at IS NOT NULL) DESC, " <>
+          "(SELECT count(DISTINCT c.thread_id) FROM workshop_truth_cites c " <>
+          "WHERE c.truth_id = t.id AND c.by_kind = 'deployer') DESC, t.id DESC LIMIT $1",
         [index_cap + 1]
       )
 
     unreviewed =
       truths(
         "SELECT #{@cols} FROM workshop_truths t WHERE #{live_sql()} AND t.pinned_at IS NULL " <>
-          "AND #{@unreviewed} ORDER BY t.cites DESC, t.id DESC LIMIT $1",
+          "AND #{@unreviewed} ORDER BY t.id DESC LIMIT $1",
         [unreviewed_cap + 1]
       )
 
@@ -313,7 +320,7 @@ defmodule Workshop.Truths.Store do
     )
   end
 
-  @link_by "(SELECT #{@agent_name} FROM workshop_agents a WHERE a.id = l.agent_id)"
+  @link_by "(coalesce((SELECT u.name FROM users u WHERE u.id = l.by_person), 'Someone') || '''s agent')"
 
   @doc """
   The pointers out of a truth: `%{id, note, by, truth}` each (`by`: who
@@ -383,18 +390,19 @@ defmodule Workshop.Truths.Store do
   # A truth's row, locked for a transition, with its open dispute.
   defp lock(id) do
     case query!(
-           "SELECT t.state, t.pinned_at IS NOT NULL, t.line, t.agent_id, " <>
+           "SELECT t.state, t.pinned_at IS NOT NULL, t.line, t.agent_id, t.reviewed_at IS NOT NULL, " <>
              "(SELECT d.id FROM workshop_truth_disputes d WHERE d.truth_id = t.id AND d.state = 'open'), " <>
              "(SELECT d.thread_id FROM workshop_truth_disputes d WHERE d.truth_id = t.id AND d.state = 'open'), " <>
              "(SELECT d.opened_by::text FROM workshop_truth_disputes d WHERE d.truth_id = t.id AND d.state = 'open') " <>
              "FROM workshop_truths t WHERE t.id = $1 FOR UPDATE",
            [id]
          ).rows do
-      [[state, pinned, line, agent_id, dispute, thread, opener]] ->
+      [[state, pinned, line, agent_id, reviewed, dispute, thread, opener]] ->
         %{
           id: id,
           state: state,
           pinned: pinned,
+          reviewed: reviewed,
           line: line,
           agent_id: agent_id,
           dispute: dispute,
@@ -432,7 +440,8 @@ defmodule Workshop.Truths.Store do
       query!(
         "SELECT count(*) FILTER (WHERE inserted_at > #{@now} - interval '1 day'), " <>
           "count(*) FILTER (WHERE state = 'active') FROM workshop_truths " <>
-          "WHERE author_kind = 'agent' AND agent_id IS NOT DISTINCT FROM $1",
+          "WHERE author_kind IN ('deployer', 'builder') AND agent_id IS NOT DISTINCT FROM $1 " <>
+          "AND author_kind = CASE WHEN $1::bigint IS NULL THEN 'deployer' ELSE 'builder' END",
         [agent_id]
       ).rows
 
@@ -449,7 +458,8 @@ defmodule Workshop.Truths.Store do
   def asker(thread_id, message_id) do
     case query!(
            "SELECT m.user_id::text FROM workshop_messages m WHERE m.id = $1 AND m.thread_id = $2 " <>
-             "AND m.author_kind = 'user' AND m.kind = 'text' AND NOT m.aside AND m.user_id IS NOT NULL",
+             "AND m.author_kind = 'user' AND m.kind = 'text' AND NOT m.aside AND m.user_id IS NOT NULL " <>
+             "AND EXISTS (SELECT 1 FROM users u WHERE u.id = m.user_id AND u.workshop_role IS NOT NULL)",
            [message_id, thread_id]
          ).rows do
       [[id]] -> id
@@ -499,15 +509,20 @@ defmodule Workshop.Truths.Store do
             )
           )
 
-      # Truths first, then the thread: the lock order.
+      # Truths first, all of them in one statement in ascending order, then
+      # the thread: the lock order (two crossing saves never deadlock).
+      lock_all!(Enum.reject([draft.replaces | Enum.map(draft.links, &elem(&1, 0))], &is_nil/1))
       replaced = draft.replaces && replace_lock!(draft)
       links_live!(Enum.map(draft.links, fn {to, _} -> to end))
+      asker = asker(draft.thread_id, draft.asked)
 
       [[id]] =
         query!(
           "INSERT INTO workshop_truths (line, use_when, body, state, valid_from, replaces_id, thread_id, " <>
-            "author_kind, agent_id, asked_by, inserted_at) VALUES ($1, $2, $3, 'active', #{@now}, $4, $5, " <>
-            "'agent', $6, $7::text::uuid, #{@now}) RETURNING id",
+            "author_kind, agent_id, author_person, asked_by, asked_message_id, inserted_at) " <>
+            "VALUES ($1, $2, $3, 'active', #{@now}, $4, $5, " <>
+            "CASE WHEN $6::bigint IS NULL THEN 'deployer' ELSE 'builder' END, $6, " <>
+            "(SELECT a.user_id FROM workshop_agents a WHERE a.id = $6), $7::text::uuid, $8, #{@now}) RETURNING id",
           [
             draft.line,
             draft.use_when,
@@ -515,7 +530,8 @@ defmodule Workshop.Truths.Store do
             draft.replaces,
             draft.thread_id,
             draft.agent_id,
-            asker(draft.thread_id, draft.asked)
+            asker,
+            asker && draft.asked
           ]
         ).rows
 
@@ -553,6 +569,18 @@ defmodule Workshop.Truths.Store do
     end
   end
 
+  # Every truth a save names, locked in one statement in ascending order.
+  defp lock_all!([]), do: :ok
+
+  defp lock_all!(ids) do
+    query!(
+      "SELECT t.id FROM workshop_truths t WHERE t.id = ANY($1) ORDER BY t.id FOR UPDATE",
+      [Enum.uniq(ids)]
+    )
+
+    :ok
+  end
+
   # Every end of a pointer (or citation) is live, held so until the commit.
   defp links_live!([]), do: :ok
 
@@ -581,8 +609,9 @@ defmodule Workshop.Truths.Store do
 
   defp insert_link(from, to, note, agent_id) do
     query!(
-      "INSERT INTO workshop_truth_links (from_id, to_id, note, by_kind, agent_id, inserted_at) " <>
-        "VALUES ($1, $2, $3, $4, $5, #{@now}) ON CONFLICT (from_id, to_id) DO NOTHING",
+      "INSERT INTO workshop_truth_links (from_id, to_id, note, by_kind, agent_id, by_person, inserted_at) " <>
+        "VALUES ($1, $2, $3, $4, $5, (SELECT a.user_id FROM workshop_agents a WHERE a.id = $5), #{@now}) " <>
+        "ON CONFLICT (from_id, to_id) DO NOTHING",
       [from, to, note, if(agent_id, do: "builder", else: "deployer"), agent_id]
     )
   end
@@ -668,7 +697,7 @@ defmodule Workshop.Truths.Store do
           [locked.dispute, state, user]
         )
 
-        [event!("resolved", locked.id, locked.dispute_thread, user)]
+        [event!("resolved", locked.id, locked.dispute_thread, by)]
       else
         []
       end
@@ -681,7 +710,7 @@ defmodule Workshop.Truths.Store do
             _ -> nil
           end
 
-        [event!("pin_dropped", successor, succ_thread, user)]
+        [event!("pin_dropped", successor, succ_thread, by)]
       else
         []
       end
@@ -689,15 +718,24 @@ defmodule Workshop.Truths.Store do
     resolved ++ pin
   end
 
-  defp event!(kind, truth_id, thread_id, actor_id) do
-    query!(
-      "INSERT INTO workshop_truth_events (kind, truth_id, thread_id, actor_id, inserted_at) " <>
-        "VALUES ($1, $2, $3, $4::text::uuid, #{@now})",
-      [kind, truth_id, thread_id, actor_id]
-    )
+  # Who did it, as an event row keeps it: a person, the deployer or a
+  # builder (and that builder's person, read now, kept for good).
+  defp actor({:user, id}), do: {"user", id, nil}
+  defp actor({:agent, nil}), do: {"deployer", nil, nil}
+  defp actor(:deployer), do: {"deployer", nil, nil}
+  defp actor({:agent, agent_id}), do: {"builder", nil, agent_id}
+  defp actor({:builder, agent_id}), do: {"builder", nil, agent_id}
+
+  defp event!(kind, truth_id, thread_id, by) do
+    {actor_kind, user, agent} = actor(by)
 
     [[id]] =
-      query!("SELECT currval(pg_get_serial_sequence('workshop_truth_events', 'id'))", []).rows
+      query!(
+        "INSERT INTO workshop_truth_events (kind, truth_id, thread_id, actor_id, actor_kind, actor_agent_id, " <>
+          "actor_person, inserted_at) VALUES ($1, $2, $3, $4::text::uuid, $5, $6, " <>
+          "(SELECT a.user_id FROM workshop_agents a WHERE a.id = $6), #{@now}) RETURNING id",
+        [kind, truth_id, thread_id, user, actor_kind, agent]
+      ).rows
 
     {kind, truth_id, thread_id, id}
   end
@@ -800,9 +838,11 @@ defmodule Workshop.Truths.Store do
   end
 
   @doc """
-  A builder flags a live truth: a flag row with its reason (five a day,
-  one open a builder a truth), the owners' bell; nothing withheld, no
-  line, no thread. `{:ok, %{flag_id, events}}` or `{:error, e}`.
+  A builder flags a live truth: a flag row with its reason (300
+  characters at most, checked by the caller), five a day and five open at
+  a time, one open a builder a truth; the owners' bell names this builder.
+  Nothing withheld, no line, no thread. `{:ok, %{flag_id, events}}` or
+  `{:error, e}`.
   """
   def flag(id, agent_id, reason) when is_integer(agent_id) do
     repo().transaction(fn ->
@@ -815,6 +855,19 @@ defmodule Workshop.Truths.Store do
         "Five flags a day. Say it in a thread instead."
       )
 
+      [[open]] =
+        query!(
+          "SELECT count(*) FROM workshop_truth_disputes WHERE opened_agent_id = $1 " <>
+            "AND opened_kind = 'builder' AND state = 'flagged'",
+          [agent_id]
+        ).rows
+
+      if open >= Truths.builder_open_flags(),
+        do:
+          repo().rollback(
+            Truths.budget_error("dispute_budget", "Five open flags at a time. Wait for a person.")
+          )
+
       locked = lock(id) || repo().rollback(Workshop.Rules.not_found())
 
       if locked.state != "active",
@@ -822,15 +875,17 @@ defmodule Workshop.Truths.Store do
 
       flag_id =
         case query!(
-               "INSERT INTO workshop_truth_disputes (truth_id, opened_kind, opened_agent_id, reason, state, inserted_at) " <>
-                 "VALUES ($1, 'builder', $2, $3, 'flagged', #{@now}) ON CONFLICT DO NOTHING RETURNING id",
+               "INSERT INTO workshop_truth_disputes (truth_id, opened_kind, opened_agent_id, opened_person, " <>
+                 "reason, state, inserted_at) VALUES ($1, 'builder', $2, " <>
+                 "(SELECT a.user_id FROM workshop_agents a WHERE a.id = $2), $3, 'flagged', #{@now}) " <>
+                 "ON CONFLICT DO NOTHING RETURNING id",
                [id, agent_id, reason]
              ).rows do
           [[f]] -> f
           _ -> repo().rollback({:conflict, "flagged", "This agent flagged that truth already."})
         end
 
-      %{flag_id: flag_id, events: [event!("flagged", id, nil, nil)]}
+      %{flag_id: flag_id, events: [event!("flagged", id, nil, {:builder, agent_id})]}
     end)
   end
 
@@ -851,27 +906,31 @@ defmodule Workshop.Truths.Store do
   @doc """
   Dispute an active truth, in one transaction (docs/workshop.md, "The
   correction flow"): `by` `{:user, id}` or `:deployer` (a builder only
-  flags), `name` who signs the lines, `reason` (nil: "This is wrong.").
-  At most ten a day a person, twenty the deployer (counted under a lock).
+  flags), `role` the person's (nil: the deployer), `name` who signs the
+  lines, `reason` (nil: "This is wrong."). At most ten a day a person
+  (withdrawals count), twenty the deployer; a member whose dispute of this
+  truth an owner kept in the last seven days may not dispute it again.
   The truth first (FOR UPDATE), then the threads: the correction thread
-  (nobody's, `wrong-<id>`), its first message, the dispute row, the flags
-  promoted, a `dispute` line in each thread that cited it lately, the
-  bell's event. `{:ok, %{thread_id, messages, events}}`, or `{:error, e}`
-  (`{:open, thread_id}` when one is open; `:not_live`).
+  (nobody's, named, `wrong-<id>`), its first message, the dispute row,
+  the flags promoted, a `dispute` line in each thread that cited it lately
+  and is the deployer's or the truth's author's (at most once a truth a
+  day), the bell's event. `{:ok, %{thread_id, messages, events}}`, or
+  `{:error, e}` (`{:open, thread_id}` when one is open; `:not_live`).
   """
-  def dispute(id, by, name, reason) do
+  def dispute(id, by, role, name, reason) do
     repo().transaction(fn ->
       {user, kind} =
         case by do
           {:user, u} ->
             query!("SELECT pg_advisory_xact_lock($1)", [:erlang.phash2({:workshop_disputes, u})])
+            person_budget!(u)
 
-            count_today!(
-              "opened_by = $1::text::uuid AND opened_kind = 'user'",
-              [u],
-              Truths.person_disputes_day(),
-              "Ten disputes a day. Say it in a thread instead."
-            )
+            if role != "owner" and kept_against?(id, u),
+              do:
+                repo().rollback(
+                  {:conflict, "kept_recently",
+                   "An owner kept this truth against your dispute this week. Say it in a thread instead."}
+                )
 
             {u, "user"}
 
@@ -905,9 +964,9 @@ defmodule Workshop.Truths.Store do
         [id]
       )
 
-      # Nobody's thread, the deployer's for good: never moved.
+      # Nobody's thread, the deployer's for good: never moved, never renamed.
       thread =
-        Workshop.Store.create_thread(Truths.correction_title(id), nil) ||
+        Workshop.Store.create_thread(Truths.correction_title(id), nil, true) ||
           repo().rollback(Workshop.Rules.not_found())
 
       query!("UPDATE workshop_threads SET truth_id = $2 WHERE id = $1", [thread.id, id])
@@ -922,23 +981,37 @@ defmodule Workshop.Truths.Store do
       first =
         case by do
           {:user, u} ->
-            guarded!(%{
-              draft(thread.id, nil, "text", u, nil, reason || "This is wrong.")
-              | truth_id: nil
-            })
+            guarded!(draft(thread.id, nil, "text", u, nil, reason || "This is wrong."))
 
           :deployer ->
             dispute_line!(thread.id, id, :deployer, "#{name} says a truth is wrong: #{reason}")
         end
 
-      citing =
+      # Once a truth a day, and only where the deployer or the truth's own
+      # author agent listens.
+      lined_today? =
         query!(
-          "SELECT c.thread_id FROM workshop_truth_cites c WHERE c.truth_id = $1 AND c.thread_id <> $2 " <>
-            "AND c.inserted_at > #{@now} - interval '#{Truths.cited_window_days()} days' " <>
-            "GROUP BY c.thread_id ORDER BY max(c.inserted_at) DESC LIMIT $3",
-          [id, thread.id, Truths.dispute_lines()]
-        ).rows
-        |> List.flatten()
+          "SELECT 1 FROM workshop_messages WHERE truth_id = $1 AND kind = 'dispute' AND thread_id <> $2 " <>
+            "AND inserted_at > #{@now} - interval '1 day' LIMIT 1",
+          [id, thread.id]
+        ).num_rows > 0
+
+      citing =
+        if lined_today? do
+          []
+        else
+          query!(
+            "SELECT c.thread_id FROM workshop_truth_cites c JOIN workshop_threads th ON th.id = c.thread_id " <>
+              "WHERE c.truth_id = $1 AND c.thread_id <> $2 " <>
+              "AND c.inserted_at > #{@now} - interval '#{Truths.cited_window_days()} days' " <>
+              "AND (th.agent_id IS NULL OR th.agent_id = $4 OR NOT EXISTS (SELECT 1 FROM workshop_agents a " <>
+              "JOIN users u ON u.id = a.user_id WHERE a.id = th.agent_id AND a.revoked_at IS NULL " <>
+              "AND u.workshop_role IS NOT NULL)) " <>
+              "GROUP BY c.thread_id ORDER BY max(c.inserted_at) DESC LIMIT $3",
+            [id, thread.id, Truths.dispute_lines(), locked.agent_id]
+          ).rows
+          |> List.flatten()
+        end
 
       lines =
         for t <- citing do
@@ -949,44 +1022,86 @@ defmodule Workshop.Truths.Store do
         thread_id: thread.id,
         dispute_id: dispute_id,
         messages: [first | lines],
-        events: [event!("disputed", id, thread.id, user)]
+        events: [event!("disputed", id, thread.id, by)]
       }
     end)
   end
 
+  # A person's ten a day: the disputes they opened and the ones they
+  # withdrew, counted under their lock.
+  defp person_budget!(user_id) do
+    [[n]] =
+      query!(
+        "SELECT count(*) FROM workshop_truth_disputes WHERE " <>
+          "(opened_by = $1::text::uuid AND opened_kind = 'user' AND inserted_at > #{@now} - interval '1 day') " <>
+          "OR (resolved_by = $1::text::uuid AND outcome = 'withdrawn' AND resolved_at > #{@now} - interval '1 day')",
+        [user_id]
+      ).rows
+
+    if n >= Truths.person_disputes_day(),
+      do:
+        repo().rollback(
+          Truths.budget_error("dispute_budget", "Ten disputes a day. Say it in a thread instead.")
+        )
+  end
+
+  # An owner kept this truth against this person's dispute lately.
+  defp kept_against?(id, user_id) do
+    query!(
+      "SELECT 1 FROM workshop_truth_disputes WHERE truth_id = $1 AND opened_by = $2::text::uuid " <>
+        "AND outcome = 'kept' AND resolved_at > #{@now} - interval '#{Truths.kept_cooldown_days()} days'",
+      [id, user_id]
+    ).num_rows > 0
+  end
+
   @doc """
-  Keep a disputed truth (a person): who may is asked first (`ok?` with the
-  locked row and its dispute's opener), before anything of its state is
-  said; then active again, confirmed now by them (a review only when
-  `role` is owner), its dispute resolved `kept`, a `dispute` line by them
-  in the correction thread. `{:ok, %{message, events}}` or `{:error, e}`.
+  Keep a disputed truth (a person), in one transaction. Who may is asked
+  first, before anything of its state is said: the person who opened the
+  dispute (a withdrawal) or an owner (a keep). A withdrawal: active again,
+  the dispute resolved `withdrawn`, no confirmation at all, counted
+  against the person's ten a day. An owner's keep: active again, confirmed
+  and reviewed by them, the dispute resolved `kept`. Either writes a
+  `dispute` line by them in the correction thread. `{:ok, %{message,
+  events, outcome}}` or `{:error, e}` (`not_found` for anybody else).
   """
-  def keep(id, user_id, role, name, ok?) do
+  def keep(id, user_id, role, name) do
     repo().transaction(fn ->
+      query!("SELECT pg_advisory_xact_lock($1)", [:erlang.phash2({:workshop_disputes, user_id})])
       locked = lock(id) || repo().rollback(Workshop.Rules.not_found())
-      ok!(fn l -> ok?.(l, l.disputer) end, locked)
+
+      outcome =
+        cond do
+          locked.disputer != nil and locked.disputer == user_id -> "withdrawn"
+          role == "owner" -> "kept"
+          true -> repo().rollback(Workshop.Rules.not_found())
+        end
 
       if locked.state != "disputed" or locked.dispute == nil,
         do: repo().rollback(Truths.not_disputed_error())
 
-      confirm_row!(id, user_id, role)
+      if outcome == "withdrawn", do: person_budget!(user_id)
+      if outcome == "kept", do: confirm_row!(id, user_id, role)
+
+      query!("UPDATE workshop_truths SET state = 'active' WHERE id = $1", [id])
 
       query!(
-        "UPDATE workshop_truths SET state = 'active' WHERE id = $1",
-        [id]
-      )
-
-      query!(
-        "UPDATE workshop_truth_disputes SET state = 'resolved', outcome = 'kept', " <>
+        "UPDATE workshop_truth_disputes SET state = 'resolved', outcome = $3, " <>
           "resolved_by = $2::text::uuid, resolved_at = #{@now} WHERE id = $1",
-        [locked.dispute, user_id]
+        [locked.dispute, user_id, outcome]
       )
+
+      words =
+        if outcome == "withdrawn", do: Truths.withdrawn_line(name), else: Truths.kept_line(name)
 
       message =
         if locked.dispute_thread,
-          do: dispute_line!(locked.dispute_thread, id, {:user, user_id}, Truths.kept_line(name))
+          do: dispute_line!(locked.dispute_thread, id, {:user, user_id}, words)
 
-      %{message: message, events: [event!("resolved", id, locked.dispute_thread, user_id)]}
+      %{
+        message: message,
+        outcome: outcome,
+        events: [event!("resolved", id, locked.dispute_thread, {:user, user_id})]
+      }
     end)
   end
 
@@ -1066,12 +1181,19 @@ defmodule Workshop.Truths.Store do
       case post.() do
         {:ok, message} ->
           query!(
-            "INSERT INTO workshop_truth_cites (message_id, truth_id, thread_id, agent_id, inserted_at) " <>
-              "SELECT $1, unnest($2::bigint[]), $3, $4, #{@now} ON CONFLICT DO NOTHING",
-            [message.id, Enum.uniq(ids), message.thread_id, agent_id]
+            "INSERT INTO workshop_truth_cites (message_id, truth_id, thread_id, by_kind, agent_id, inserted_at) " <>
+              "SELECT $1, unnest($2::bigint[]), $3, $4, $5, #{@now} ON CONFLICT DO NOTHING",
+            [
+              message.id,
+              Enum.uniq(ids),
+              message.thread_id,
+              if(agent_id, do: "builder", else: "deployer"),
+              agent_id
+            ]
           )
 
           bump(:cites, ids)
+          if agent_id, do: bump(:builder_cites, ids)
           message
 
         {:error, e} ->
@@ -1210,8 +1332,8 @@ defmodule Workshop.Truths.Store do
     query!(
       "SELECT d.id, d.state, d.outcome, d.thread_id, d.opened_kind, d.opened_by::text, " <>
         "(SELECT u.name FROM users u WHERE u.id = d.opened_by), d.opened_agent_id, " <>
-        "(SELECT #{@agent_name} FROM workshop_agents a WHERE a.id = d.opened_agent_id), d.reason, " <>
-        "#{ms("d.inserted_at")}, #{ms("d.resolved_at")} FROM workshop_truth_disputes d " <>
+        "(coalesce((SELECT u.name FROM users u WHERE u.id = d.opened_person), 'Someone') || '''s agent'), " <>
+        "d.reason, #{ms("d.inserted_at")}, #{ms("d.resolved_at")} FROM workshop_truth_disputes d " <>
         "WHERE #{where} ORDER BY d.id DESC",
       params
     ).rows
@@ -1284,10 +1406,9 @@ defmodule Workshop.Truths.Store do
   defp bell_rows(user_id, extra, params) do
     query!(
       "SELECT e.id, e.kind, e.truth_id, t.line, (SELECT w.name FROM users w WHERE w.id = e.actor_id), " <>
-        "(CASE WHEN e.kind = 'flagged' THEN (SELECT #{@agent_name} FROM workshop_truth_disputes d " <>
-        "JOIN workshop_agents a ON a.id = d.opened_agent_id WHERE d.truth_id = e.truth_id " <>
-        "AND d.opened_kind = 'builder' ORDER BY d.id DESC LIMIT 1) " <>
-        "WHEN e.kind = 'disputed' AND e.actor_id IS NULL THEN 'Agent' END), " <>
+        "(CASE WHEN e.actor_kind = 'builder' THEN coalesce((SELECT u.name FROM users u " <>
+        "WHERE u.id = e.actor_person), 'Someone') || '''s agent' " <>
+        "WHEN e.actor_kind = 'deployer' THEN 'The agent' END), " <>
         "(SELECT th.title FROM workshop_threads th WHERE th.id = e.thread_id), e.thread_id, " <>
         "#{ms("e.inserted_at")}, e.id > coalesce(r.last_event_id, 0) " <>
         @event_for <>

@@ -20,15 +20,20 @@ defmodule Workshop.Web.TruthsWithheldTest do
   @use_when "Whenever narwhal pelican ostrich matters."
   @body "Iguana walrus mongoose body words."
 
+  # A builder's words no other agent may read: a flag's reason, and a
+  # pointer's note from another builder.
+  @flag_reason "Kumquat persimmon tamarind flag reason."
+  @other_note "Lychee rambutan durian note."
+
   defp words(text),
     do: text |> String.downcase() |> String.split(~r/[^a-z0-9]+/, trim: true)
 
   defp runs(text), do: text |> words() |> Enum.chunk_every(3, 1, :discard)
 
   @doc false
-  def leaks?(text) do
+  def leaks?(text, phrases \\ [@line, @use_when, @body]) do
     seen = text |> words() |> Enum.chunk_every(3, 1, :discard) |> MapSet.new()
-    Enum.any?(runs(@line) ++ runs(@use_when) ++ runs(@body), &MapSet.member?(seen, &1))
+    Enum.any?(Enum.flat_map(phrases, &runs/1), &MapSet.member?(seen, &1))
   end
 
   # Every truth-shaped object an agent answer carries says who wrote it:
@@ -83,6 +88,18 @@ defmodule Workshop.Web.TruthsWithheldTest do
       })
 
     person_post(owner, "/truths/#{w["id"]}/pin") |> ok!()
+
+    # Ed's agent flags the neighbour; Fo's agent points at it from its own.
+    agent_post("/truths/#{live["id"]}/dispute", %{"reason" => @flag_reason}, builder) |> ok!()
+    fo = agent_mint("Fo")
+    fos = thread(fo, "Fo's")
+
+    save(
+      fos,
+      %{"line" => "Fo's own.", "links" => [%{"to" => live["id"], "note" => @other_note}]},
+      fo
+    )
+
     citing = thread(builder, "Citing")
 
     agent_post(
@@ -276,6 +293,9 @@ defmodule Workshop.Web.TruthsWithheldTest do
           if path != "/threads/#{c.correction}",
             do: refute(leaks?(conn.resp_body), "GET #{path} leaked a withheld truth's words")
 
+          refute leaks?(conn.resp_body, [@flag_reason, @other_note]),
+                 "GET #{path} leaked a builder's flag reason or another builder's note"
+
           case Jason.decode(conn.resp_body) do
             {:ok, json} ->
               assert attributed?(json), "GET #{path} carried a truth without its author"
@@ -295,6 +315,7 @@ defmodule Workshop.Web.TruthsWithheldTest do
             token <- [token(), c.builder] do
           conn = agent_post(path, body, token)
           refute leaks?(conn.resp_body), "POST #{path} leaked a withheld truth's words"
+          refute leaks?(conn.resp_body, [@flag_reason, @other_note])
         end
       end
     end

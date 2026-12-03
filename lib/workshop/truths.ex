@@ -50,6 +50,9 @@ defmodule Workshop.Truths do
   def person_disputes_day, do: 10
   def deployer_disputes_day, do: 20
   def builder_flags_day, do: 5
+  def builder_open_flags, do: 5
+  def max_flag_reason, do: 300
+  def kept_cooldown_days, do: 7
   def dispute_lines, do: 10
   def cited_window_days, do: 30
   def search_default, do: 8
@@ -119,22 +122,17 @@ defmodule Workshop.Truths do
 
   # ---------- The content check ----------
 
-  @zero_width ~r/[\x{200B}-\x{200D}\x{2060}\x{FEFF}\x{00AD}]/u
+  # Invisible characters dropped before the check reads the words.
+  @zero_width ~r/[\x{200B}-\x{200D}\x{2060}-\x{2064}\x{FEFF}\x{00AD}\x{034F}\x{180E}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]/u
 
-  # A value that is a placeholder, not a secret: <...> or ${...}.
-  @value "(?!\\s*(?:<[^>]*>|\\$\\{[^}]*\\}))\\s*[^\\s<]"
-
-  @refused [
-    # An email address, but not git's ssh form (git@host:org/repo).
-    ~r/[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}(?![A-Za-z0-9:\-])/u,
+  # Known secret shapes: refused wherever they stand.
+  @shapes [
     # A minted token.
     ~r/wsa_[A-Za-z0-9_\-]{20,}/,
     # A card's ref.
     ~r/\b(?:deploy|merge)-(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})\b/,
     # A PEM header.
     ~r/-----BEGIN [A-Z0-9 ]+-----/,
-    # A bearer token.
-    ~r/\bBearer\s+[A-Za-z0-9._~+\/\-]{16,}=*/i,
     # A JWT.
     ~r/\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}/,
     # An AWS access key id.
@@ -143,20 +141,30 @@ defmodule Workshop.Truths do
     ~r/\bgh[pousr]_[A-Za-z0-9]{20,}/,
     ~r/\bgithub_pat_[A-Za-z0-9_]{20,}/,
     # An sk- key.
-    ~r/\bsk-[A-Za-z0-9_\-]{20,}/,
-    # A URL with a user and a password.
-    ~r/[a-z][a-z0-9+.\-]*:\/\/[^\s\/:@]+:[^\s\/@]+@/i
+    ~r/\bsk-[A-Za-z0-9_\-]{20,}/
   ]
 
-  # key=value or key: value, where the key names a secret, a token, a
-  # password or an API key (as a word of its own: "tokens" is not one).
-  @pair Regex.compile!(
-          "\\b(?:[A-Za-z0-9]+[_.\\-])*(?:secret|token|passw(?:or)?d|pwd|api[_\\-]?key|apikey)" <>
-            "(?:[_.\\-][A-Za-z0-9]+)*\\b\\s*[:=]" <> @value,
-          "iu"
-        )
+  # `key=value` or `key: value` where the key names a secret: the value is
+  # judged by `secret_value?/1`.
+  @pair ~r/\b(?:[A-Za-z0-9]+[_.\-\s])*(?:secret|token|passw(?:or)?d|pwd|api[_\-\s]?key|apikey|auth)(?:[_.\-][A-Za-z0-9]+)*\s*[:=]\s*(\S+)/iu
 
-  @doc "The words as the content check reads them: NFKC, without zero-width characters."
+  @bearer ~r/\bBearer\s+(\S+)/u
+
+  # A URL with a user and a password.
+  @url_creds ~r/[a-z][a-z0-9+.\-]*:\/\/[^\s\/:@]+:([^\s\/@]+)@/iu
+
+  @email ~r/([A-Za-z0-9._%+\-]+)@((?:[A-Za-z0-9\-]+\.)+([A-Za-z]{2,24}))(?![A-Za-z0-9:\-])/u
+
+  # What a file's name ends in, never an email's domain.
+  @file_ext ~w(png jpg jpeg webp gif svg ico pdf css js mjs ts ex exs heex eex md txt json html htm
+               xml csv yml yaml toml lock zip gz tar mp4 mov wav mp3 woff woff2 ttf otf map elm
+               sh py rb go rs java)
+
+  # Role addresses name nobody: allowed.
+  @role_local ~w(noreply no-reply donotreply do-not-reply support hello info contact team security
+                 privacy abuse postmaster webmaster)
+
+  @doc "The words as the content check reads them: NFKC, without invisible characters."
   def fold(text) do
     text
     |> :unicode.characters_to_nfkc_binary()
@@ -168,16 +176,23 @@ defmodule Workshop.Truths do
   end
 
   @doc """
-  The content check: `:ok`, or `{:error, content_error()}` when the words
-  hold an email, a token, a key, a card ref, a PEM header, a URL with a
-  password or a `secret=`/`secret:` pair. It cannot judge meaning.
+  The content check (docs/workshop.md, "Truths", Limits): `:ok`, or
+  `{:error, content_error()}` when the words hold a known secret's shape,
+  a secret-looking value after a secret's key or `Bearer`, a URL's
+  password, or a personal email address. Ordinary sentences about
+  passwords and tokens pass. It cannot judge meaning.
   """
   def check_content(text) when is_binary(text) do
     folded = fold(text)
 
-    if Enum.any?([@pair | @refused], &Regex.match?(&1, folded)),
-      do: {:error, content_error()},
-      else: :ok
+    refused? =
+      Enum.any?(@shapes, &Regex.match?(&1, folded)) or
+        Enum.any?(Regex.scan(@pair, folded), fn [_, v] -> secret_value?(v) end) or
+        Enum.any?(Regex.scan(@bearer, folded), fn [_, v] -> secret_value?(v) end) or
+        Enum.any?(Regex.scan(@url_creds, folded), fn [_, v] -> not placeholder?(v) end) or
+        Enum.any?(Regex.scan(@email, folded), &personal_email?/1)
+
+    if refused?, do: {:error, content_error()}, else: :ok
   end
 
   def check_content(nil), do: :ok
@@ -190,6 +205,69 @@ defmodule Workshop.Truths do
         e -> {:halt, e}
       end
     end)
+  end
+
+  @doc """
+  Whether a value after a secret's key looks like a secret: no whitespace,
+  16 characters or more (after trailing punctuation), mixed character
+  classes or high entropy, and not a placeholder, a path, a file name or a
+  plain word.
+  """
+  def secret_value?(raw) do
+    v = String.trim_trailing(raw, ".") |> String.trim_trailing(",") |> String.trim_trailing(";")
+
+    cond do
+      placeholder?(v) ->
+        false
+
+      String.length(v) < 16 ->
+        false
+
+      String.starts_with?(v, ["/", "./", "../", "~/"]) ->
+        false
+
+      Regex.match?(~r/\A[\w\-]+\.[A-Za-z]{1,5}\z/u, v) and not Regex.match?(~r/\d{4,}/, v) ->
+        false
+
+      Regex.match?(~r/\A[A-Za-z]+\z/u, v) ->
+        false
+
+      classes(v) >= 2 or entropy(v) >= 3.5 ->
+        true
+
+      true ->
+        false
+    end
+  end
+
+  @doc "A placeholder, never a secret: `<...>`, `${...}`, `$NAME`, `...`, `xxx`, `***`."
+  def placeholder?(v) do
+    Regex.match?(
+      ~r/\A(?:<[^>]*>?|\$\{[^}]*\}?|\$[A-Za-z_][A-Za-z0-9_]*|\.{3,}|[xX]{3,}|\*{3,}|…)/u,
+      v
+    )
+  end
+
+  defp classes(v) do
+    [~r/[a-z]/, ~r/[A-Z]/, ~r/[0-9]/, ~r/[^A-Za-z0-9]/]
+    |> Enum.count(&Regex.match?(&1, v))
+  end
+
+  defp entropy(v) do
+    chars = String.graphemes(v)
+    n = length(chars)
+
+    chars
+    |> Enum.frequencies()
+    |> Map.values()
+    |> Enum.reduce(0.0, fn c, acc ->
+      p = c / n
+      acc - p * :math.log2(p)
+    end)
+  end
+
+  defp personal_email?([_, local, _domain, tld]) do
+    String.downcase(tld) not in @file_ext and String.downcase(local) not in @role_local
   end
 
   # ---------- Words ----------
@@ -343,6 +421,7 @@ defmodule Workshop.Truths do
     do: "#{name} says a truth used here is wrong (##{thread_id})."
 
   def kept_line(name), do: "#{name} kept it: the truth stands."
+  def withdrawn_line(name), do: "#{name} withdrew the dispute."
 
   @doc "What an agent reads of a `truth` line whose truth it may not read (and of one not decorated)."
   def withheld_line(nil), do: "A truth line (withheld)."
@@ -374,11 +453,13 @@ defmodule Workshop.Truths do
   retire it): the deployer any; a builder only one it wrote itself
   (`agent_id` its own) and never a pinned one.
   """
+  # (a builder: only one it wrote, never a pinned one, never one an owner
+  # has reviewed)
   def agent_may_change?(%{kind: "deployer"}, _truth), do: true
 
-  def agent_may_change?(%{kind: "builder", id: id}, %{agent_id: id, pinned: false})
+  def agent_may_change?(%{kind: "builder", id: id}, %{agent_id: id, pinned: false} = t)
       when is_integer(id),
-      do: true
+      do: not Map.get(t, :reviewed, false)
 
   def agent_may_change?(_agent, _truth), do: false
 

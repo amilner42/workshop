@@ -145,10 +145,14 @@ defmodule Workshop.Bell do
           |> @store.agent_bell_notes(clamp_ms(before_ms), limit)
           |> Enum.map(&agent_note/1)
 
+        # Truths off: no entries of theirs.
         truths =
-          user_id
-          |> Workshop.Truths.Store.bell_notes(clamp_ms(before_ms), limit)
-          |> Enum.map(&truth_note/1)
+          if Workshop.Truths.on?(),
+            do:
+              user_id
+              |> Workshop.Truths.Store.bell_notes(clamp_ms(before_ms), limit)
+              |> Enum.map(&truth_note/1),
+            else: []
 
         (threads ++ agents ++ truths)
         |> Enum.sort_by(& &1.latest_ms, :desc)
@@ -233,7 +237,12 @@ defmodule Workshop.Bell do
       # The truth by its id, never its words: a bell entry may leave the
       # product (Telegram), and the truth may be withheld.
       excerpt: "Truth #" <> Integer.to_string(event.truth_id),
-      sub: event.title || "Truths",
+      # A correction thread's computed name, never its live title.
+      sub:
+        if(event.kind in ["disputed", "resolved"],
+          do: Workshop.Truths.correction_title(event.truth_id),
+          else: event.title || "Truths"
+        ),
       path: path,
       latest_ms: event.latest_ms,
       unread: event.unread,
@@ -341,9 +350,11 @@ defmodule Workshop.Bell do
 
   @doc "One truth event as the reader's bell draws it (`truth_note/1`), or nil when it is not theirs."
   def truth_entry(user_id, event_id) when is_binary(user_id) and is_integer(event_id) do
-    case Workshop.Truths.Store.bell_entry(user_id, event_id) do
-      nil -> nil
-      event -> truth_note(event)
+    with true <- Workshop.Truths.on?(),
+         %{} = event <- Workshop.Truths.Store.bell_entry(user_id, event_id) do
+      truth_note(event)
+    else
+      _ -> nil
     end
   end
 
@@ -352,7 +363,7 @@ defmodule Workshop.Bell do
     case Rules.enter(reader) do
       {:ok, {user_id, _}} ->
         @store.bell_unread(user_id) + @store.agent_bell_unread(user_id) +
-          Workshop.Truths.Store.bell_unread(user_id)
+          if(Workshop.Truths.on?(), do: Workshop.Truths.Store.bell_unread(user_id), else: 0)
 
       _ ->
         0

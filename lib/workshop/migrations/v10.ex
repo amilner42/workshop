@@ -6,7 +6,8 @@ defmodule Workshop.Migrations.V10 do
       `use_when`, an optional `body`), born in a thread by an agent, never
       edited in place: replacing one ends it (`valid_until`, `state`
       `replaced`) and its successor names it (`replaces_id`, once). Who
-      wrote it (`author_kind`, `agent_id`), who asked (`asked_by`), where
+      wrote it (`author_kind`, explicitly; `agent_id`; a builder's
+      `author_person`), who asked (`asked_by`, `asked_message_id`), where
       (`thread_id`, `message_id`), who last confirmed it, its pin, who
       ended it, its read counters and a full-text `search` column
       (generated, stored).
@@ -23,9 +24,9 @@ defmodule Workshop.Migrations.V10 do
 
   Expand-only: new tables, two nullable columns, two checks relaxed and one
   new check validated as it is added (a scan of `workshop_messages` under
-  its lock). Code from before v9 runs on it: it never writes the new kinds
+  its lock). Code from before v10 runs on it: it never writes the new kinds
   and never reads the new tables. `down` deletes the `truth` and `dispute`
-  lines, puts both relaxed checks back as v7 left them, and drops the rest.
+  lines, puts both relaxed checks back as v9 had them (the author check as v7 left it, the builder check as v5 left it), and drops the rest.
   """
 
   use Ecto.Migration
@@ -64,9 +65,16 @@ defmodule Workshop.Migrations.V10 do
       add :message_id,
           references(:workshop_messages, type: :bigint, on_delete: :nilify_all)
 
+      # Who wrote it, kept as it was: the kind explicitly, and a builder's
+      # person, so the agent row going never makes it the deployer's.
       add :author_kind, :text, null: false
       add :agent_id, references(:workshop_agents, type: :bigint, on_delete: :nilify_all)
+      add :author_person, references(:users, type: :uuid, on_delete: :nilify_all)
       add :asked_by, references(:users, type: :uuid, on_delete: :nilify_all)
+
+      add :asked_message_id,
+          references(:workshop_messages, type: :bigint, on_delete: :nilify_all)
+
       add :confirmed_at, :utc_datetime_usec
       add :confirmed_by, references(:users, type: :uuid, on_delete: :nilify_all)
       # The newest confirmation's role (any); the newest owner's is a review.
@@ -84,6 +92,7 @@ defmodule Workshop.Migrations.V10 do
       add :finds, :bigint, null: false, default: 0
       add :gets, :bigint, null: false, default: 0
       add :cites, :bigint, null: false, default: 0
+      add :builder_cites, :bigint, null: false, default: 0
       add :last_used_at, :utc_datetime_usec
       add :erased_at, :utc_datetime_usec
       add :inserted_at, :utc_datetime_usec, null: false
@@ -117,7 +126,8 @@ defmodule Workshop.Migrations.V10 do
     )
 
     constraint!(:workshop_truths, :workshop_truths_author_kind,
-      check: "author_kind IN ('agent', 'seed')"
+      check:
+        "author_kind IN ('deployer', 'builder', 'seed') AND (agent_id IS NULL OR author_kind = 'builder')"
     )
 
     constraint!(:workshop_truths, :workshop_truths_ended_by_kind,
@@ -169,6 +179,7 @@ defmodule Workshop.Migrations.V10 do
       add :note, :text, null: false
       add :by_kind, :text, null: false
       add :agent_id, references(:workshop_agents, type: :bigint, on_delete: :nilify_all)
+      add :by_person, references(:users, type: :uuid, on_delete: :nilify_all)
       add :inserted_at, :utc_datetime_usec, null: false
     end
 
@@ -194,6 +205,7 @@ defmodule Workshop.Migrations.V10 do
       add :opened_kind, :text, null: false
       add :opened_by, references(:users, type: :uuid, on_delete: :nilify_all)
       add :opened_agent_id, references(:workshop_agents, type: :bigint, on_delete: :nilify_all)
+      add :opened_person, references(:users, type: :uuid, on_delete: :nilify_all)
       add :reason, :text
       add :state, :text, null: false
       add :outcome, :text
@@ -205,11 +217,12 @@ defmodule Workshop.Migrations.V10 do
     constraint!(:workshop_truth_disputes, :workshop_truth_disputes_state,
       check:
         "state IN ('flagged', 'dismissed', 'promoted', 'open', 'resolved') AND " <>
-          "(outcome IS NULL OR outcome IN ('kept', 'replaced', 'retired')) AND " <>
+          "(outcome IS NULL OR outcome IN ('kept', 'withdrawn', 'replaced', 'retired')) AND " <>
           "(state = 'resolved') = (outcome IS NOT NULL) AND " <>
           "opened_kind IN ('user', 'deployer', 'builder') AND " <>
           "(state IN ('flagged', 'dismissed', 'promoted')) = (opened_kind = 'builder') AND " <>
-          "(reason IS NULL OR char_length(reason) <= 2000)"
+          "(reason IS NULL OR char_length(reason) <= 2000) AND " <>
+          "(opened_kind <> 'builder' OR reason IS NULL OR char_length(reason) <= 300)"
     )
 
     # A builder flags a truth once at a time.
@@ -233,6 +246,11 @@ defmodule Workshop.Migrations.V10 do
 
       add :thread_id, references(:workshop_threads, type: :bigint, on_delete: :nilify_all)
       add :actor_id, references(:users, type: :uuid, on_delete: :nilify_all)
+      # Who did it, as it was: a person, the deployer or a builder (and
+      # that builder's person, so its name renders if the agent goes).
+      add :actor_kind, :text
+      add :actor_agent_id, references(:workshop_agents, type: :bigint, on_delete: :nilify_all)
+      add :actor_person, references(:users, type: :uuid, on_delete: :nilify_all)
       add :inserted_at, :utc_datetime_usec, null: false
     end
 
@@ -255,9 +273,14 @@ defmodule Workshop.Migrations.V10 do
       add :thread_id, references(:workshop_threads, type: :bigint, on_delete: :delete_all),
         null: false
 
+      add :by_kind, :text, null: false
       add :agent_id, references(:workshop_agents, type: :bigint, on_delete: :nilify_all)
       add :inserted_at, :utc_datetime_usec, null: false
     end
+
+    constraint!(:workshop_truth_cites, :workshop_truth_cites_by_kind,
+      check: "by_kind IN ('deployer', 'builder')"
+    )
 
     create_if_not_exists index(:workshop_truth_cites, [:truth_id, :inserted_at])
     create_if_not_exists index(:workshop_truth_cites, [:thread_id])

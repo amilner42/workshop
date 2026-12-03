@@ -12,20 +12,14 @@ defmodule Workshop.TruthsRulesTest do
   @refused {:error,
             {:invalid, "truth_content", "Truths hold no secrets, emails, tokens or card refs."}}
 
+  @hex40 "a3f9a3f9a3f9a3f9a3f9a3f9a3f9a3f9a3f9a3f9"
+  @b64 "Zm9vYmFyQmF6UXV4MTIzNDU2Nzg5MGFiY2RlZmdoaWo="
+
   @must_refuse [
-    "Write to ops@example.com when it breaks.",
-    "The token is wsa_" <> String.duplicate("Ab3_", 8),
-    "Shipped with deploy-" <> String.duplicate("ab12", 10),
-    "Merged under merge-" <> String.duplicate("c", 64),
-    "-----BEGIN PRIVATE KEY----- then the key",
-    "Use API_KEY=abc123 for staging.",
-    "secret=hunter2",
-    "db_password = s3cret",
-    "auth_token=xyz",
-    "apikey=1",
-    "password: hunter2",
-    "secret: abc",
-    "token: abcdef",
+    "token=" <> @hex40,
+    "secret: " <> @b64,
+    "password=" <> @hex40,
+    "DB_PASSWORD=Xk29vLq7Pz4mNw8rTc",
     "Send Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345",
     "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
     "AWS key AKIAIOSFODNN7EXAMPLE in use",
@@ -33,29 +27,46 @@ defmodule Workshop.TruthsRulesTest do
     "gho_" <> String.duplicate("x", 36),
     "github_pat_" <> String.duplicate("Ab1_", 10),
     "OpenAI sk-" <> String.duplicate("q", 40),
+    "postgres://user:realpass@host/db",
     "Clone https://bob:hunter2@git.example.com/repo.git",
-    "postgres://app:pw123@db.internal:5432/main",
-    # Full-width and zero-width disguises fold to what they hide.
-    "ｏｐｓ＠ｅｘａｍｐｌｅ．ｃｏｍ",
-    "pass​word=hunter2",
-    "ops@exa‍mple.com"
+    "-----BEGIN PRIVATE KEY----- then the key",
+    "Shipped with deploy-" <> String.duplicate("ab12", 10),
+    "Merged under merge-" <> String.duplicate("c", 64),
+    "The token is wsa_" <> String.duplicate("Ab3_", 8),
+    "Write to ann.smith@example.com when it breaks.",
+    # Full-width and invisible disguises fold to what they hide.
+    "ａｎｎ＠ｅｘａｍｐｌｅ．ｃｏｍ",
+    "ann@exa\u200Dmple.com",
+    "ann@exa\u034Fmple.com",
+    "to\uFE0Fken=" <> @hex40
   ]
 
   @must_pass [
+    "Reset password: tap the link in the mail",
+    "Fields: email, password: required",
+    "The CSRF token: Phoenix puts it in a meta tag",
+    "Session secret: lives in the host's secrets",
+    "SECRET_KEY_BASE=<from the host's secrets>",
+    "SECRET_KEY_BASE=... in .env",
+    "api_key: read from ENV",
+    "API key: read from ENV",
+    "pwd: /srv/app",
+    "run with --token=$WORKSHOP_TOKEN",
+    "icon@2x.png",
+    "logo@3x.webp",
+    "Colours come from tokens, never literals.",
+    "password reset flow",
+    "max_tokens: 4096",
     "The deploy command is bin/deploy.",
     "A token is never printed; it lives in the env file.",
     "Tokens: never print them.",
-    "Secrets live in the host's secret store, never in a thread.",
-    "Colours come from tokens, never literals.",
-    "Run the gate before any merge.",
-    "deploy-script lives in bin/",
-    "Ports 4000 and 4001 are people's.",
     "Clone git@github.com:org/repo.git to start.",
     "Set FOO_TOKEN=<from vault> before running.",
     "API_KEY=${API_KEY} comes from the environment.",
-    "password: <ask an owner>",
     "Bearer tokens go in the header, never a URL.",
-    "Use https://example.com/docs for the guide."
+    "Mail goes from noreply@example.com; questions to support@example.com.",
+    "Use API_KEY=abc123 in the local fake only.",
+    "postgres://app:${DB_PASSWORD}@db/main"
   ]
 
   describe "the content check" do
@@ -77,7 +88,7 @@ defmodule Workshop.TruthsRulesTest do
 
       for {key, value} <- [
             {"line", "a@b.co"},
-            {"use_when", "token=abc"},
+            {"use_when", "token=" <> @hex40},
             {"body", "sk-" <> String.duplicate("z", 30)}
           ] do
         assert {:error, {:invalid, "truth_content", _}} =
@@ -91,8 +102,10 @@ defmodule Workshop.TruthsRulesTest do
       assert {:error, {:invalid, "truth_content", _}} =
                Truths.check_dispute_reason("mail a@b.co", false)
 
-      assert {:error, {:invalid, "truth_content", _}} = Truths.check_retire_reason("token=x")
-      assert {:error, {:invalid, "truth_content", _}} = Truths.check_note("password: pw1")
+      assert {:error, {:invalid, "truth_content", _}} =
+               Truths.check_retire_reason("token=" <> @hex40)
+
+      assert {:error, {:invalid, "truth_content", _}} = Truths.check_note("password: " <> @b64)
       assert {:ok, "Stale."} = Truths.check_dispute_reason("Stale.", false)
     end
   end
@@ -154,6 +167,7 @@ defmodule Workshop.TruthsRulesTest do
     test "agents: the deployer changes any truth; a builder only its own, never a pinned one" do
       deployer = %{kind: "deployer"}
       bo = %{kind: "builder", id: 3}
+      refute Truths.agent_may_change?(bo, %{agent_id: 3, pinned: false, reviewed: true})
       assert Truths.agent_may_change?(deployer, %{agent_id: 3, pinned: true})
       assert Truths.agent_may_change?(bo, %{agent_id: 3, pinned: false})
       refute Truths.agent_may_change?(bo, %{agent_id: 3, pinned: true})

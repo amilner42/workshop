@@ -561,8 +561,8 @@ defmodule Workshop.Handlers.People do
     with {:ok, thread} <- manage(reader, raw_id),
          {:ok, title} <- field(body, "title", &is_binary/1),
          title when is_binary(title) <-
-           Rules.check_title(title) || {:error, invalid("Give it a name.")} do
-      @store.rename_thread(thread.id, title)
+           Rules.check_title(title) || {:error, invalid("Give it a name.")},
+         :ok <- renamed(@store.rename_thread(thread.id, title)) do
       thread = %{thread | title: title}
       @store.announce({:thread, thread.id, "thread", Wire.thread_json(thread, 0, now_ms)})
 
@@ -573,6 +573,10 @@ defmodule Workshop.Handlers.People do
       {:ok, ok([{"thread", Wire.thread_json(thread, 0, now_ms)}])}
     end
   end
+
+  # A thread whose name is computed for good (a correction thread) keeps it.
+  defp renamed(:ok), do: :ok
+  defp renamed(:fixed), do: {:error, invalid("This thread keeps its name.")}
 
   @doc """
   `POST /threads/:id/pin` and `/unpin` (`pin?`): the reader's own pin on a

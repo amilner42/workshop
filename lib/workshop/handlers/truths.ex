@@ -72,9 +72,13 @@ defmodule Workshop.Handlers.Truths do
   # builder only one it wrote, never a pinned one).
   defp may_change(agent) do
     fn locked ->
-      if Truths.agent_may_change?(agent, %{agent_id: locked.agent_id, pinned: locked.pinned}),
-        do: :ok,
-        else: {:error, Truths.not_your_truth_error()}
+      if Truths.agent_may_change?(agent, %{
+           agent_id: locked.agent_id,
+           pinned: locked.pinned,
+           reviewed: locked.reviewed
+         }),
+         do: :ok,
+         else: {:error, Truths.not_your_truth_error()}
     end
   end
 
@@ -104,7 +108,7 @@ defmodule Workshop.Handlers.Truths do
     {:ok,
      ok([
        note(),
-       {"pinned", Enum.map(b.pinned, &TW.truth_json/1)},
+       {"pinned", Enum.map(b.pinned, &TW.truth_json(&1, :agent))},
        {"withheld_pinned", b.withheld_pinned},
        {"index",
         object([
@@ -140,7 +144,7 @@ defmodule Workshop.Handlers.Truths do
          {:ok, limit} <- limit(params["limit"]) do
       found = if Truths.on?(), do: Store.search_live(q, tag, limit), else: []
       Store.bump(:finds, Enum.map(found, & &1.id))
-      {:ok, ok([note(), {"truths", Enum.map(found, &TW.truth_json/1)}])}
+      {:ok, ok([note(), {"truths", Enum.map(found, &TW.truth_json(&1, :agent))}])}
     end
   end
 
@@ -200,7 +204,7 @@ defmodule Workshop.Handlers.Truths do
       {:ok,
        ok([
          note(),
-         {"truths", Enum.map(page, &TW.truth_json/1)},
+         {"truths", Enum.map(page, &TW.truth_json(&1, :agent))},
          {"more", if(more?, do: List.last(page).id)}
        ])}
     end
@@ -211,7 +215,7 @@ defmodule Workshop.Handlers.Truths do
   history_more}`; a withheld truth is 410. `links_in` leaves out the
   pointers a builder made into a truth it did not write. Counts `gets`.
   """
-  def get_json(_agent, raw_id) do
+  def get_json(agent, raw_id) do
     with :ok <- on() |> off_is_missing(),
          {:ok, id} <- positive(raw_id),
          %{} = t <- Store.get(id) || {:error, Rules.not_found()},
@@ -223,14 +227,14 @@ defmodule Workshop.Handlers.Truths do
         for l <- Store.links_in(id),
             l.truth && Truths.agent_may_read?(l.truth, nil),
             l.by.kind != "builder" or l.by.agent_id == t.agent_id do
-          TW.agent_link_json(%{l | truth: l.truth})
+          TW.agent_link_json(l, store_id(agent))
         end
 
       {:ok,
        ok([
          note(),
-         {"truth", TW.truth_json(t)},
-         {"links_out", Enum.map(Store.links_out(id), &TW.agent_link_json/1)},
+         {"truth", TW.truth_json(t, :agent)},
+         {"links_out", Enum.map(Store.links_out(id), &TW.agent_link_json(&1, store_id(agent)))},
          {"links_in", links_in},
          {"history", Enum.map(history, &TW.history_json/1)},
          {"history_more", more?}
@@ -503,6 +507,7 @@ defmodule Workshop.Handlers.Truths do
     with :ok <- on(),
          {:ok, id} <- positive(raw_id),
          {:ok, reason} <- Truths.check_dispute_reason((body || %{})["reason"], false),
+         :ok <- flag_length(reason),
          {:ok, flagged} <- Store.flag(id, store_id(agent), reason) do
       rang(flagged.events)
       lobby(Store.get(id))
@@ -515,7 +520,8 @@ defmodule Workshop.Handlers.Truths do
          :ok <- Agent.deployer_only(agent),
          {:ok, id} <- positive(raw_id),
          {:ok, reason} <- Truths.check_dispute_reason((body || %{})["reason"], false) do
-      dispute(id, :deployer, agent.name, reason, fn thread, _t ->
+      # The deployer is "The agent" in what people read (as "The agent wrote").
+      dispute(id, :deployer, nil, "The agent", reason, fn thread, _t ->
         [{"thread", Workshop.Wire.thread_json(thread, 0, now_ms)}]
       end)
     end
@@ -532,8 +538,14 @@ defmodule Workshop.Handlers.Truths do
     end
   end
 
-  defp dispute(id, by, name, reason, answer) do
-    case Store.dispute(id, by, name, reason) do
+  defp flag_length(reason) do
+    if Workshop.Text.length(reason) <= Truths.max_flag_reason(),
+      do: :ok,
+      else: {:error, invalid("A flag's reason is 300 characters at most.")}
+  end
+
+  defp dispute(id, by, role, name, reason, answer) do
+    case Store.dispute(id, by, role, name, reason) do
       {:ok, d} ->
         thread = @store.thread(d.thread_id)
         Enum.each(d.messages, &said_in/1)
@@ -750,11 +762,11 @@ defmodule Workshop.Handlers.Truths do
 
   @doc "`POST truths/:id/dispute {reason?}`: an owner or member; ten a day. `{truth, thread}`."
   def people_dispute_json(reader, raw_id, body, now_ms) do
-    with {:ok, user_id, _role, t} <- person(reader, raw_id, :dispute),
+    with {:ok, user_id, role, t} <- person(reader, raw_id, :dispute),
          {:ok, reason} <- Truths.check_dispute_reason((body || %{})["reason"], true) do
       name = @store.name(user_id) || "Someone"
 
-      dispute(t.id, {:user, user_id}, name, reason, fn thread, t ->
+      dispute(t.id, {:user, user_id}, role, name, reason, fn thread, t ->
         [{"truth", TW.truth_json(t)}, {"thread", Workshop.Wire.thread_json(thread, 0, now_ms)}]
       end)
     end
@@ -771,9 +783,10 @@ defmodule Workshop.Handlers.Truths do
   end
 
   @doc """
-  `POST truths/:id/keep`: an owner, or the person who disputed it (anyone
-  else 404, whatever the truth's state); an open dispute only. Active
-  again, confirmed now (a review only by an owner). `{truth}`.
+  `POST truths/:id/keep`: an owner keeps it (confirmed and reviewed by
+  them); the person who disputed it withdraws (no confirmation; one of
+  their ten a day). Anyone else 404, whatever the truth's state; an open
+  dispute only. `{truth}`.
   """
   def keep_json(reader, raw_id) do
     with {:ok, {user_id, role}} <- Rules.enter(reader),
@@ -781,12 +794,7 @@ defmodule Workshop.Handlers.Truths do
          :ok <- People.acting(user_id),
          {:ok, id} <- positive(raw_id),
          name = @store.name(user_id) || "Someone",
-         {:ok, done} <-
-           Store.keep(id, user_id, role, name, fn _locked, opener ->
-             if Truths.person_may?(:keep, role, user_id, opener),
-               do: :ok,
-               else: {:error, Rules.not_found()}
-           end) do
+         {:ok, done} <- Store.keep(id, user_id, role, name) do
       said_in(done.message)
       rang(done.events)
       t = Store.get(id)

@@ -574,8 +574,14 @@ defmodule Workshop.Store do
 
   @doc "A person's rename: the title, and the thread is named by a person from now on."
   def rename_thread(id, title) do
-    query!("UPDATE workshop_threads SET title = $2, named = true WHERE id = $1", [id, title])
-    :ok
+    # A thread that names a truth it corrects keeps its computed name.
+    case query!(
+           "UPDATE workshop_threads SET title = $2, named = true WHERE id = $1 AND truth_id IS NULL",
+           [id, title]
+         ) do
+      %{num_rows: 1} -> :ok
+      _ -> :fixed
+    end
   end
 
   @doc """
@@ -587,7 +593,7 @@ defmodule Workshop.Store do
   """
   def agent_rename_thread(id, title, agent_id \\ nil) do
     case query!(
-           "UPDATE workshop_threads t SET title = $2 WHERE t.id = $1 AND NOT t.named " <>
+           "UPDATE workshop_threads t SET title = $2 WHERE t.id = $1 AND NOT t.named AND t.truth_id IS NULL " <>
              "AND ($3::bigint IS NULL OR #{owns_sql(3)})",
            [id, title, agent_id]
          ) do

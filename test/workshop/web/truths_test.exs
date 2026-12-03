@@ -44,7 +44,8 @@ defmodule Workshop.Web.TruthsTest do
   defp seed_rows(n, extra_cols, extra_vals) do
     Repo.query!(
       "INSERT INTO workshop_truths (line, use_when, state, valid_from, author_kind, inserted_at#{extra_cols}) " <>
-        "SELECT 'Seeded line number ' || g, 'u', 'active', now(), 'agent', (now() AT TIME ZONE 'UTC')#{extra_vals} " <>
+        "SELECT 'Seeded line number ' || g, 'u', 'active', now(), " <>
+        "'#{if extra_cols =~ "agent_id", do: "builder", else: "deployer"}', (now() AT TIME ZONE 'UTC')#{extra_vals} " <>
         "FROM generate_series(1, #{n}) g",
       []
     )
@@ -82,11 +83,19 @@ defmodule Workshop.Web.TruthsTest do
                "author" => %{"kind" => "deployer", "agent_id" => nil, "name" => "Agent"},
                "confirmed" => nil,
                "reviewed" => false,
-               "flags" => [],
+               "flags" => %{"count" => 0, "by" => []},
                "thread_id" => ^t
              } = truth
 
-      assert truth["asked_by"] == %{"id" => owner.id, "name" => owner.name}
+      # Agents never receive who asked; people see "asked in a message by".
+      refute Map.has_key?(truth, "asked_by") or Map.has_key?(truth, "asked_in")
+
+      assert person_get(owner, "/truths/#{truth["id"]}") |> ok!() |> get_in(["truth", "asked_in"]) ==
+               %{
+                 "message_id" => said["message"]["id"],
+                 "by" => %{"id" => owner.id, "name" => owner.name}
+               }
+
       assert answer["message"]["text"] == "Saved: The gate command runs every suite."
 
       assert answer["message"]["truth"]["author"] == %{
@@ -115,11 +124,19 @@ defmodule Workshop.Web.TruthsTest do
             agent_said["message"]["id"],
             99_999_999
           ] do
-        assert save(t, %{"line" => "Line #{asked}.", "asked" => asked})["asked_by"] == nil
+        id = save(t, %{"line" => "Line #{asked}.", "asked" => asked})["id"]
+        assert truth_row(id, "asked_by") == [nil]
       end
 
       # Never inferred: without asked, nobody.
-      assert save(t, %{"line" => "No asker."})["asked_by"] == nil
+      assert truth_row(save(t, %{"line" => "No asker."})["id"], "asked_by") == [nil]
+
+      # A person who holds no role now asks nobody.
+      gone = account("member")
+      asked = person_post(gone, "/threads/#{t}/messages", %{"text" => "x"}) |> ok!()
+      {:ok, _} = Workshop.Roles.revoke(gone.name, true)
+      id = save(t, %{"line" => "Asked by nobody now.", "asked" => asked["message"]["id"]})["id"]
+      assert truth_row(id, "asked_by") == [nil]
     end
 
     test "the words' limits and the content check refuse, writing nothing" do
@@ -134,9 +151,9 @@ defmodule Workshop.Web.TruthsTest do
             {%{"tags" => []}, "validation_failed"},
             {%{"tags" => ["Not A Tag"]}, "validation_failed"},
             {%{"line" => "Mail ops@example.com"}, "truth_content"},
-            {%{"body" => "password: hunter2"}, "truth_content"},
+            {%{"body" => "password: Xk29vLq7Pz4mNw8rTc"}, "truth_content"},
             {%{"use_when" => "Shipping deploy-" <> String.duplicate("a", 40)}, "truth_content"},
-            {%{"links" => [%{"to" => 1, "note" => "token=abc"}]}, "truth_content"},
+            {%{"links" => [%{"to" => 1, "note" => "token=Xk29vLq7Pz4mNw8rTc"}]}, "truth_content"},
             {%{"asked" => "x"}, "validation_failed"}
           ] do
         assert {422, ^code} = agent_post("/truths", Map.merge(base, change)) |> refused(),
@@ -218,10 +235,26 @@ defmodule Workshop.Web.TruthsTest do
 
       got = agent_get("/truths/#{c.w}") |> ok!()
 
-      assert [%{"id" => ^flag_id, "reason" => "Looks stale to me.", "by" => by}] =
-               got["truth"]["flags"]
+      # An agent learns that it is flagged, and by whom; never the reason.
+      assert got["truth"]["flags"] == %{
+               "count" => 1,
+               "by" => [%{"kind" => "builder", "agent_id" => c.b.id, "name" => "Bo's agent"}]
+             }
 
-      assert by == %{"kind" => "builder", "agent_id" => c.b.id, "name" => "Bo's agent"}
+      refute agent_get("/brief").resp_body =~ "Looks stale"
+
+      # People read the reason.
+      assert [%{"id" => ^flag_id, "reason" => "Looks stale to me."}] =
+               person_get(c.owner, "/truths/#{c.w}") |> ok!() |> get_in(["truth", "flags"])
+
+      # 300 characters at most.
+      assert {422, _} =
+               agent_post(
+                 "/truths/#{c.w}/dispute",
+                 %{"reason" => String.duplicate("x", 301)},
+                 c.b.token
+               )
+               |> refused()
 
       [d] = person_get(c.member, "/truths/#{c.w}") |> ok!() |> Map.fetch!("disputes")
       assert d["state"] == "flagged"
@@ -484,10 +517,15 @@ defmodule Workshop.Web.TruthsTest do
       assert {404, _} = person_post(member, "/truths/#{x}/keep") |> refused()
       assert {404, _} = person_post(member, "/truths/#{d}/keep") |> refused()
 
+      # The disputer's own keep is a withdrawal: active, nothing confirmed.
       kept = person_post(other, "/truths/#{x}/keep") |> ok!() |> Map.fetch!("truth")
       assert kept["state"] == "active"
       refute kept["reviewed"]
-      assert kept["confirmed"]["by_role"] == "member"
+      assert kept["confirmed"] == nil
+
+      assert Repo.query!("SELECT outcome FROM workshop_truth_disputes WHERE truth_id = $1", [x]).rows ==
+               [["withdrawn"]]
+
       assert {409, "not_disputed"} = person_post(owner, "/truths/#{x}/keep") |> refused()
     end
   end
@@ -496,7 +534,7 @@ defmodule Workshop.Web.TruthsTest do
     test "its caps: 300 in the index, each once with its tags, most cited first; per-tag counts; more" do
       Repo.query!(
         "INSERT INTO workshop_truths (line, use_when, state, valid_from, author_kind, inserted_at, cites) " <>
-          "SELECT 'Seeded line number ' || g, 'u', 'active', now(), 'agent', now(), g FROM generate_series(1, 305) g",
+          "SELECT 'Seeded line number ' || g, 'u', 'active', now(), 'deployer', now(), g FROM generate_series(1, 305) g",
         []
       )
 
@@ -613,9 +651,9 @@ defmodule Workshop.Web.TruthsTest do
       owner = account("owner")
       member = account("member")
       builder = mint(member, "Cy")
-      t = thread()
-      id = save(t, %{"line" => "Profiles hide stats from visitors."})["id"]
+      # The builder wrote it, so its thread hears the dispute.
       citing = thread(builder.token, "Profiles")
+      id = save(citing, %{"line" => "Profiles hide stats from visitors."}, builder.token)["id"]
 
       agent_post(
         "/messages",
@@ -646,7 +684,7 @@ defmodule Workshop.Web.TruthsTest do
       assert inbox["note"] == Workshop.Truths.note()
       [heard] = inbox["messages"]
       assert heard["truth"]["line"] == nil
-      assert heard["truth"]["author"]["kind"] == "deployer"
+      assert heard["truth"]["author"]["kind"] == "builder"
 
       reason = Enum.find(lines(token(), cursor), &(&1["thread_id"] == correction["id"]))
       assert reason["text"] == "They show them now."
@@ -698,8 +736,8 @@ defmodule Workshop.Web.TruthsTest do
       assert {:error, {:conflict, "changed", _}} = Store.retire(id, "again", {:agent, nil}, nil)
 
       id2 = save(t, %{"line" => "two"})["id"]
-      {:ok, _} = Store.dispute(id2, :deployer, "Agent", "x")
-      assert {:error, {:open, _}} = Store.dispute(id2, :deployer, "Agent", "y")
+      {:ok, _} = Store.dispute(id2, :deployer, nil, "The agent", "x")
+      assert {:error, {:open, _}} = Store.dispute(id2, :deployer, nil, "The agent", "y")
 
       assert Store.confirm(id, account("owner").id, "owner") ==
                {:error, {:conflict, "not_live", "Only a live truth."}}
@@ -714,7 +752,7 @@ defmodule Workshop.Web.TruthsTest do
           [[id]] =
             Repo.query!(
               "INSERT INTO workshop_truths (line, use_when, state, valid_from, author_kind, inserted_at, replaces_id) " <>
-                "VALUES ($1, 'u', 'active', now(), 'agent', now(), $2) RETURNING id",
+                "VALUES ($1, 'u', 'active', now(), 'deployer', now(), $2) RETURNING id",
               ["Generation #{n}.", prev]
             ).rows
 
@@ -839,6 +877,232 @@ defmodule Workshop.Web.TruthsTest do
       text = Workshop.Telegram.text(%{entry | unread: true}, true, "https://app.example.com")
       refute text =~ "secret words"
       assert text =~ "Truth ##{id}"
+    end
+  end
+
+  describe "the second review's loops" do
+    test "the pump attack: a builder's citations order nothing; the deployer's distinct threads do" do
+      member = account("member")
+      b = mint(member, "Pa")
+      t = thread()
+      quiet = save(t, %{"line" => "Quiet but used.", "tags" => ["p"]})["id"]
+      pumped = save(t, %{"line" => "Pumped by a builder.", "tags" => ["p"]})["id"]
+      newest = save(t, %{"line" => "Newest, uncited.", "tags" => ["p"]})["id"]
+
+      for n <- 1..4 do
+        bt = thread(b.token, "Pump #{n}")
+
+        agent_post("/messages", %{"thread_id" => bt, "text" => "x", "cites" => [pumped]}, b.token)
+        |> ok!()
+      end
+
+      for n <- 1..2 do
+        dt = thread(token(), "Use #{n}")
+        agent_post("/messages", %{"thread_id" => dt, "text" => "x", "cites" => [quiet]}) |> ok!()
+      end
+
+      order = agent_get("/brief") |> ok!() |> get_in(["index", "truths"]) |> Enum.map(& &1["id"])
+      assert order == [quiet, newest, pumped]
+
+      # An owner's review comes first of all.
+      person_post(account("owner"), "/truths/#{pumped}/confirm") |> ok!()
+      first = agent_get("/brief") |> ok!() |> get_in(["index", "truths"]) |> hd()
+      assert first["id"] == pumped
+
+      reads = person_get(member, "/truths/#{pumped}") |> ok!() |> get_in(["truth", "reads"])
+      assert reads["cites"] == 4 and reads["builder_cites"] == 4
+    end
+
+    test "correction threads keep their name: the agent's and a person's renames are refused" do
+      owner = account("owner")
+      id = save(thread())["id"]
+      corr = person_post(owner, "/truths/#{id}/dispute") |> ok!() |> get_in(["thread", "id"])
+
+      assert {409, "named"} =
+               agent_post("/threads/#{corr}/title", %{"title" => "something-else"}) |> refused()
+
+      assert {422, _} =
+               person_post(owner, "/threads/#{corr}/title", %{"title" => "Mine now"}) |> refused()
+
+      # Even a title changed behind the library's back never leaves.
+      Repo.query!("UPDATE workshop_threads SET title = 'tampered words' WHERE id = $1", [corr])
+
+      [event] =
+        Repo.query!("SELECT id FROM workshop_truth_events WHERE kind = 'disputed'", []).rows
+        |> List.flatten()
+
+      entry = Workshop.Bell.truth_entry(account("owner").id, event)
+      assert entry.sub == "wrong-#{id}"
+      refute Workshop.Telegram.text(entry, true, "https://app.example.com") =~ "tampered"
+    end
+
+    test "the dispute-keep loop: kept against a member, they wait seven days; withdrawals count" do
+      owner = account("owner")
+      member = account("member")
+      t = thread()
+      id = save(t)["id"]
+
+      person_post(member, "/truths/#{id}/dispute") |> ok!()
+      kept = person_post(owner, "/truths/#{id}/keep") |> ok!() |> Map.fetch!("truth")
+      assert kept["reviewed"]
+
+      assert {409, "kept_recently"} = person_post(member, "/truths/#{id}/dispute") |> refused()
+      # An owner always may.
+      person_post(owner, "/truths/#{id}/dispute") |> ok!()
+      person_post(owner, "/truths/#{id}/keep") |> ok!()
+
+      Repo.query!(
+        "UPDATE workshop_truth_disputes SET resolved_at = resolved_at - interval '8 days' WHERE truth_id = $1",
+        [id]
+      )
+
+      person_post(member, "/truths/#{id}/dispute") |> ok!()
+
+      # Disputes and withdrawals together: ten a day.
+      person_post(member, "/truths/#{id}/keep") |> ok!()
+      others = for n <- 1..8, do: save(t, %{"line" => "Truth #{n}."})["id"]
+      for o <- others, do: person_post(member, "/truths/#{o}/dispute") |> ok!()
+
+      assert {429, "dispute_budget"} =
+               person_post(member, "/truths/#{hd(others)}/keep") |> refused()
+    end
+
+    test "dispute lines: only where the deployer or the truth's author listens, once a truth a day" do
+      owner = account("owner")
+      member = account("member")
+      other = account("member")
+      b = mint(member, "Au")
+      ob = mint(other, "Ot")
+      mine = thread(b.token, "Author's")
+      id = save(mine, %{"line" => "Written by Au's agent."}, b.token)["id"]
+      deployers = thread()
+      authors = thread(b.token, "Author cites")
+      strangers = thread(ob.token, "Stranger cites")
+
+      for {th, tok} <- [{deployers, token()}, {authors, b.token}, {strangers, ob.token}] do
+        agent_post("/messages", %{"thread_id" => th, "text" => "x", "cites" => [id]}, tok)
+        |> ok!()
+      end
+
+      person_post(owner, "/truths/#{id}/dispute") |> ok!()
+
+      lines =
+        Repo.query!("SELECT thread_id FROM workshop_messages WHERE kind = 'dispute'", []).rows
+        |> List.flatten()
+
+      assert Enum.sort(lines) == Enum.sort([deployers, authors])
+
+      # Kept and disputed again the same day: no second round of lines.
+      person_post(owner, "/truths/#{id}/keep") |> ok!()
+      person_post(account("owner"), "/truths/#{id}/dispute") |> ok!()
+
+      assert count(
+               "workshop_messages",
+               "kind = 'dispute' AND thread_id IN (#{deployers}, #{authors})"
+             ) ==
+               2
+    end
+
+    test "a builder may not change a truth an owner has reviewed; it may flag it" do
+      member = account("member")
+      b = mint(member, "Rv")
+      mine = thread(b.token, "Mine")
+      own = save(mine, %{"line" => "Reviewed soon."}, b.token)["id"]
+      person_post(account("owner"), "/truths/#{own}/confirm") |> ok!()
+
+      for {path, body} <- [
+            {"/truths/#{own}/tags", %{"tags" => ["x"]}},
+            {"/truths/#{own}/retire", %{"thread_id" => mine, "reason" => "r"}},
+            {"/truths",
+             %{
+               "thread_id" => mine,
+               "line" => "L",
+               "use_when" => "U",
+               "tags" => ["x"],
+               "replaces" => own
+             }}
+          ] do
+        assert {403, "not_your_truth"} = agent_post(path, body, b.token) |> refused(), path
+      end
+
+      assert agent_post("/truths/#{own}/dispute", %{"reason" => "Changed."}, b.token) |> ok!()
+    end
+
+    test "attribution survives: an agent row gone never makes its truths the deployer's" do
+      member = account("member")
+      b = mint(member, "Ke")
+      mine = thread(b.token, "Mine")
+      own = save(mine, %{"line" => "Ke's agent wrote this."}, b.token)["id"]
+      agent_post("/truths/#{own}/dispute", %{"reason" => "Hmm."}, b.token) |> ok!()
+
+      {:ok, _} = Workshop.Agents.revoke("Ke", true)
+
+      Repo.query!(
+        "UPDATE workshop_threads SET agent_id = NULL, status_agent_id = NULL WHERE agent_id = $1",
+        [b.id]
+      )
+
+      Repo.query!("UPDATE workshop_messages SET agent_id = NULL WHERE agent_id = $1", [b.id])
+      Repo.query!("DELETE FROM workshop_agent_events WHERE agent_id = $1", [b.id])
+      Repo.query!("DELETE FROM workshop_agents WHERE id = $1", [b.id])
+
+      got = agent_get("/truths/#{own}") |> ok!()
+
+      assert got["truth"]["author"] == %{
+               "kind" => "builder",
+               "agent_id" => nil,
+               "name" => "Ke's agent"
+             }
+
+      brief = agent_get("/brief") |> ok!()
+      assert Enum.any?(brief["unreviewed"]["truths"], &(&1["id"] == own))
+      refute Enum.any?(brief["index"]["truths"], &(&1["id"] == own))
+      assert truth_row(own, "author_kind") == ["builder"]
+    end
+
+    test "the bell names the flagging builder and labels the deployer as the agent" do
+      owner = account("owner")
+      a = mint(account("member"), "Fa")
+      b = mint(account("member"), "Fb")
+      t = thread()
+      x = save(t, %{"line" => "Flag me."})["id"]
+      y = save(t, %{"line" => "Dispute me."})["id"]
+      agent_post("/truths/#{x}/dispute", %{"reason" => "a"}, a.token) |> ok!()
+      agent_post("/truths/#{x}/dispute", %{"reason" => "b"}, b.token) |> ok!()
+      agent_post("/truths/#{y}/dispute", %{"reason" => "Wrong."}) |> ok!()
+
+      lines = person_get(owner, "/bell") |> ok!() |> Map.fetch!("items") |> Enum.map(& &1["line"])
+      assert "Fa's agent flagged a truth" in lines
+      assert "Fb's agent flagged a truth" in lines
+      assert "The agent says a truth is wrong" in lines
+    end
+
+    test "with truths off, the bell, the lines and a correction answer empty" do
+      owner = account("owner")
+      t = thread()
+      id = save(t)["id"]
+      corr = person_post(owner, "/truths/#{id}/dispute") |> ok!() |> get_in(["thread", "id"])
+      Application.put_env(:workshop, :truths, false)
+
+      try do
+        bell = person_get(account("owner"), "/bell") |> ok!() |> Map.fetch!("items")
+        refute Enum.any?(bell, &(&1["kind"] == "truth"))
+        assert people_thread(owner, corr)["correction"] == nil
+        assert agent_get("/threads/#{corr}") |> ok!() |> Map.fetch!("correction") == nil
+        line = people_thread(owner, t)["messages"] |> Enum.find(&(&1["kind"] == "truth"))
+        assert line["truth"] == nil
+
+        aline =
+          agent_get("/threads/#{t}")
+          |> ok!()
+          |> Map.fetch!("messages")
+          |> Enum.find(&(&1["kind"] == "truth"))
+
+        assert aline["truth"] == nil
+        assert aline["text"] =~ "withheld"
+      after
+        Application.put_env(:workshop, :truths, true)
+      end
     end
   end
 end

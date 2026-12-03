@@ -19,11 +19,13 @@ defmodule Workshop.Truths.Wire do
 
   @doc "Who wrote a truth: `{kind: deployer|builder|seed, agent_id, name}`."
   def author_json(t) do
+    # The kind as stored when it was written, never derived from the agent
+    # row (which may be gone): a builder's name from its stored person.
     {kind, name} =
-      cond do
-        t.author_kind == "seed" -> {"seed", "Starter"}
-        t.agent_id != nil -> {"builder", t.agent_name || "Someone's agent"}
-        true -> {"deployer", Workshop.Store.agent_label()}
+      case t.author_kind do
+        "seed" -> {"seed", "Starter"}
+        "builder" -> {"builder", t.agent_name || "Someone's agent"}
+        _ -> {"deployer", Workshop.Store.agent_label()}
       end
 
     object([{"kind", kind}, {"agent_id", t.agent_id}, {"name", name}])
@@ -63,8 +65,14 @@ defmodule Workshop.Truths.Wire do
     ])
   end
 
-  @doc "A truth in full (people's and agents' alike; an agent's only when it may read it)."
-  def truth_json(t) do
+  @doc """
+  A truth in full: for `:people` (the default) with its flags' reasons and
+  who asked; for an `:agent` (only one it may read) its flags as `{count,
+  by}` only, never a reason, and nothing of who asked.
+  """
+  def truth_json(t, audience \\ :people)
+
+  def truth_json(t, :agent) do
     object([
       {"id", t.id},
       {"line", t.line},
@@ -76,7 +84,42 @@ defmodule Workshop.Truths.Wire do
       {"author", author_json(t)},
       {"confirmed", confirmed_json(t)},
       {"reviewed", reviewed?(t)},
-      {"asked_by", person_json(t.asked_by)},
+      {"thread_id", t.thread_id},
+      {"message_id", t.message_id},
+      {"created_at_ms", t.created_ms},
+      {"confirmed_at_ms", t.confirmed_ms},
+      {"replaces", t.replaces},
+      {"replaced_by", t.replaced_by},
+      {"ended_at_ms", t.ended_ms},
+      {"retired_reason", t.retired_reason},
+      {"flags",
+       object([
+         {"count", length(t.flags)},
+         {"by",
+          Enum.map(t.flags, fn f ->
+            object([{"kind", "builder"}, {"agent_id", f.agent_id}, {"name", f.name}])
+          end)}
+       ])},
+      {"reads", reads_json(t)}
+    ])
+  end
+
+  def truth_json(t, :people) do
+    object([
+      {"id", t.id},
+      {"line", t.line},
+      {"use_when", t.use_when},
+      {"body", t.body},
+      {"state", t.state},
+      {"tags", t.tags},
+      {"pinned", t.pinned},
+      {"author", author_json(t)},
+      {"confirmed", confirmed_json(t)},
+      {"reviewed", reviewed?(t)},
+      # Shown as "asked in a message by", never as an endorsement.
+      {"asked_in",
+       t.asked_by &&
+         object([{"message_id", t.asked_message_id}, {"by", person_json(t.asked_by)}])},
       {"thread_id", t.thread_id},
       {"message_id", t.message_id},
       {"created_at_ms", t.created_ms},
@@ -87,13 +130,17 @@ defmodule Workshop.Truths.Wire do
       {"ended_at_ms", t.ended_ms},
       {"retired_reason", t.retired_reason},
       {"flags", Enum.map(t.flags, &flag_json/1)},
-      {"reads",
-       object([
-         {"cites", t.reads.cites},
-         {"gets", t.reads.gets},
-         {"finds", t.reads.finds},
-         {"boots", t.reads.boots}
-       ])}
+      {"reads", reads_json(t)}
+    ])
+  end
+
+  defp reads_json(t) do
+    object([
+      {"cites", t.reads.cites},
+      {"builder_cites", t.reads.builder_cites},
+      {"gets", t.reads.gets},
+      {"finds", t.reads.finds},
+      {"boots", t.reads.boots}
     ])
   end
 
@@ -102,12 +149,12 @@ defmodule Workshop.Truths.Wire do
   thread `thread_id`, nil for none); else by id, state and author alone.
   """
   def agent_truth_json(t, thread_id \\ nil) do
-    if Truths.agent_may_read?(t, thread_id), do: truth_json(t), else: history_json(t)
+    if Truths.agent_may_read?(t, thread_id), do: truth_json(t, :agent), else: history_json(t)
   end
 
   @doc "A truth in full, marked `disputed: true` (a correction thread's read, for its agent)."
   def disputed_json(t) do
-    %Jason.OrderedObject{values: values} = truth_json(t)
+    %Jason.OrderedObject{values: values} = truth_json(t, :agent)
     object(values ++ [{"disputed", t.state == "disputed"}])
   end
 
@@ -128,11 +175,17 @@ defmodule Workshop.Truths.Wire do
     do: object([{"kind", kind}, {"agent_id", agent}, {"name", name}])
 
   @doc """
-  A pointer as an agent reads it: `{id, note, by, line, use_when, author,
-  confirmed}` to a truth it may read; `{id, note, by, withheld: true}` to
-  any other, never followed.
+  A pointer as an agent (`viewer`: a builder's id, nil the deployer)
+  reads it: `{id, note, by, line, use_when, author, confirmed}` to a truth
+  it may read; `{id, note, by, withheld: true}` to any other, never
+  followed. Its note only when the deployer wrote it or the viewer did;
+  another builder's note is null.
   """
-  def agent_link_json(%{id: id, note: note, by: by, truth: t}) do
+  def agent_link_json(%{id: id, by: by, truth: t} = link, viewer) do
+    note =
+      if by.kind == "deployer" or (by.agent_id != nil and by.agent_id == viewer),
+        do: link.note
+
     if t && Truths.agent_may_read?(t, nil),
       do:
         object([
@@ -187,6 +240,12 @@ defmodule Workshop.Truths.Wire do
   def decorate_people([]), do: []
 
   def decorate_people(messages) do
+    if Truths.on?(),
+      do: decorate_people_on(messages),
+      else: Enum.map(messages, &(&1 |> Map.put(:truth_json, nil) |> Map.put(:cites_json, [])))
+  end
+
+  defp decorate_people_on(messages) do
     of = Store.of_messages(Enum.map(messages, & &1.id))
     held = held(of)
 
@@ -211,6 +270,19 @@ defmodule Workshop.Truths.Wire do
   def decorate_agent([]), do: []
 
   def decorate_agent(messages) do
+    if Truths.on?(), do: decorate_agent_on(messages), else: Enum.map(messages, &undecorated/1)
+  end
+
+  # Truths off: nothing of truths, and a `truth` line fails closed.
+  defp undecorated(m) do
+    m
+    |> Map.put(:agent_truth, nil)
+    |> Map.put(:agent_cites, [])
+    |> Map.put(:correction, nil)
+    |> Map.put(:withheld_text, if(m.kind == "truth", do: Truths.withheld_line(nil)))
+  end
+
+  defp decorate_agent_on(messages) do
     of = Store.of_messages(Enum.map(messages, & &1.id))
     held = held(of)
     corrections = Store.corrections(Enum.map(messages, & &1.thread_id))
@@ -259,7 +331,8 @@ defmodule Workshop.Truths.Wire do
   nil.
   """
   def agent_correction(thread_id) do
-    with truth_id when is_integer(truth_id) <- Map.get(Store.corrections([thread_id]), thread_id),
+    with true <- Truths.on?(),
+         truth_id when is_integer(truth_id) <- Map.get(Store.corrections([thread_id]), thread_id),
          %{} = t <- Store.get(truth_id),
          true <- Truths.agent_may_read?(t, thread_id) do
       object([{"note", Truths.note()}, {"truth", disputed_json(t)}])
@@ -270,7 +343,8 @@ defmodule Workshop.Truths.Wire do
 
   @doc "People's read of a thread: on a correction thread `{truth, dispute, links_out, links_in}`."
   def people_correction(thread_id) do
-    with truth_id when is_integer(truth_id) <- Map.get(Store.corrections([thread_id]), thread_id),
+    with true <- Truths.on?(),
+         truth_id when is_integer(truth_id) <- Map.get(Store.corrections([thread_id]), thread_id),
          %{} = t <- Store.get(truth_id) do
       dispute = Store.dispute_of_thread(thread_id)
 

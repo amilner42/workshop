@@ -584,7 +584,7 @@ defmodule Workshop.MigrationTest do
         db,
         "INSERT INTO workshop_truths (line, use_when, state, valid_from, author_kind, inserted_at#{elem(extra, 0)}) " <>
           "VALUES ('The gate runs every suite.', 'Use this before saying a change passes.', " <>
-          "#{elem(extra, 1)}, now(), 'agent', now()#{elem(extra, 2)}) RETURNING id"
+          "#{elem(extra, 1)}, now(), 'deployer', now()#{elem(extra, 2)}) RETURNING id"
       )
     end
 
@@ -614,7 +614,7 @@ defmodule Workshop.MigrationTest do
       q(
         db,
         "INSERT INTO workshop_truths (line, use_when, state, valid_from, author_kind, inserted_at) " <>
-          "VALUES (E'two\\nlines', 'u', 'active', now(), 'agent', now())"
+          "VALUES (E'two\\nlines', 'u', 'active', now(), 'deployer', now())"
       )
     end
 
@@ -623,7 +623,7 @@ defmodule Workshop.MigrationTest do
       q(
         db,
         "INSERT INTO workshop_truths (line, use_when, state, valid_from, author_kind, inserted_at, replaces_id) " <>
-          "VALUES ('n', 'u', 'active', now(), 'agent', now(), #{t1})"
+          "VALUES ('n', 'u', 'active', now(), 'deployer', now(), #{t1})"
       )
     end
 
