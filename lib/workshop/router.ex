@@ -142,6 +142,12 @@ defmodule Workshop.Router do
         post "/agents/route", Workshop.Web.PeopleController, :agent_route
         post "/agents/:id/revoke", Workshop.Web.PeopleController, :agent_revoke
         post "/threads/:id/agent", Workshop.Web.PeopleController, :move
+        get "/telegram", Workshop.Web.PeopleController, :telegram
+        post "/telegram/token", Workshop.Web.PeopleController, :telegram_token
+        post "/telegram/code", Workshop.Web.PeopleController, :telegram_code
+        post "/telegram/check", Workshop.Web.PeopleController, :telegram_check
+        post "/telegram/settings", Workshop.Web.PeopleController, :telegram_settings
+        post "/telegram/remove", Workshop.Web.PeopleController, :telegram_remove
       end
     end
   end

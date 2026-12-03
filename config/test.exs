@@ -21,7 +21,11 @@ config :workshop,
   host: Workshop.TestHost,
   # The handlers' IO, through a stand-in that a test may override per
   # process (test/support/test_store.ex); it is Workshop.Store otherwise.
-  store: Workshop.TestStore
+  store: Workshop.TestStore,
+  # Telegram is never called: a stand-in answers (test/support/test_telegram.ex).
+  # Its secret and public origin are set only by the tests that use it.
+  telegram_http: Workshop.TestTelegram,
+  telegram_tuning: [backoff_ms: 5, max_wait_ms: 50, timeout_ms: 1_000]
 
 config :phoenix, :json_library, Jason
 config :logger, level: :warning

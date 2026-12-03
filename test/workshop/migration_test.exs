@@ -101,7 +101,7 @@ defmodule Workshop.MigrationTest do
 
     # Running it again is nothing.
     Repo.put_dynamic_repo(pid)
-    assert Workshop.Migration.current_version() == 8
+    assert Workshop.Migration.current_version() == 9
 
     run(pid, [{1, Workshop.UsersMigration}, {2, Workshop.LibraryMigration}], :down, to: 2)
 
@@ -516,5 +516,32 @@ defmodule Workshop.MigrationTest do
     assert version(db) == [["7"]]
     assert shape(db) == v7
     assert q(db, "SELECT to_regclass('public.workshop_pins') IS NULL") == [[true]]
+  end
+
+  test "v9 adds an owner's Telegram over v8, and its down takes exactly it away" do
+    db = fresh("workshop_test_migration_v9")
+    run(db, [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigrationV8}], :up)
+    v8 = shape(db)
+    run(db, [{2, Workshop.LibraryMigrationV9}], :up)
+    assert version(db) == [["9"]]
+
+    assert q(
+             db,
+             "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'workshop_telegram_user_id_fkey'"
+           ) == [["FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"]]
+
+    # Every column but the key and the token is nullable or defaulted:
+    # code that does not know the table writes nothing to it.
+    assert q(
+             db,
+             "SELECT column_name FROM information_schema.columns WHERE table_name = 'workshop_telegram' " <>
+               "AND is_nullable = 'NO' AND column_default IS NULL ORDER BY 1"
+           ) == [["bot_username"], ["token_box"], ["updated_at"], ["user_id"]]
+
+    run(db, [{2, Workshop.LibraryMigrationV9}], :up)
+    run(db, [{2, Workshop.LibraryMigrationV9}], :down, to: 2)
+    assert version(db) == [["8"]]
+    assert shape(db) == v8
+    assert q(db, "SELECT to_regclass('public.workshop_telegram') IS NULL") == [[true]]
   end
 end

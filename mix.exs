@@ -1,7 +1,7 @@
 defmodule Workshop.MixProject do
   use Mix.Project
 
-  @version "0.2.0"
+  @version "0.3.1"
 
   def project do
     [
@@ -24,7 +24,7 @@ defmodule Workshop.MixProject do
   def application do
     [
       mod: {Workshop.Application, []},
-      extra_applications: [:logger, :crypto]
+      extra_applications: [:logger, :crypto, :inets, :ssl]
     ]
   end
 

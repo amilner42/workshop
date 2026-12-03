@@ -16,4 +16,6 @@ Ecto.Migrator.run(Workshop.TestRepo, [{1, Workshop.TestMigration}], :up,
 
 {:ok, _} = Workshop.TestEndpoint.start_link()
 Ecto.Adapters.SQL.Sandbox.mode(Workshop.TestRepo, :manual)
+# Telegram's stand-in keeps its calls in a table this process owns.
+Workshop.TestTelegram.reset()
 ExUnit.start()
