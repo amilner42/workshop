@@ -180,7 +180,9 @@ What people see of the knowledge base (docs/workshop.md, "Truths", "The
 wire: people"). It is all drawn only while the list's answer says
 `truths: "on"`; off (or a server before it), there is no Knowledge tab,
 its addresses show the Inbox's pane, and a `truth` line is a quiet line by
-its words. A host wires nothing more than the two page addresses and, if
+its words. A first load at a Knowledge address starts nothing (no pane,
+no request) until the list's answer says on; off, the page shows what the
+Inbox does, with no flash of the pane. A host wires nothing more than the two page addresses and, if
 it has its own tokens, `--warning-fg` (below).
 
 **The server decides; the page draws.** What the reader may do with a
@@ -218,7 +220,12 @@ sentence on the row or control that was used.
   when the lobby says a pinned truth changed; a failed read or unpin says
   the server's sentence in the strip (`#ws-strip-error`).
 - **The Knowledge tab** (`Workshop.Knowledge`, `#ws-tab-knowledge` beside
-  Releases; its pane fills the pane as the releases do): a search
+  Releases; its pane fills the pane as the releases do). With three tabs
+  the live version is not in the Releases tab (the head would not fit on
+  one line at 320, nor in the 340px column): it is on the Releases pane;
+  with two tabs (truths off) the tab carries it as before. The head's
+  three tabs, the gear and the plus fit at 320, 390 and in the column, and
+  selecting a tab moves nothing. The pane: a search
   (`#ws-kn-q`, sent on Enter), the tags with All (pressed toggles), and
   five lists (`ws-kn-tab-<key>`, a tablist: the arrows, Home and End):
   Live (`state=live&sort=recent`), Verify these (`live`, `read`: the most
@@ -236,11 +243,17 @@ sentence on the row or control that was used.
   line up and nothing moves once it is pressed. More pages with More (a
   failure says so under it).
 - **Live, without moving the list.** A truth that changes is read again
-  (`GET truths/:id`) and patched where its row stands; pages loaded with
-  More stay. A change the list has no row for (a truth just born, or one
-  on a page not loaded) is counted on the tab's note line, "2 new or
-  changed · Show" (`#ws-kn-fresh`, its room kept), and the list is asked
-  again only when the reader presses it.
+  alone (`GET truths/:id?part=truth`, not its story) and patched where its
+  row stands; pages loaded with More stay. A truth the list has no row for
+  (just born, or on a page not loaded) is counted once, and only when its
+  state is one the open list can show (Live, Verify these and Unreviewed:
+  live; Disputed and flagged: disputed or live; Ended: replaced or
+  retired), on the tab's note line, "2 new or changed · Show"
+  (`#ws-kn-fresh`; its room is kept: a fixed width on the note's line, or
+  under 600px wide a line of its own, so it appearing moves nothing), and
+  the list is asked again only when the reader presses it. On a short
+  landscape screen (600px wide or more, 500px tall or less) the search and
+  the tags share a line so the first truth is in view.
 - **A truth's page** (`<base>/knowledge/<id>`, the back arrow
   `#ws-kn-back` to the list, which is kept): its state (LIVE, and
   UNREVIEWED beside it for a builder's no owner has confirmed) and pin,
@@ -258,6 +271,10 @@ sentence on the row or control that was used.
   ("Points to:", "Pointed to from:", with their notes); "Often used
   alongside" (`alongside` on the wire; left out when empty); the threads
   that cited it. On a phone each provenance label stands over its value.
+  Every word on it that a person or agent wrote (a thread's title
+  included) is drawn through `Workshop.Truth.clean`: bidirectional and
+  invisible characters, tag characters, blank fillers and combining
+  strike overlays left out, line and paragraph separators as spaces.
 - **A correction thread** (a thread read with `correction`; in the list,
   a thread whose `truth_id` is set, marked "Correction"): a header card
   (`#ws-correction`): the truth struck, "Withheld from agents" while it is

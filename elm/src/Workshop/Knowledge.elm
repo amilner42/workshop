@@ -129,9 +129,10 @@ type alias Model =
     , moreError : Maybe String
     , asked : Int
 
-    -- Changes the lobby told of that the list has no row for: shown only
-    -- when the reader asks ("N new or changed")
-    , fresh : Int
+    -- Truths the lobby told of that the list has no row for, each once,
+    -- in a state the open tab can show: shown only when the reader asks
+    -- ("N new or changed")
+    , fresh : List Int
     , truth : Maybe Int
     , story : Load T.Story
     , ask : Maybe T.Ask
@@ -153,7 +154,7 @@ type Msg
     | More
     | GotMore Int (Result Api.Error T.Listing)
     | GotStory Int (Result Api.Error T.Story)
-    | GotOne Int (Result Api.Error T.Story)
+    | GotOne Int (Result Api.Error Truth)
     | ShowFresh
     | RetryList
     | Act Int String
@@ -185,7 +186,7 @@ init ctx truth =
             , loadingMore = False
             , moreError = Nothing
             , asked = 1
-            , fresh = 0
+            , fresh = []
             , truth = Nothing
             , story = Waiting
             , ask = Nothing
@@ -219,13 +220,15 @@ show ctx truth model =
                 ( { model | truth = Nothing, ask = Nothing, retiring = Nothing, refused = Nothing }, Cmd.none )
 
 
-{-| A truth changed somewhere (the lobby's `truth` line): a row of the
-list is read again and patched where it stands (pages loaded with More
-stay, nothing moves); a truth the list has no row for is counted, shown
-when the reader asks; its page is read again when it is the one shown.
+{-| A truth changed somewhere (the lobby's `truth` line: its id and its
+state now): a row of the list is read again (the truth alone, not its
+story) and patched where it stands (pages loaded with More stay, nothing
+moves); a truth the list has no row for is counted once, when its state
+is one the open tab can show, and shown when the reader asks; its page is
+read again when it is the one shown.
 -}
-refresh : Context -> Int -> Model -> ( Model, Cmd Msg )
-refresh ctx truthId model =
+refresh : Context -> Int -> String -> Model -> ( Model, Cmd Msg )
+refresh ctx truthId state model =
     let
         listed =
             case model.list of
@@ -245,15 +248,15 @@ refresh ctx truthId model =
     in
     ( { model
         | fresh =
-            if loaded && not listed then
-                model.fresh + 1
+            if loaded && not listed && shows model.tab state && not (List.member truthId model.fresh) then
+                truthId :: model.fresh
 
             else
                 model.fresh
       }
     , Cmd.batch
         [ if listed then
-            T.storyFetch ctx.config truthId (GotOne truthId)
+            T.rowFetch ctx.config truthId (GotOne truthId)
 
           else
             Cmd.none
@@ -264,6 +267,22 @@ refresh ctx truthId model =
             Cmd.none
         ]
     )
+
+
+{-| Whether a truth in `state` may be on `tab` (the lobby says no more:
+an active truth may or may not be a builder's unreviewed one, flagged).
+-}
+shows : Tab -> String -> Bool
+shows tab state =
+    case tab of
+        Flagged ->
+            state == "disputed" || state == "active"
+
+        Ended ->
+            state == "replaced" || state == "retired"
+
+        _ ->
+            state == "active"
 
 
 fetchList : Context -> Model -> Cmd Msg
@@ -282,7 +301,7 @@ relist : Context -> Model -> ( Model, Cmd Msg )
 relist ctx model =
     let
         next =
-            { model | asked = model.asked + 1, list = Waiting, more = Nothing, loadingMore = False, moreError = Nothing, fresh = 0, ask = Nothing, refused = Nothing }
+            { model | asked = model.asked + 1, list = Waiting, more = Nothing, loadingMore = False, moreError = Nothing, fresh = [], ask = Nothing, refused = Nothing }
     in
     ( next, fetchList ctx next )
 
@@ -448,8 +467,8 @@ update ctx msg model =
                         , Nothing
                         )
 
-        GotOne _ (Ok story) ->
-            ( replace story.truth model, Cmd.none, Nothing )
+        GotOne _ (Ok truth) ->
+            ( replace truth model, Cmd.none, Nothing )
 
         GotOne _ (Err _) ->
             -- Gone or unreadable now: the row stays as it was.
@@ -676,9 +695,9 @@ listPage ctx model =
                 ]
                 [ Html.div [ class "ws-kn-note" ]
                     [ Html.span [ class "ws-kn-note-words" ] [ Html.text (tabNote model.tab) ]
-                    , if model.fresh > 0 then
+                    , if model.fresh /= [] then
                         Html.button [ A.type_ "button", class "ws-link-btn ws-kn-fresh", id "ws-kn-fresh", E.onClick ShowFresh ]
-                            [ Html.text (String.fromInt model.fresh ++ " new or changed · Show") ]
+                            [ Html.text (freshCount (List.length model.fresh) ++ " new or changed · Show") ]
 
                       else
                         Html.span [ class "ws-kn-fresh is-room", A.attribute "aria-hidden" "true" ] []
@@ -688,6 +707,15 @@ listPage ctx model =
             ]
         ]
     ]
+
+
+freshCount : Int -> String
+freshCount n =
+    if n > 99 then
+        "99+"
+
+    else
+        String.fromInt n
 
 
 tabNote : Tab -> String
@@ -1203,7 +1231,7 @@ storyView ctx model story =
                         (\tid ->
                             ( "From"
                             , [ Html.a [ class "ws-link", A.href (Route.toPath ctx.config.pageBase (Route.Thread tid)) ]
-                                    [ Html.text (ctx.threadTitle tid |> Maybe.withDefault ("Thread " ++ String.fromInt tid)) ]
+                                    [ Html.text (ctx.threadTitle tid |> Maybe.map T.clean |> Maybe.withDefault ("Thread " ++ String.fromInt tid)) ]
                               ]
                             )
                         )
@@ -1518,7 +1546,7 @@ storyView ctx model story =
                 (List.map
                     (\c ->
                         Html.a [ class "ws-rel-thread", A.href (Route.toPath ctx.config.pageBase (Route.Thread c.threadId)) ]
-                            [ Icon.icon "chat-bubble-left-right" Icon.S16, Html.span [ class "ws-rel-thread-title" ] [ Html.text c.title ] ]
+                            [ Icon.icon "chat-bubble-left-right" Icon.S16, Html.span [ class "ws-rel-thread-title" ] [ Html.text (T.clean c.title) ] ]
                     )
                     story.citedIn
                 )

@@ -69,7 +69,10 @@ Before the card:
 4. **Prove it on a copy.** On a copy of production's schema with realistic
    data, checksum every table outside the feature before and after (row
    counts and a hash of the rows); they must be identical. Run up, down,
-   up.
+   up, except where the host's migrations are expand-only with a no-op
+   down: there it does not apply, and what replaces it is the migration
+   applied to the copy with the previous release's code still running
+   against it (skill:postgres-migrations).
 5. **Know the backup situation before**, not after: when the last backup
    ran, how a point-in-time restore works, how long it takes, and that it
    restores everything, product rows included.

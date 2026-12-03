@@ -708,8 +708,8 @@ html.ws-viewer-open, html.ws-viewer-open body { overflow: hidden; }
 .ws-group.is-mine .ws-msg:has(> .ws-images:only-child) .ws-images { justify-content: flex-end; }
 
 /* ---- The list head: two tabs, Inbox and Releases (the newest version
-   rides in the Releases tab once one is written), and the plus pinned
-   right. The tabs are the head's full height, the selected one marked by
+   rides in the Releases tab once one is written, while there is no
+   Knowledge tab), and the plus pinned right. The tabs are the head's full height, the selected one marked by
    its ink and a bar on the head's line; switching moves nothing. At 320
    the tabs, the tag and the plus fit on the one line. ---- */
 .ws-list-head { justify-content: flex-start; gap: 8px; padding-left: 6px; }
@@ -1243,6 +1243,15 @@ a.ws-truth-state:focus-visible { outline: 2px solid var(--focus-ring); outline-o
   padding-right: 24px; box-sizing: border-box; scroll-padding-inline: 24px;
 }
 .ws-kn-tags::-webkit-scrollbar { display: none; }
+/* A short landscape screen (a phone on its side): the search and the tags
+   share a line and the gaps close up, so the first truth is in view
+   without a scroll. */
+@media (min-width: 600px) and (max-height: 500px) {
+  .ws-kn-log { padding-top: 6px; }
+  .ws-kn { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 12px; }
+  .ws-kn > :not(.ws-kn-search):not(.ws-kn-tags) { grid-column: 1 / -1; }
+}
+
 .ws-kn-tag { flex: none; }
 .ws-tabs.is-sub {
   align-self: auto; flex: none; height: 40px; border-bottom: 1px solid var(--ws-line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
@@ -1255,9 +1264,19 @@ a.ws-truth-state:focus-visible { outline: 2px solid var(--focus-ring); outline-o
    when the lobby told of changes the list has no row for. */
 .ws-kn-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin: 0; font-size: var(--fs-xs); color: var(--ws-muted); }
 .ws-kn-note-words { min-width: 0; }
-.ws-kn-fresh { flex: none; min-height: 28px; font-size: var(--fs-xs); }
+/* Its room is the same whether it shows or not, so it appearing moves
+   nothing: a fixed width on the note's line, or, under 600px, a line of
+   its own under the note. */
+.ws-kn-fresh {
+  flex: none; width: 13em; min-height: 28px; font-size: var(--fs-xs); text-align: right;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .ws-kn-fresh:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; border-radius: var(--round-sm); }
-.ws-kn-fresh.is-room { width: 0; }
+@media (max-width: 599.98px) {
+  .ws-kn-note { flex-direction: column; align-items: stretch; gap: 0; }
+  .ws-kn-note-words { display: flex; align-items: center; min-height: 28px; }
+  .ws-kn-fresh { width: auto; align-self: flex-end; max-width: 100%; }
+}
 .ws-kn-refused { margin: 6px 0 0; font-size: var(--fs-xs); color: var(--fg-error); }
 .ws-kn-card .ws-kn-refused { min-height: 1.4em; }
 .ws-kn-more { display: flex; flex-direction: column; align-items: center; }
@@ -1329,9 +1348,11 @@ a.ws-kn-step-line { text-decoration: line-through; }
 @media (prefers-reduced-motion: reduce) {
   .ws-cited-toggle .ws-ico, .ws-strip-toggle .ws-ico-chevron-down { transition: none; }
 }
-/* Three tabs, the gear and the plus on one line at 320px. */
+/* Three tabs (the version then rides on the Releases pane only), the gear
+   and the plus on one line at 320px, inside the 340px column from 1024px,
+   the Inbox keeping its left padding. */
 @media (max-width: 360px) {
-  .ws-list-head { gap: 0; padding-left: 0; padding-right: 2px; }
+  .ws-list-head { gap: 0; padding-left: 6px; padding-right: 2px; }
   .ws-list-head .ws-tab { padding: 0 7px; gap: 5px; }
   .ws-list-head .ws-icon-btn { width: 40px; }
 }

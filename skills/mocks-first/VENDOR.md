@@ -36,3 +36,11 @@ the skill now says "up to ten; the Workshop's docs give the limits".
 - "Less text" is a default worth trying, not a rule.
 - `--reply`: up to four choices, each at most 40 characters (W:386;
   R:19-20, `max_replies` 4, `max_reply` 40).
+
+## Changes (library 0.6.2, 2026-12-03)
+
+Written from the maintainers' practice; no third-party text.
+
+- The planning session never writes code, a mock included: the
+  allowance that the planner may make a static mock page itself is gone;
+  a build agent makes either kind of mock.

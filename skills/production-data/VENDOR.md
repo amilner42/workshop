@@ -53,3 +53,12 @@ the library's main. Fixed:
 
 - The "Do not" line on destructive statements carries the same exception
   as section 3: exactly as an owner's card names it.
+
+## Changes (library 0.6.2, 2026-12-03)
+
+Written from the maintainers' practice; no third-party text.
+
+- "Up, down, up" does not apply where a host's migrations are
+  expand-only with a no-op down (the Workshop's own host migrations are);
+  what replaces it is the migration applied to a copy with the previous
+  release's code still running against it.

@@ -47,7 +47,10 @@ defmodule Workshop.Web.TruthsController do
 
   def people_list(conn, params), do: reply(conn, Truths.people_list_json(reader(conn), params))
   def people_pinned(conn, _params), do: reply(conn, Truths.people_pinned_json(reader(conn)))
-  def people_get(conn, %{"id" => id}), do: reply(conn, Truths.people_get_json(reader(conn), id))
+
+  def people_get(conn, %{"id" => id} = params),
+    do: reply(conn, Truths.people_get_json(reader(conn), id, params["part"]))
+
   def confirm(conn, %{"id" => id}), do: reply(conn, Truths.confirm_json(reader(conn), id))
 
   def people_dispute(conn, %{"id" => id}),

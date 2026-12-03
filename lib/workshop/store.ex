@@ -1697,10 +1697,15 @@ defmodule Workshop.Store do
     n
   end
 
-  @doc "The reader's mark in the agent events moves forward to `event_id` (never back)."
+  @doc "The reader's mark in the agent events moves forward to `event_id` (never back, never past the newest event the reader may see)."
   def mark_agent_events(user_id, event_id) do
+    # Never past the newest event this reader may see at or below the id:
+    # an id from the future marks nothing ahead; none, nothing written.
     query!(
-      "INSERT INTO workshop_agent_event_reads (user_id, last_event_id) VALUES ($1::text::uuid, $2) " <>
+      "INSERT INTO workshop_agent_event_reads (user_id, last_event_id) " <>
+        "SELECT u.id, max(e.id) " <>
+        @event_for <>
+        " AND e.id <= $2 GROUP BY u.id " <>
         "ON CONFLICT (user_id) DO UPDATE SET last_event_id = " <>
         "GREATEST(workshop_agent_event_reads.last_event_id, EXCLUDED.last_event_id)",
       [user_id, event_id]

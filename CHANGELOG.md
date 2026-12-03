@@ -4,6 +4,61 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.6.2
+
+The Knowledge interface's layout, found by the first host to turn truths
+on, and the open points of its last review. No migration (the database
+stays at version 11). What a host must do: nothing (no new route, port,
+overlay, token or Config field).
+
+- **The list head fits.** With the Knowledge tab the head overflowed:
+  the plus past the screen at 320 (and the Inbox's left padding gone),
+  and past the 340px column at 1024px and wider, under the Releases pane's
+  head, where a click on it was taken. Now, with three tabs, the live
+  version is not in the Releases tab (it is on the Releases pane); with
+  two tabs (truths off) the tab carries it as before. The tabs, the gear
+  and the plus fit on one line at 320, 390 and in the column, the Inbox
+  keeps its padding at 320, and selecting a tab moves nothing.
+- **"N new or changed · Show" moves nothing when it appears** (it moved
+  the first row about 4px at 320): its room is kept, a fixed width on the
+  note's line, or under 600px wide a line of its own.
+- **With truths off, a first load at `<page>/knowledge`** (or a truth's
+  address) no longer starts the Knowledge pane or asks for truths before
+  the list's answer says off: nothing starts until it says on.
+- **On a short landscape screen** (600px wide or more, 500px tall or
+  less) the search and the tags share a line, so the first truth is in
+  view without a scroll.
+- **The count of "N new or changed"** is of distinct truths, and only
+  those in a state the open list can show.
+- **A live change to a listed truth reads that truth alone**: the
+  people's `GET truths/:id` gains `?part=truth`, answering `{truth}` (with
+  `may`) without the story (additive; any other `part` is 422).
+- **What is drawn clean**: `Workshop.Truth.clean` also leaves out combining
+  strike overlays (U+0334 to U+0338), tag characters (U+E0000 to
+  U+E007F) and blank fillers (U+115F, U+1160, U+3164, U+FFA0, U+2800),
+  and makes line and paragraph separators (U+2028, U+2029) spaces; a
+  thread's title on a truth's page ("From", "Cited in") goes through it.
+- **The bell's agent mark is bounded**, as the truth mark is since 0.6.1:
+  `POST bell/read` with an `agent-<id>` subject moves the reader's mark
+  only to the newest agent event that reader may see at or below it.
+- **Docs**: what each truth door answers while truths are off (409
+  `truths_off`, a 404 where the role is asked first or for `keep`, or
+  empty), docs/host.md's "Truths (v10)" naming the 0.6.0 page addresses
+  and `--warning-fg`, and a "Rolling deploys" section (truths ship off,
+  the switch on in a later deploy); docs/agent.md records a release
+  before saying "live", as skill:shipping does.
+- **Skills**: briefing-a-builder (a build agent pushes its own branch and
+  opens the pull request, never the trunk; smokes on its own port and
+  fresh database, never the gate's lanes), mocks-first (the planning
+  session never writes code, a mock included), the-loop (the planning
+  session reruns the checks itself before merging), verify-before-done (a
+  red outside your change is still yours: run it alone on the trunk's
+  tip; "Not verified" is never for a red you saw), diagnosing-bugs (load
+  only a machine that is yours), postgres-migrations and production-data
+  (with expand-only migrations and a no-op down, "up, down, up" is
+  replaced by the previous release running against the migrated copy).
+  A host sees them in its next `mix workshop.skills --write`.
+
 ## 0.6.1
 
 Hardening of the knowledge base, before a host turns truths on. No

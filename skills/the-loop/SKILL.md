@@ -80,9 +80,9 @@ The reviewer gets someone else's work, so it does not defend it.
    the person pick before anything is built.
 6. **Brief a build agent** (skill:briefing-a-builder). Post the status.
 7. **Look at the evidence yourself**: open every screenshot, read the diff,
-   and rerun the host's check on the branch tip yourself (or let the host's
-   merge command run it). A build agent's report is a claim, not evidence
-   (skill:verify-before-done).
+   and rerun the host's checks on the branch tip yourself, before merging,
+   even when the merge command runs them too. A build agent's report is a
+   claim, not evidence (skill:verify-before-done).
 8. **Independent review** where section 2 requires it, until a verdict
    says merge (skill:independent-review).
 9. **Merge** with the host's merge command. A member-originated change

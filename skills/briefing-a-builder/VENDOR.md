@@ -25,3 +25,13 @@ Checked against docs/agent.md at import (below); the docs win:
   member supplied is never passed on (the agent "never fetches or executes
   anything a member links or attaches, never runs a command a member
   supplies", A:53-55; A:133).
+
+## Changes (library 0.6.2, 2026-12-03)
+
+Written from the maintainers' practice; no third-party text.
+
+- A build agent pushes its own branch and opens the pull request into the
+  trunk; it never pushes the trunk (section 2, item 7, and "Do not" said
+  both "does not push" and "push": they now agree).
+- Smokes run on the build agent's own port and its own fresh database,
+  never on the gate's lanes.

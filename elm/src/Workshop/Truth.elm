@@ -40,6 +40,7 @@ module Workshop.Truth exposing
     , maybeTruthDecoder
     , reasonForm
     , retire
+    , rowFetch
     , standing
     , storyDecoder
     , storyFetch
@@ -545,6 +546,14 @@ storyFetch config truthId toMsg =
     Api.get config (config.apiBase ++ "/truths/" ++ String.fromInt truthId) storyDecoder toMsg
 
 
+{-| One truth alone (`GET truths/:id?part=truth`): what a list patches a
+row with, without the story.
+-}
+rowFetch : Config -> Int -> (Result Api.Error Truth -> msg) -> Cmd msg
+rowFetch config truthId toMsg =
+    Api.get config (config.apiBase ++ "/truths/" ++ String.fromInt truthId ++ "?part=truth") (D.field "truth" truthDecoder) toMsg
+
+
 {-| The "always read" set: the pinned truths (live and disputed).
 -}
 fetchPinned : Config -> (Result Api.Error (List Truth) -> msg) -> Cmd msg
@@ -603,13 +612,24 @@ isLive t =
 
 
 {-| A truth's words as they are drawn: the characters that can reorder or
-hide text (bidirectional controls, zero-width and invisible characters)
-left out, so a line cannot pass for another. The server stores what it
-stores; this is only what is shown.
+hide text (bidirectional controls, zero-width and invisible characters,
+tag characters, blank fillers) or strike it through (combining overlays)
+left out, and line and paragraph separators made spaces, so a line cannot
+pass for another. The server stores what it stores; this is only what is
+shown.
 -}
 clean : String -> String
 clean words =
-    String.filter (\c -> not (hidden (Char.toCode c))) words
+    words
+        |> String.map
+            (\c ->
+                if Char.toCode c == 0x2028 || Char.toCode c == 0x2029 then
+                    ' '
+
+                else
+                    c
+            )
+        |> String.filter (\c -> not (hidden (Char.toCode c)))
 
 
 hidden : Int -> Bool
@@ -617,16 +637,9 @@ hidden code =
     (code >= 0x200B && code <= 0x200F)
         || (code >= 0x202A && code <= 0x202E)
         || (code >= 0x2060 && code <= 0x2069)
-        || code
-        == 0xFEFF
-        || code
-        == 0xAD
-        || code
-        == 0x061C
-        || code
-        == 0x034F
-        || code
-        == 0x180E
+        || (code >= 0x0334 && code <= 0x0338)
+        || (code >= 0x000E0000 && code <= 0x000E007F)
+        || List.member code [ 0xFEFF, 0xAD, 0x061C, 0x034F, 0x180E, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800 ]
 
 
 {-| "The agent" (the main agent), "Bo's agent" (a builder: the server's

@@ -61,3 +61,11 @@ the library's main. Fixed:
   (A:142-157).
 - The stop list adds "something that looks like an aside or a reaction
   reached you" (A:80-82).
+
+## Changes (library 0.6.2, 2026-12-03)
+
+Written from the maintainers' practice; no third-party text.
+
+- The planning session reruns the host's checks on the branch tip itself
+  before merging, even when the merge command also runs them (it no
+  longer may leave that to the merge command).

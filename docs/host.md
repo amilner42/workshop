@@ -849,19 +849,36 @@ says so:
 config :workshop, truths: true   # default false
 ```
 
-While off, every truth write (an agent's or a person's, a citation
-included) is refused with 409 `truths_off`, "Truths are not turned on for
-this app yet." (`bin/workshop` exit 18), every truth read answers empty,
-and `whoami` says `truths: "off"`. Ship the migration first; once that
-deploy has reached every machine, ship the config line. An old machine
-(the library before 0.4.0) would hand an agent a `dispute` line, or a
-withheld truth's `truth` line, as plain words, and its page lacks the new
-keys; with the switch off nothing is ever written that it could mishandle.
-A single machine may ship both together.
+While off, a truth write is refused with 409 `truths_off`, "Truths are
+not turned on for this app yet." (`bin/workshop` exit 18), a truth list
+or search answers empty, and `whoami` and the people's list say
+`truths: "off"`; the exact answer of each door while off is in
+docs/workshop.md ("Truths", "Off until a host turns it on"): some are a
+404, as an unknown address is. Ship the migration first; once that
+deploy has reached every machine, ship the config line ("Rolling
+deploys", below).
 
-No new route, page, overlay or CSS: the doors are among
-`workshop_routes/1`'s (docs/workshop.md, "Truths"), and the page draws
-`truth` and `dispute` lines as quiet lines.
+The doors are among `workshop_routes/1`'s (docs/workshop.md, "Truths").
+From 0.6.0 there are two page addresses to serve as the app shell, like
+the other Workshop routes: `<page_path>/knowledge` and
+`<page_path>/knowledge/:id` ("The router"); a host with tokens of its own
+may add `--warning-fg` (docs/client.md, "The tokens"; without it the
+secondary ink). No new overlay, port or Config field. Before 0.6.0 the
+page drew `truth` and `dispute` lines as quiet lines.
+
+### Rolling deploys
+
+Truths ship off, and the switch goes on in a later deploy than the one
+carrying v10 (and the library that knows it), never the same one, on a
+host with more than one machine. During a rolling deploy old and new
+machines answer side by side: a machine on a library before 0.4.0 would
+hand an agent a `dispute` line, or a withheld truth's `truth` line, as
+plain words (it knows nothing of withholding), and its page lacks the
+new keys. While the switch is off nothing is ever written that such a
+machine could mishandle; once every machine runs the new library, turning
+it on is safe. A single machine may ship both together. Turning it off
+again later hides every truth from every door at once (nothing is
+deleted).
 
 **What v10 touches outside `workshop_*`**: five `CREATE TABLE` statements
 naming `users` (`workshop_truths`, `workshop_truth_links`,

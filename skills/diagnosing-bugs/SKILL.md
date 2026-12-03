@@ -58,7 +58,10 @@ Then tighten it:
 
 Non-deterministic bugs: aim for a higher reproduction rate, not a perfect
 repro. Run the trigger many times, in parallel, under load; narrow timing
-windows. Raise the rate until a run tells you something.
+windows. Raise the rate until a run tells you something. Load only a
+machine that is yours: on a shared machine, a red that comes and goes with
+load is reported with its evidence (the log, the load at the time), not
+hammered.
 
 A flaky browser smoke: rerun it alone on the tip of the trunk before you
 suspect your diff. Red on the trunk tip is an existing bug to report with

@@ -814,7 +814,7 @@ People, under `path` (default `/papi/workshop`); every answer is
 | `GET /files/:id` | an image |
 | `GET /releases?before=` | `{live, releases, more}` |
 | `GET /bell?before=` | `{unread, items, more}`: the bell's entries, newest first, twenty a page, each older than `before` (epoch ms, compared as each entry's `latest_ms`; a `before` that is not a bounded whole number: no items). An item is `{kind: "workshop", subject, note, line, excerpt, sub, path, latest_ms, unread, card}` (`subject` the thread id; `note`: someone left the reader a note; `card`: a card still waiting, "The agent asks to ship") |
-| `POST /bell/read` | `{items: [{subject, at_ms}]}` (at most 50; `kind` may ride along): each thread read up to its newest message at or before `at_ms`, and an agent entry (`agent-<id>`) read up to it; one act. `{unread}` |
+| `POST /bell/read` | `{items: [{subject, at_ms}]}` (at most 50; `kind` may ride along): each thread read up to its newest message at or before `at_ms`, and an agent entry (`agent-<id>`) read up to it, never past the newest agent event the reader may see (an id from the future marks nothing ahead; none, nothing written); one act. `{unread}` |
 | `GET /agents` | the "My agent" panel: `{me: {id, role, agent, route, request}, deployer: {name, online, last_seen_ms}, requests, agents}` (`agent` `{id, name, online, last_seen_ms, threads}` or null; for an owner `requests` the pending ones and `agents` every unrevoked builder, else both empty). Never a token |
 | `POST /agents/mine` | an owner adds their own builder (a member: 404; one already: 409; three a day: 429). `{agent: {id, name}, token}`: the token's one appearance |
 | `POST /agents/requests` | a member asks for one (an owner: 409; one open, or an agent: 409; three a day). `{request}` |
@@ -1024,12 +1024,20 @@ and no truth ever approves anything.
 **Off until a host turns it on.** (While off, the bell's truth entries,
 the lines' truth decorations and a thread's `correction` answer empty
 too.) `config :workshop, truths: true` (default
-false; host config only). While it is off every truth write, by an agent
-or a person (a citation included), is refused, 409 `truths_off`, "Truths
-are not turned on for this app yet." (`bin/workshop` exit 18), and every
-truth read answers empty (`brief` empty, search and lists empty, a truth
-404). `whoami` says which (`truths: "on"` or `"off"`). docs/host.md says
-when to turn it on.
+false; host config only). While it is off, each door answers as follows
+(`whoami` and the people's list say which: `truths: "on"` or `"off"`;
+docs/host.md says when to turn it on):
+
+- **409 `truths_off`**, "Truths are not turned on for this app yet."
+  (`bin/workshop` exit 18): every agent write (`POST truths`, `links`,
+  `unlink`, `tags`, `retire`, `dispute`, `dismiss`, a message's `cites`),
+  and a person's `confirm`, `dispute` and `dismiss`, and an owner's
+  `pin`, `unpin` and `retire`;
+- **404, as an unknown address**: a member's `pin`, `unpin` and `retire`
+  (the role is asked first, as at every owner's door), `keep` for
+  everyone, and `GET truths/:id` for an agent or a person;
+- **empty**: `brief` (but the deployer's `library`), the agent's search
+  and list, the people's list (`GET truths`) and pinned set.
 
 ### Words
 
@@ -1267,7 +1275,7 @@ Under `path`, a role-holder's only (404 for anybody else):
 |---|---|
 | `GET truths?q=&tag=&state=&sort=&before=` | `{truths, tags, more}`: `state` `live` (default), `disputed`, `ended`, `all`, `unreviewed` (a builder's live truth no owner has confirmed) or `flagged` (disputed, or live with an open flag); `sort` `recent`, `read`, `stale`; 50 a page; `tags` counts over that state |
 | `GET truths/pinned` | `{truths}` |
-| `GET truths/:id` | `{truth, history, history_more, links_out, links_in, cited_in, alongside, disputes}`; `disputes` the flags too (`state` `flagged`, `dismissed`, `promoted`), each with `reason` and `opened_by` (`{kind, id?, name}`) |
+| `GET truths/:id?part=` | `{truth, history, history_more, links_out, links_in, cited_in, alongside, disputes}`; `disputes` the flags too (`state` `flagged`, `dismissed`, `promoted`), each with `reason` and `opened_by` (`{kind, id?, name}`). `part=truth`: `{truth}` alone (with `may`), one row's read for a list patching it in place; any other `part` 422 |
 | `POST truths/:id/confirm` | an owner or member; live only (409 `not_live`); a member never a truth their own builder wrote (403 `own_agent`). `{truth}` |
 | `POST truths/:id/dispute` | `{reason?}` (up to 2,000 characters, the content check, and no tag: 422, below); an owner or member; ten a day. `{truth, thread}` |
 | `POST truths/:id/dismiss` | an owner or member: the truth's open flags dismissed. `{truth}` |

@@ -24,6 +24,7 @@ import Workshop.Config as Config exposing (Config)
 import Workshop.Http as Api
 import Workshop.Knowledge as Knowledge
 import Workshop.Page as Page exposing (Msg(..))
+import Workshop.Releases as R
 import Workshop.Route as Route
 import Workshop.Truth as T exposing (Truth)
 
@@ -251,6 +252,7 @@ suite =
         , routes
         , review
         , msgIds
+        , layout
         ]
 
 
@@ -1271,7 +1273,7 @@ review =
                     patched =
                         base
                             |> step lobby
-                            |> step (KnowledgeMsg (Knowledge.GotOne 42 (Ok (storyOf (truth 42 "Short phones keep the main layout." |> in_ "disputed")))))
+                            |> step (KnowledgeMsg (Knowledge.GotOne 42 (Ok (truth 42 "Short phones keep the main layout." |> in_ "disputed"))))
                             |> html
                 in
                 Expect.all
@@ -1281,19 +1283,33 @@ review =
                     , Query.findAll [ id "ws-kn-fresh" ] >> Query.count (Expect.equal 0)
                     ]
                     patched
-        , test "M2: a truth the list has no row for is counted, shown only when asked" <|
+        , test "M2: a truth the list has no row for is counted once, in a state its tab can show, shown only when asked" <|
             \_ ->
                 let
-                    born =
-                        Incoming (E.object [ ( "type", E.string "activity" ), ( "payload", E.object [ ( "kind", E.string "truth" ), ( "id", E.int 99 ), ( "state", E.string "active" ), ( "pinned", E.bool False ) ] ) ])
+                    event id state =
+                        Incoming (E.object [ ( "type", E.string "activity" ), ( "payload", E.object [ ( "kind", E.string "truth" ), ( "id", E.int id ), ( "state", E.string state ), ( "pinned", E.bool False ) ] ) ])
 
                     counted =
-                        knowledgeOf "owner" ann.id |> step born |> step born
+                        knowledgeOf "owner" ann.id
+                            |> step (event 99 "active")
+                            |> step (event 99 "active")
+                            |> step (event 98 "active")
+                            -- Live shows no ended truth: not counted there.
+                            |> step (event 97 "retired")
                 in
                 Expect.all
                     [ \m -> m |> html |> Query.find [ id "ws-kn-fresh" ] |> Query.has [ text "2 new or changed · Show" ]
                     , \m -> m |> html |> Query.findAll [ class "ws-kn-row" ] |> Query.count (Expect.equal 4)
                     , \m -> m |> step (KnowledgeMsg Knowledge.ShowFresh) |> html |> Query.findAll [ id "ws-kn-fresh" ] |> Query.count (Expect.equal 0)
+                    , \m ->
+                        m
+                            |> step (KnowledgeMsg (Knowledge.PickTab Knowledge.Ended))
+                            |> step (KnowledgeMsg (Knowledge.GotList 2 (Ok { truths = [], tags = [], more = Nothing })))
+                            |> step (event 97 "retired")
+                            |> step (event 96 "active")
+                            |> html
+                            |> Query.find [ id "ws-kn-fresh" ]
+                            |> Query.has [ text "1 new or changed · Show" ]
                     ]
                     counted
         , test "M3: Escape in the reason's box cancels it; its control has the id the focus returns to" <|
@@ -1411,4 +1427,90 @@ review =
         , test "L6: the fourth list says what it lists" <|
             \_ ->
                 knowledgeOf "owner" ann.id |> html |> Query.find [ id "ws-kn-tab-flagged" ] |> Query.has [ text "Disputed and flagged" ]
+        ]
+
+
+
+-- LAYOUT AND THE SWITCH
+
+
+liveV553 : R.Live
+liveV553 =
+    { version = Just "v553", sha = Just (String.repeat 20 "a1"), shippedAt = Just now, buildSha = Nothing, matches = False, unrecorded = False }
+
+
+layout : Test
+layout =
+    describe "the list head, the switch's first load, what is drawn"
+        [ test "with the Knowledge tab the live version is not in the Releases tab (no room); with two tabs it is" <|
+            \_ ->
+                let
+                    headOf on =
+                        start Route.Inbox "owner" ann.id on
+                            |> step (GotReleases (Ok { live = liveV553, releases = [], more = Nothing }))
+                            |> html
+                in
+                Expect.all
+                    [ \_ -> headOf True |> Query.findAll [ id "ws-ver" ] |> Query.count (Expect.equal 0)
+                    , \_ -> headOf True |> Query.has [ id "ws-tab-knowledge" ]
+                    , \_ -> headOf False |> Query.find [ id "ws-tab-releases" ] |> Query.find [ id "ws-ver" ] |> Query.has [ text "v553" ]
+                    ]
+                    ()
+        , test "a first load at the Knowledge address starts nothing until the list says truths are on" <|
+            \_ ->
+                let
+                    first route =
+                        Page.init config route |> Tuple.first |> step (Tick (Time.millisToPosix now))
+
+                    landed route on =
+                        first route |> step (GotListing (Ok (listing "owner" ann.id on)))
+                in
+                Expect.all
+                    [ \_ -> (first Route.Knowledge).knowledge |> Expect.equal Nothing
+                    , \_ -> (first (Route.Truth 42)).knowledge |> Expect.equal Nothing
+                    , \_ -> (landed Route.Knowledge False).knowledge |> Expect.equal Nothing
+                    , \_ -> landed Route.Knowledge False |> html |> Query.findAll [ id "ws-knowledge" ] |> Query.count (Expect.equal 0)
+                    , \_ -> (landed Route.Knowledge True).knowledge |> Maybe.map .truth |> Expect.equal (Just Nothing)
+                    , \_ -> (landed (Route.Truth 42) True).knowledge |> Maybe.map .truth |> Expect.equal (Just (Just 42))
+
+                    -- Gone elsewhere before the list answered: nothing starts.
+                    , \_ ->
+                        first Route.Knowledge
+                            |> Page.open Route.Inbox
+                            |> Tuple.first
+                            |> step (GotListing (Ok (listing "owner" ann.id True)))
+                            |> .knowledge
+                            |> Expect.equal Nothing
+                    ]
+                    ()
+        , test "the room of N new or changed is there when nothing is new" <|
+            \_ ->
+                knowledgeOf "owner" ann.id
+                    |> html
+                    |> Query.find [ class "ws-kn-note" ]
+                    |> Query.has [ classes [ "ws-kn-fresh", "is-room" ] ]
+        , test "clean leaves out strike overlays, tag characters, blank fillers; separators become spaces" <|
+            \_ ->
+                T.clean "A̴̶̸B\u{2028}C\u{2029}D\u{E0041}\u{E007F}Eᅟᅠㅤﾠ⠀F\u{202E}G"
+                    |> Expect.equal "AB C DEFG"
+        , test "a thread's title on a truth's page (where it came from, where it was cited) is drawn clean" <|
+            \_ ->
+                let
+                    bent =
+                        { role = "owner", me = ann.id, shortcuts = [], threads = [ thread 7 "Recipe\u{202E} privacyㅤ" ], more = Nothing, people = [ ann, bo ], truthsOn = True }
+
+                    story =
+                        storyOf (withMay "owner" ann.id (truth 42 "A line.")) |> (\st -> { st | citedIn = [ { threadId = 8, title = "Short̶-phone\u{E0041} layout", at = now } ] })
+                in
+                Page.init config (Route.Truth 42)
+                    |> Tuple.first
+                    |> step (Tick (Time.millisToPosix now))
+                    |> step (GotListing (Ok bent))
+                    |> step (KnowledgeMsg (Knowledge.GotStory 42 (Ok story)))
+                    |> html
+                    |> Expect.all
+                        [ Query.has [ text "Recipe privacy" ]
+                        , Query.has [ text "Short-phone layout" ]
+                        , Query.hasNot [ text "Recipe\u{202E} privacyㅤ" ]
+                        ]
         ]

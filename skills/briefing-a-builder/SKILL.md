@@ -36,9 +36,10 @@ an agent kind (a person's session on their machine), a different thing.
    while).
 4. **Tests.** Which tests to write, and which to change only with a reason.
    Which existing browser smokes to grep for the selectors and texts it
-   touches; run each affected smoke alone, then in the gate's own order on
-   a fresh database. A new smoke that passes alone often fails in the gate:
-   lane order, an empty database, another smoke's assumptions.
+   touches; run each affected smoke alone, then in the gate's own order,
+   always on its own port and its own fresh database, never on the gate's
+   lanes. A new smoke that passes alone often fails in the gate: lane
+   order, an empty database, another smoke's assumptions.
 5. **Evidence.** Named screenshot files at the host's required sizes, light
    and dark, before and after (and the chosen mock beside the build for a
    redesign: skill:mocks-first). Say it must open and look at each one, not
@@ -47,8 +48,9 @@ an agent kind (a person's session on their machine), a different thing.
    names (from the host's instructions), check the load before each heavy
    run, kill only a process it started or the listener on its own port,
    never by name or pattern, never the human's server or the gate's ports.
-7. **Git.** Small commits with plain messages. It does not push to the
-   trunk, merge, deploy, run operator tasks or touch production.
+7. **Git.** Small commits with plain messages. It pushes its own branch
+   and opens the pull request into the trunk; it never pushes the trunk,
+   merges, deploys, runs operator tasks or touches production.
 8. **Stop and report**, without working around it, if it finds it needs:
    a write or a migration touching a table that is not this feature's, a
    dependency added or upgraded, a ratchet or ceiling raised, a test
@@ -95,7 +97,7 @@ an agent kind (a person's session on their machine), a different thing.
 
 - Hand over a summary of your conclusions in place of the person's words.
 - Offer options where you have already decided.
-- Let a build agent push, merge, deploy or touch production.
+- Let a build agent push the trunk, merge, deploy or touch production.
 - Accept a report without the per-check table and the "not verified" list.
 - Accept bulk edits by script, or scope that grew without asking.
 - Reuse a build agent as its own reviewer.

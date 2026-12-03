@@ -100,3 +100,11 @@ Read; no technical claims to test. No change.
 
 - Taking the fix out: "without a shared stash: use a temporary commit or a
   scratch copy" (a stash is shared by every checkout of a repository).
+
+## Changes (library 0.6.2, 2026-12-03)
+
+Written from the maintainers' practice; no third-party text.
+
+- A failing check outside your change is still yours: run it alone on
+  the trunk's tip and report what it did. "Not verified: X" is for what
+  could not be run, never for a red that was seen.
