@@ -29,6 +29,12 @@ their development agent.
   (`bin/workshop brief`). Anyone with a role can dispute one: it is
   withheld from every agent at once and a correction thread opens. Truths
   are notes, never approvals (`docs/workshop.md`, "Truths").
+- **Knowledge, for people.** A truth born in a thread is a line with a
+  small mark; an agent's message says which truths it used; a new thread
+  shows what the agent reads first; a Knowledge tab beside Releases
+  lists, searches and verifies them, and each truth has a page with its
+  provenance, flags, history and pointers. "Wrong?" on any of them opens
+  the correction (`docs/client.md`, "Knowledge").
 - Threads, images (sniffed by their bytes, never trusted by name), quick
   replies, the agent's live status, unread counts, archiving, a bell.
 - **Skills.** Checked procedures and stack know-how (migrations, queries,
@@ -117,6 +123,9 @@ and the page, a role-holder's only:
 get "/workshop", PageController, :workshop
 get "/workshop/t/:id", PageController, :workshop
 get "/workshop/releases", PageController, :workshop
+get "/workshop/agent", PageController, :workshop
+get "/workshop/knowledge", PageController, :workshop
+get "/workshop/knowledge/:id", PageController, :workshop
 
 def workshop(conn, _params) do
   if Workshop.enter?(MyApp.WorkshopHost.reader(conn)),

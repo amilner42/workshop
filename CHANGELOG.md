@@ -4,6 +4,47 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.6.0
+
+Truths for people: the people's interface for the knowledge base 0.4.0
+put on the server. No migration (the database stays at version 11).
+
+What a host must do: serve its app shell at two more page addresses,
+`<page_path>/knowledge` and `<page_path>/knowledge/:id`, like the other
+Workshop routes (docs/host.md); a host with tokens of its own may add
+`--warning-fg` (docs/client.md, "The tokens"; without it the secondary
+ink). Nothing else: no new port, no overlay, no Config field.
+
+- **A truth born in a thread** is a line with a small mark: the line (a
+  link to its page), who wrote it, its tags, its age, and unconfirmed,
+  confirmed or unreviewed (a builder's, until an owner confirms it);
+  "Wrong?" for a role-holder. Disputed, replaced or retired, it is struck
+  and says so, with links to the correction thread or the successor.
+- **Cited truths** under an agent's message: "Used 3 truths · 1 being
+  corrected", opening to a line each.
+- **The "always read" strip** over a new thread: "The agent reads N
+  truths first", opening to the pinned lines (an owner unpins there).
+- **The Knowledge tab** beside Releases: search, tags, Live, Verify these,
+  Unreviewed, Disputed (and flagged), Ended, with Confirm where the reader
+  may. **A truth's page**: its words, provenance, actions by role
+  (Confirm, Wrong?, Pin or Unpin, Retire), flags with their reasons and
+  Dismiss, disputes, history, pointers, often used alongside, cited in.
+- **A correction thread**: its header (the truth struck, withheld from
+  agents, who disputed it, provenance, pointers; Keep it for an owner,
+  Withdraw for the disputer; the resolution's stamp), the composer
+  inviting the reason, and a "Correction" mark on its row in the list.
+- **"Wrong?"** asks for a short reason inline and opens the correction
+  thread; the server's refusals (ten a day, seven days after a keep) are
+  shown as its own sentence.
+- **Live**: the lobby's truth line restates lines and citations at once;
+  **the bell** marks a truth's entry by what happened.
+- **The people's wire** gains, additively: `truths` (`"on"` or `"off"`)
+  on every list answer; `state=unreviewed` and `state=flagged` on `GET
+  truths`; `confirmed` and `reviewed` on a cited truth; `event` on a
+  truth's bell entry (docs/workshop.md, "The wire: people", "The bell").
+- **A dev-only gallery** (`elm/gallery`, `bin/gallery`) draws every
+  surface from fixtures in light and dark; `bin/check-client` compiles it.
+
 ## 0.5.0
 
 SHA-256 commits: a host whose git uses SHA-256 object ids (64-hex

@@ -122,7 +122,7 @@ Each entry is an atom (a function plug in the router), a module, or
 `{plug, opts}`. This defines the pipelines `:workshop_agent` and
 `:workshop_people` and the routes in `docs/workshop.md` ("The API").
 
-The host's own page routes, for the client's four addresses, serve the
+The host's own page routes, for the client's six addresses, serve the
 app shell only to a role-holder:
 
 ```elixir
@@ -132,6 +132,8 @@ scope "/", MyAppWeb do
   get "/workshop/t/:id", PageController, :workshop
   get "/workshop/releases", PageController, :workshop
   get "/workshop/agent", PageController, :workshop
+  get "/workshop/knowledge", PageController, :workshop
+  get "/workshop/knowledge/:id", PageController, :workshop
 end
 
 def workshop(conn, _params) do
@@ -640,8 +642,10 @@ and it listens on the same socket and lobby as the page.
 
 **What the client half needs from the host:**
 
-- the app shell at the four page addresses (the list, a thread, the
-  releases, "My agent"), for a role-holder only;
+- the app shell at the six page addresses (the list, a thread, the
+  releases, "My agent", the knowledge base and one truth:
+  `<page_path>/knowledge` and `<page_path>/knowledge/<id>`, from 0.6.0),
+  for a role-holder only;
 - the reader's role in the shell's first frame (`Workshop.role/1`) and in
   the host's `/me` (`Workshop.me/1`: `{role, unread}`);
 - optionally, for a member's "Waiting for ..." under a card, the owner's

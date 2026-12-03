@@ -790,7 +790,7 @@ People, under `path` (default `/papi/workshop`); every answer is
 
 | | |
 |---|---|
-| `GET /?before=` | `{role, me, shortcuts, threads, more, people}`: a page of 30 threads not archived, newest activity first; `more` is the next page's cursor (`<pinned>_<us>_<id>`; "The list", Pins) or null; `people` the role-holders a message may tag (`[{id, name}]`). Each thread `{id, title, archived, last_message_ms, last_message_id, unread, status, needs_you, pending_card, preview, messages, releases, participants, pinned}` ("The list"); `preview` is `{agent, author_id, name, text, images, card}` |
+| `GET /?before=` | `{role, me, shortcuts, threads, more, people, truths}`: a page of 30 threads not archived, newest activity first; `more` is the next page's cursor (`<pinned>_<us>_<id>`; "The list", Pins) or null; `people` the role-holders a message may tag (`[{id, name}]`); `truths` `"on"` or `"off"` (Truths, "The switch, for people"). Each thread `{id, title, archived, last_message_ms, last_message_id, unread, status, needs_you, pending_card, preview, messages, releases, participants, pinned}` ("The list"); `preview` is `{agent, author_id, name, text, images, card}` |
 | `GET /?archived=all&before=` | the same shape (`archived: "all"`): open and archived together, an owner's pins first |
 | `GET /?archived=1&before=` | the same shape (`archived: true`), archived only, no pins |
 | `POST /threads` | a new thread and its first message (`text`, `title?`, `client_ref?`, plus `images[]` as multipart; words alone as JSON): `{message, thread}` |
@@ -1241,7 +1241,7 @@ Under `path`, a role-holder's only (404 for anybody else):
 
 | | |
 |---|---|
-| `GET truths?q=&tag=&state=&sort=&before=` | `{truths, tags, more}`: `state` `live` (default), `disputed`, `ended`, `all`; `sort` `recent`, `read`, `stale`; 50 a page |
+| `GET truths?q=&tag=&state=&sort=&before=` | `{truths, tags, more}`: `state` `live` (default), `disputed`, `ended`, `all`, `unreviewed` (a builder's live truth no owner has confirmed) or `flagged` (disputed, or live with an open flag); `sort` `recent`, `read`, `stale`; 50 a page; `tags` counts over that state |
 | `GET truths/pinned` | `{truths}` |
 | `GET truths/:id` | `{truth, history, history_more, links_out, links_in, cited_in, alongside, disputes}`; `disputes` the flags too (`state` `flagged`, `dismissed`, `promoted`), each with `reason` and `opened_by` (`{kind, id?, name}`) |
 | `POST truths/:id/confirm` | an owner or member; live only (409 `not_live`); a member never a truth their own builder wrote (403 `own_agent`). `{truth}` |
@@ -1252,10 +1252,18 @@ Under `path`, a role-holder's only (404 for anybody else):
 | `POST truths/:id/retire` | `{reason}`; an owner. `{truth}` |
 
 A truth on people's wire is the agents' shape, but `flags` is the list of open flags with their reasons (`[{id, by, reason, at_ms}]`), `asked_in` is `{message_id, by: {id, name}}` ("asked in a message by"; null when the agent named none) and `reads` also says `builder_cites`. A message gains `truth` (a
-`truth` or `dispute` line's truth, in full, now) and `cites`; its `author`
+`truth` or `dispute` line's truth, in full, now) and `cites` (each `{id,
+line, state, author, created_at_ms, confirmed_at_ms, confirmed,
+reviewed}`); its `author`
 (already on every message) says who wrote a `truth` or `dispute` line, a
 builder's by name, so no such line reads as the system's. A thread's read
 gains `correction`: null or `{truth, dispute, links_out, links_in}`.
+
+**The switch, for people.** Every answer of the list (`GET ?`,
+`?archived=1`, `?archived=all`) says `truths`: `"on"` or `"off"`; the
+people's client draws its Knowledge tab and every truth piece only while
+it is on (absent, from a server before 0.6.0: off). docs/client.md,
+"Knowledge", is what people see of all this.
 
 **Who hears a dispute line.** A dispute writes its `dispute` lines only
 in the threads that cited the truth and belong to the deployer or to the
@@ -1316,6 +1324,10 @@ open); an owner always may.
   flag.
 - "A truth was corrected" (`resolved`): the same people and the disputer.
 - "A pinned truth was replaced" (`pin_dropped`): every owner.
+
+Each truth entry also says what happened, `event`: `disputed`,
+`flagged`, `resolved` or `pin_dropped` (`null` on every other entry), so
+the bell can mark it.
 
 Never for the one who did it. The deployer is named "The agent" (as
 in "The agent wrote"), a builder "<username>'s agent" (the name derived
