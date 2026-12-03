@@ -272,12 +272,24 @@ defmodule Workshop.Rules do
 
   @ref_chars "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:/#@"
 
-  @doc "A card's `ref`: 1 to 64 of letters, digits and `-_.:/#@`."
+  @doc """
+  A card's `ref`: 1 to 64 of letters, digits and `-_.:/#@`, or exactly
+  `deploy-` or `merge-` and a full commit id, 40 or 64 lowercase hex
+  (docs/workshop.md, "Approvals"). Those two shapes with a SHA-256 commit
+  (70 and 71 characters) are the only refs over 64.
+  """
   def check_ref(ref) do
-    if ref_chars?(ref, max_ref()),
+    if ref_chars?(ref, max_ref()) or commit_ref?(ref),
       do: {:ok, ref},
-      else: {:error, "A ref is 1 to 64 letters, digits or -_.:/#@."}
+      else:
+        {:error,
+         "A ref is 1 to 64 letters, digits or -_.:/#@, or deploy- or merge- and a full commit."}
   end
+
+  defp commit_ref?(ref) when is_binary(ref),
+    do: Regex.match?(~r/\A(?:deploy|merge)-(?:[0-9a-f]{40}|[0-9a-f]{64})\z/, ref)
+
+  defp commit_ref?(_ref), do: false
 
   @doc "The longest ref a handover may carry (a pull request and a full SHA-256 commit fit)."
   def max_handover_ref, do: 120

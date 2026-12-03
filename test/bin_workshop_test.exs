@@ -262,6 +262,17 @@ defmodule Workshop.BinWorkshopTest do
     assert {_, 2} = run(["release", "--version"], @nowhere)
   end
 
+  test "release takes a 64-hex commit (a SHA-256 repository's); 63, 65 or non-hex never leave" do
+    sha256 = String.duplicate("c3", 32)
+    # Past the check: only the unreachable address stops it (6, not 2).
+    assert {_, 6} = run(["release", "--version", "v1", "--sha", sha256, "--text", "x"], @nowhere)
+
+    for bad <- [String.slice(sha256, 0, 63), sha256 <> "c", String.duplicate("g", 64)] do
+      assert {_, 2} = run(["release", "--version", "v1", "--sha", bad, "--text", "x"], @nowhere),
+             bad
+    end
+  end
+
   test "release leaves no temp file behind when it is refused" do
     {:ok, listen} =
       :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
@@ -426,6 +437,68 @@ defmodule Workshop.BinWorkshopTest do
           ]),
         stderr_to_stdout: true
       )
+    end
+
+    test "a SHA-256 host: a 64-hex deploy card and merge card, approved, spent, released", c do
+      owner = account("owner")
+      sha256 = String.duplicate("c3", 32)
+      {out, 0} = live(c, ["send", "--new", "Ship it", "--text", "Ready."])
+      thread = Jason.decode!(out)["thread"]["id"]
+
+      for kind <- ["merge", "deploy"] do
+        ref = kind <> "-" <> sha256
+
+        {id, 0} =
+          live(c, ["approval", "--thread", "#{thread}", "--title", "Ship", "--ref", ref])
+
+        id = String.trim(id)
+        assert {"pending\n", 10} = live(c, ["approved", "--card", id, "--ref", ref])
+
+        owner
+        |> signed_in()
+        |> post("/papi/workshop/messages/#{id}/answer", %{"answer" => "approve"})
+        |> json_response(200)
+
+        assert {"approved\n", 0} = live(c, ["approved", "--card", id, "--ref", ref])
+        # Another ref, the 40-hex prefix of the same commit included, is not this card's.
+        assert {"invalid\n", 12} =
+                 live(c, ["approved", "--card", id, "--ref", String.slice(ref, 0, 47)])
+
+        if kind == "deploy" do
+          assert {_, 0} = live(c, ["spend", "--card", id])
+          assert {"spent\n", 13} = live(c, ["approved", "--card", id, "--ref", ref])
+
+          {out, 0} =
+            live(c, ["release", "--version", "v9", "--sha", sha256, "--text", "Shipped."])
+
+          assert Jason.decode!(out)["release"]["sha"] == sha256
+
+          card =
+            owner
+            |> signed_in()
+            |> get("/papi/workshop/threads/#{thread}")
+            |> json_response(200)
+            |> Map.fetch!("messages")
+            |> Enum.find(&("#{&1["id"]}" == id))
+            |> Map.fetch!("card")
+
+          assert card["live_in"] == "v9"
+        end
+      end
+
+      # A long ref of any other shape: the server's 422, exit 5, no card.
+      assert {out, 5} =
+               live(c, [
+                 "approval",
+                 "--thread",
+                 "#{thread}",
+                 "--title",
+                 "X",
+                 "--ref",
+                 "x" <> sha256 <> "c"
+               ])
+
+      assert out =~ "422"
     end
 
     test "a WORKSHOP_DEFAULT_URL that names the app is where the request goes", c do
