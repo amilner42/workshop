@@ -885,9 +885,11 @@ its diff shows how the procedures changed. What `--write` does:
   is written under a temporary name in its folder and renamed into place,
   the lock last: a run that dies part way is healed by the next `--write`.
 - A run killed outright (power, `kill -9`) may leave a temporary file,
-  `.<name>.workshop-tmp-<n>`, in a `workshop-*` folder. Such names are only
-  ever the tool's and are safe to delete by hand: the dry run lists them
-  as `stray`, `--check` fails on them, and `--write` removes them.
+  `.<name>.workshop-tmp-<n>`, in a `workshop-*` folder it manages. Such
+  names are only ever the tool's and are safe to delete by hand: the dry
+  run lists them as `stray`, `--check` fails on them, and `--write` removes
+  them. Only the folders the lock or the library names are looked in; a
+  host's own `workshop-*` folder is never read or touched.
 - A run that cannot go on says why in one line and exits 1: a symlink, a
   lock this tool did not write, a library file with CRLF line endings, a
   library with no `skills/`, or a file the disk refuses while writing (a

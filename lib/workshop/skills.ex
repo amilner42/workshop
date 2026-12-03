@@ -78,8 +78,9 @@ defmodule Workshop.Skills do
   `:remove`, `:remove_edited` (gone from the library and edited in the
   host: removed only with force) or `:forget` (gone from the library and
   from the disk: the lock alone drops it) or `:stray` (a temporary file,
-  `.<name>.workshop-tmp-<n>`, that a killed run left under a `workshop-*`
-  folder: removed by the next write). Removals and strays come first, then
+  `.<name>.workshop-tmp-<n>`, that a killed run left in a `workshop-*`
+  folder the lock or the library names, never a host's own: removed by the
+  next write). Removals and strays come first, then
   the rest by path. `lock` is `:create`, `:update` or `:unchanged`.
   `gitattributes_hint` is a sentence while the host's `.gitattributes` (in
   `root`) has no `<dir>/workshop-*/** -text` line, else nil.
@@ -112,7 +113,9 @@ defmodule Workshop.Skills do
       |> Enum.reject(&Map.has_key?(wanted, &1))
       |> Enum.map(fn path -> %{path: path, action: gone_action(dir, path, locked[path])} end)
 
-    strays = for path <- strays(dir), do: %{path: path, action: :stray}
+    strays =
+      for path <- strays(dir, Map.keys(wanted) ++ Map.keys(locked)),
+          do: %{path: path, action: :stray}
 
     version = Workshop.version()
     commit = commit(library)
@@ -152,7 +155,7 @@ defmodule Workshop.Skills do
     edited = for e <- plan.entries, e.action in [:host_edited, :remove_edited], do: e.path
     # Test hooks: a crash between files, a look at (or a race for) a
     # temporary file.
-    hooks = Keyword.take(opts, [:before_write, :before_rename, :after_put])
+    hooks = Keyword.take(opts, [:before_write, :write_file, :before_rename, :after_put])
 
     if edited != [] and not force do
       {:error, {:host_edited, edited}}
@@ -184,7 +187,7 @@ defmodule Workshop.Skills do
     # stray names the stray itself.
     if String.starts_with?(e.action, "remove"),
       do: shown,
-      else: String.replace(shown, ~r/\/?\.([^\/]+)\.workshop-tmp-\d+$/, "/\\1")
+      else: String.replace(shown, ~r/(^|\/)\.([^\/]+)\.workshop-tmp-\d+$/, "\\1\\2")
   end
 
   defp reason(e), do: :file.format_error(e.reason) |> to_string()
@@ -404,7 +407,8 @@ defmodule Workshop.Skills do
 
   defp action(dir, path, want, locked) do
     case File.read(Path.join(dir, path)) do
-      {:error, _} -> :create
+      {:error, :enoent} -> :create
+      {:error, reason} -> unreadable!(path, reason)
       {:ok, bytes} -> existing_action(sha(bytes), want, locked)
     end
   end
@@ -415,10 +419,14 @@ defmodule Workshop.Skills do
 
   defp gone_action(dir, path, locked) do
     case File.read(Path.join(dir, path)) do
-      {:error, _} -> :forget
+      {:error, :enoent} -> :forget
+      {:error, reason} -> unreadable!(path, reason)
       {:ok, bytes} -> if sha(bytes) == locked, do: :remove, else: :remove_edited
     end
   end
+
+  defp unreadable!(path, reason),
+    do: fail!("#{path} cannot be read (#{:file.format_error(reason)})")
 
   defp apply_entry(dir, %{action: a, path: path, content: content}, hooks)
        when a in [:create, :update, :host_edited],
@@ -452,8 +460,22 @@ defmodule Workshop.Skills do
     unique = System.unique_integer([:positive])
     tmp = Path.join(folder, ".#{Path.basename(path)}.workshop-tmp-#{unique}")
     if f = hooks[:before_write], do: f.(tmp)
-    # Exclusive: a name already there (EEXIST) is someone else's, kept.
-    File.write!(tmp, content, [:exclusive])
+    write_file = hooks[:write_file] || (&File.write/3)
+
+    # Exclusive: a name already there (EEXIST) is someone else's, kept. Any
+    # other failure (a full disk) may leave our half-written file: removed
+    # before the error goes up.
+    case write_file.(tmp, content, [:exclusive]) do
+      :ok ->
+        :ok
+
+      {:error, :eexist} ->
+        raise File.Error, reason: :eexist, action: "write to file", path: tmp
+
+      {:error, reason} ->
+        File.rm(tmp)
+        raise File.Error, reason: reason, action: "write to file", path: tmp
+    end
 
     try do
       if f = hooks[:before_rename], do: f.(tmp, path)
@@ -468,19 +490,16 @@ defmodule Workshop.Skills do
   # A temporary file a killed run left: `.<name>.workshop-tmp-<n>`.
   @stray ~r/\A\..+\.workshop-tmp-\d+\z/
 
-  # Every such file under a `workshop-*` folder of the dir, relative to it.
-  # Walked with lstat: a symlink is neither entered nor reported.
-  defp strays(dir) do
-    case File.ls(dir) do
-      {:ok, entries} ->
-        entries
-        |> Enum.filter(&String.starts_with?(&1, @prefix))
-        |> Enum.flat_map(&stray_walk(dir, &1))
-        |> Enum.sort()
-
-      {:error, _} ->
-        []
-    end
+  # Every such file under the folders this tool manages (the top-level
+  # `workshop-*` folders the lock or the library names; never a host's own),
+  # relative to the dir. Walked with lstat: a symlink is neither entered nor
+  # reported.
+  defp strays(dir, managed) do
+    managed
+    |> Enum.map(&hd(Path.split(&1)))
+    |> Enum.uniq()
+    |> Enum.flat_map(&stray_walk(dir, &1))
+    |> Enum.sort()
   end
 
   defp stray_walk(dir, rel) do
@@ -488,7 +507,13 @@ defmodule Workshop.Skills do
 
     case File.lstat(path) do
       {:ok, %File.Stat{type: :directory}} ->
-        path |> File.ls!() |> Enum.flat_map(&stray_walk(dir, rel <> "/" <> &1))
+        case File.ls(path) do
+          {:ok, entries} ->
+            Enum.flat_map(entries, &stray_walk(dir, rel <> "/" <> &1))
+
+          {:error, reason} ->
+            fail!("#{rel} cannot be read (#{:file.format_error(reason)})")
+        end
 
       {:ok, %File.Stat{type: :regular}} ->
         if Path.basename(rel) =~ @stray and String.contains?(rel, "/"), do: [rel], else: []

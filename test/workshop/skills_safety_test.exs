@@ -362,5 +362,80 @@ defmodule Workshop.SkillsSafetyTest do
       task(["--write"], ctx)
       for rel <- keep, do: assert(File.read!(Path.join(ctx.dir, rel)) == "host's\n")
     end
+
+    test "a host's own workshop-* folder (not in the lock or the library) is never scanned",
+         ctx do
+      task(["--write"], ctx)
+      rel = "workshop-mine/.notes.md.workshop-tmp-1"
+      deep = "workshop-mine/sub/.x.md.workshop-tmp-2"
+      for r <- [rel, deep], do: put(ctx.dir, r, "the host's own\n")
+
+      _ = Process.info(self(), :messages)
+      task([], ctx)
+      {:messages, messages} = Process.info(self(), :messages)
+      lines = for {:mix_shell, :info, [line]} <- messages, do: line
+      refute Enum.any?(lines, &(&1 =~ "workshop-mine"))
+
+      assert Skills.diff(ctx.opts) == []
+      assert task(["--check"], ctx) == :ok
+      task(["--write"], ctx)
+      task(["--write", "--force"], ctx)
+
+      for r <- [rel, deep], do: assert(File.read!(Path.join(ctx.dir, r)) == "the host's own\n")
+    end
+
+    test "a stray in a folder only the lock still names (its skill left) is found", ctx do
+      task(["--write"], ctx)
+      put(ctx.dir, "workshop-beta/.VENDOR.md.workshop-tmp-5", "half")
+      File.rm_rf!(Path.join(ctx.library, "skills/beta"))
+      assert {:stray, "workshop-beta/.VENDOR.md.workshop-tmp-5"} in Skills.diff(ctx.opts)
+      task(["--write"], ctx)
+      refute File.exists?(Path.join(ctx.dir, "workshop-beta"))
+    end
+  end
+
+  describe "more file errors, one line each" do
+    test "a write that fails after making its temporary file removes it first", ctx do
+      task(["--write"], ctx)
+      put(ctx.library, "skills/alpha/VENDOR.md", "# Vendor\n\nnewer\n")
+
+      disk_full = fn tmp, _content, _modes ->
+        File.write!(tmp, "half")
+        {:error, :enospc}
+      end
+
+      error =
+        assert_raise Skills.Error, fn -> Skills.write(ctx.opts ++ [write_file: disk_full]) end
+
+      assert error.message =~ "could not write to file workshop-alpha/VENDOR.md: no space"
+      refute error.message =~ "\n"
+      refute Enum.any?(File.ls!(Path.join(ctx.dir, "workshop-alpha")), &(&1 =~ "workshop-tmp"))
+      assert File.read!(Path.join(ctx.dir, "workshop-alpha/VENDOR.md")) =~ "# Vendor\n"
+    end
+
+    test "an unreadable subfolder of a managed folder, in the dry run and --check", ctx do
+      task(["--write"], ctx)
+      sub = Path.join(ctx.dir, "workshop-alpha/sub")
+      File.mkdir_p!(sub)
+      File.chmod!(sub, 0o000)
+      on_exit(fn -> File.chmod(sub, 0o755) end)
+
+      refused(ctx, [], "workshop-alpha/sub")
+      refused(ctx, ["--check"], "workshop-alpha/sub")
+      error = assert_raise Skills.Error, fn -> Skills.check!(ctx.opts) end
+      refute error.message =~ "\n"
+    end
+
+    test "the lock's own write failure names the lock, with no leading slash", ctx do
+      task(["--write"], ctx)
+      lock = Path.join(ctx.dir, Skills.lock_name())
+      File.write!(lock, String.replace(File.read!(lock), Workshop.version(), "0.0.1"))
+      File.chmod!(ctx.dir, 0o555)
+      on_exit(fn -> File.chmod(ctx.dir, 0o755) end)
+
+      error = assert_raise Skills.Error, fn -> Skills.write(ctx.opts) end
+      assert error.message =~ "could not write to file .workshop-skills.lock: permission denied"
+      refute error.message =~ "/.workshop-skills.lock"
+    end
   end
 end

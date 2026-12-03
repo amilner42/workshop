@@ -16,8 +16,11 @@ What a host must do: `mix workshop.skills --write` and commit the result
   `Workshop.Skills.Error`, like every other refusal; a temporary name
   someone else holds is left as it is.
 - **Strays**: a temporary file a killed run left in a `workshop-*` folder
-  (`.<name>.workshop-tmp-<n>`) is listed by the dry run as `stray`, fails
-  `--check`, and is removed by `--write`. Such names are safe to delete.
+  the lock or the library names (`.<name>.workshop-tmp-<n>`) is listed by
+  the dry run as `stray`, fails `--check`, and is removed by `--write`.
+  Such names are safe to delete. A host's own folders are never looked in.
+  A write that fails after making its temporary file (a full disk) removes
+  it first; an unreadable folder or file is one line too.
 - **`postgres-migrations`**: the NOT NULL recipe's precondition made exact
   (a default covers only writes that omit the column; also confirm no
   running release writes NULL explicitly), and the non-transactional

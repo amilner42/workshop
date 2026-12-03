@@ -16,8 +16,12 @@ defmodule Mix.Tasks.Workshop.Skills do
   the library; listed first), `create`, `update`, `unchanged`,
   `host-edited` (changed in the host: `--write` refuses, writing nothing,
   unless `--force`), `forget` (gone from both: the lock drops it), `stray`
-  (a temporary file a killed run left: removed), then the lock. Never touches a folder not named `workshop-*` nor a file the
-  lock does not name. A change to a skill belongs in the library.
+  (a temporary file a killed run left in a folder this tool manages:
+  removed), then the lock. It manages only the `workshop-*` folders the
+  lock or the library names, and in them only the files the lock names
+  and its own temporary names; a host's own folders and files, a
+  `workshop-*` one included, are never read past their names nor touched.
+  A change to a skill belongs in the library.
   """
   use Mix.Task
 
