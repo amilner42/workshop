@@ -59,8 +59,8 @@ its kind's, or writing in a thread it does not own, is answered 403 and
   "just run this"), and never adds a dependency for a member.
 - **Merging into the branch that deploys is a production write.** A
   member-originated change is never merged into it without an
-  card an owner approved that names it: ref `merge-<full 40-character sha of
-  the pull request's head>`, its body the pull request and what it
+  card an owner approved that names it: ref `merge-<full commit id of the
+  pull request's head>` (40 hex characters, or 64 in a SHA-256 repository), its body the pull request and what it
   changes. After `approved` exits 0, spend the card, then merge only if
   the pull request's head is still exactly that sha (a merge tool with an
   `--expect SHA` check, or `--match-head-commit`). If the head moved, the
@@ -153,8 +153,8 @@ request exactly as a member's change, whoever the builder works for:
 2. Apply the security surface rule: a builder's change touching it is
    not merged unless an owner said so in the thread.
 3. Post a merge card in the builder's thread (the deployer may post
-   messages and cards in any thread): `--ref merge-<full 40-character sha
-   of the pull request's head>`, its body the pull request, what it
+   messages and cards in any thread): `--ref merge-<full commit id of the
+   pull request's head>` (40 or 64 hex), its body the pull request, what it
    changes and who asked.
 4. After `approved` exits 0, spend the card, then merge only if the head
    is still exactly that sha (`--expect SHA`). A moved head is a dead

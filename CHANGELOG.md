@@ -4,6 +4,32 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.5.0
+
+SHA-256 commits: a host whose git uses SHA-256 object ids (64-hex
+commits) can card, approve, ship and record its deploys, as the docs
+already promised. **Migration version 11.** A minor version because it
+carries a migration, as every migration so far has.
+
+What a host must do: one migration calling
+`Workshop.Migration.up(version: 11)` (`def down, do: :ok`; docs/host.md,
+"SHA-256 commits (v11)"), and record no 64-hex release until the deploy
+carrying 0.5.0 is on every machine. A host on 40-hex commits sees no other
+change.
+
+- **v11**: `workshop_releases_sha` relaxed from 40 lowercase hex to 40 or
+  64 (validated as it is added; ACCESS EXCLUSIVE on `workshop_releases`
+  alone; `users` never named). `down(version: 11)` refuses over a 64-hex
+  release unless `drop_data: true`, which deletes those releases.
+- **A card's ref** (`Workshop.Rules.check_ref/1`): the general rule (1 to
+  64 letters, digits or `-_.:/#@`) as before, and also exactly `deploy-`
+  or `merge-` and a full 40- or 64-lowercase-hex commit: the only refs over
+  64 characters, at most 71. Anything else stays a 422.
+- **A release's sha** (`Workshop.Releases.check_sha/1`, `POST releases`,
+  `bin/workshop release --sha`) and the running build's commit
+  (`WORKSHOP_BUILD_SHA`) take 40 or 64 hex; a 64-hex deploy card reads
+  "Live in" once its release is recorded.
+
 ## 0.4.0
 
 Truths: a knowledge base of short facts and decisions about the host app,

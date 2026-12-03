@@ -24,7 +24,7 @@ defmodule Workshop.MigrationSafetyTest do
   alias Workshop.Migration.{DataError, ShapeError}
 
   # The newest migration version: the one place this file names it.
-  @newest 10
+  @newest 11
   alias Workshop.MigrationRepo, as: Repo
 
   # A host migration whose up and down are whatever the test puts here.
@@ -401,6 +401,10 @@ defmodule Workshop.MigrationSafetyTest do
     """,
     ~S"""
     DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_messages_truth' AND conrelid = to_regclass('workshop_messages')) THEN ALTER TABLE workshop_messages ADD CONSTRAINT workshop_messages_truth CHECK ((kind IN ('truth', 'dispute')) = (truth_id IS NOT NULL)); END IF; END $$
+    """,
+    # v11: v1's release sha check widened to 40 or 64 hex, on workshop_releases alone.
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_releases_sha' AND conrelid = to_regclass('workshop_releases') AND pg_get_constraintdef(oid) LIKE '%{64}%') THEN ALTER TABLE workshop_releases DROP CONSTRAINT IF EXISTS workshop_releases_sha, ADD CONSTRAINT workshop_releases_sha CHECK (sha ~ '^([0-9a-f]{40}|[0-9a-f]{64})$'); END IF; END $$
     """
   ]
 
@@ -486,6 +490,27 @@ defmodule Workshop.MigrationSafetyTest do
     again = audit(fn -> migrate(ref, fn -> Workshop.Migration.up(version: @newest) end) end)
     assert Enum.all?(again, &String.starts_with?(&1, "SELECT")), inspect(again)
     assert sums(ref) == before
+  end
+
+  test "v11 alone: one statement, on workshop_releases only; users never named" do
+    {db, _} = fresh("workshop_test_audit_v11")
+    users(db)
+    seed_host(db)
+    migrate(db, fn -> Workshop.Migration.up(version: 10) end)
+    before = sums(db, "t.id, t.name")
+
+    statements = audit(fn -> migrate(db, fn -> Workshop.Migration.up(version: 11) end) end)
+    assert version(db) == "11"
+    assert naming_users(statements) == []
+    assert writes_outside_workshop(statements) == []
+
+    assert Enum.reject(statements, &String.starts_with?(&1, "SELECT")) == [
+             "SET LOCAL lock_timeout = '5s'",
+             String.trim(List.last(@do_blocks)),
+             "COMMENT ON TABLE public.workshop_threads IS '11'"
+           ]
+
+    assert sums(db, "t.id, t.name") == before
   end
 
   test "a call that stops at v2 still drops the one-owner index" do

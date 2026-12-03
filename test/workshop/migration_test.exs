@@ -12,7 +12,7 @@ defmodule Workshop.MigrationTest do
   use ExUnit.Case, async: false
 
   # The newest migration version: the one place this file names it.
-  @newest 10
+  @newest 11
 
   alias Workshop.MigrationRepo, as: Repo
 
@@ -568,7 +568,7 @@ defmodule Workshop.MigrationTest do
     )
 
     run(db, [{2, Workshop.LibraryMigrationV10}], :up)
-    assert version(db) == [["#{@newest}"]]
+    assert version(db) == [["10"]]
     assert q(db, "SELECT truth_id FROM workshop_messages") == [[nil]]
     assert q(db, "SELECT truth_id FROM workshop_threads") == [[nil]]
 
@@ -711,11 +711,83 @@ defmodule Workshop.MigrationTest do
       end
 
     assert error.message =~ "workshop_truths: 3 rows"
-    assert version(db) == [["#{@newest}"]]
+    assert version(db) == [["10"]]
     run(db, [{2, Workshop.LibraryMigrationV10DropData}], :down, to: 2)
     assert version(db) == [["9"]]
     assert shape(db) == v9
     assert q(db, "SELECT count(*) FROM workshop_messages") == [[2]]
     assert q(db, "SELECT to_regclass('public.workshop_truths') IS NULL") == [[true]]
+  end
+
+  test "v11 lets a release name a 64-hex commit over v10, and its down takes exactly that away" do
+    db = fresh("workshop_test_migration_v11")
+    run(db, [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigrationV10}], :up)
+    v10 = shape(db)
+
+    release = fn version, sha ->
+      q(
+        db,
+        "INSERT INTO workshop_releases (version, number, sha, body, shipped_at, inserted_at, updated_at) " <>
+          "VALUES ('#{version}', #{String.trim_leading(version, "v")}, '#{sha}', 'x', now(), now(), now())"
+      )
+    end
+
+    sha1 = String.duplicate("a1", 20)
+    sha256 = String.duplicate("c3", 32)
+
+    # v10 holds a 40-hex release, and refuses a 64-hex one.
+    release.("v1", sha1)
+    assert_raise Postgrex.Error, fn -> release.("v2", sha256) end
+
+    run(db, [{2, Workshop.LibraryMigrationV11}], :up)
+    assert version(db) == [["#{@newest}"]]
+    assert q(db, "SELECT sha FROM workshop_releases") == [[sha1]]
+
+    # Only the check changed: v10's shape with the one definition widened.
+    after_v11 = shape(db)
+    assert after_v11.columns == v10.columns
+    assert after_v11.indexes == v10.indexes
+
+    assert Enum.reject(after_v11.constraints, &(Enum.at(&1, 1) == "workshop_releases_sha")) ==
+             Enum.reject(v10.constraints, &(Enum.at(&1, 1) == "workshop_releases_sha"))
+
+    assert [["workshop_releases", "workshop_releases_sha", widened]] =
+             Enum.filter(after_v11.constraints, &(Enum.at(&1, 1) == "workshop_releases_sha"))
+
+    assert widened =~ "{64}"
+
+    # 40 and 64 lowercase hex (old code's 40-hex writes still land); nothing
+    # between, over, uppercase or non-hex.
+    release.("v4", String.duplicate("b2", 20))
+    q(db, "DELETE FROM workshop_releases WHERE version = 'v4'")
+    release.("v2", sha256)
+    assert_raise Postgrex.Error, fn -> release.("v3", String.slice(sha256, 0, 63)) end
+    assert_raise Postgrex.Error, fn -> release.("v3", sha256 <> "c") end
+    assert_raise Postgrex.Error, fn -> release.("v3", String.upcase(sha256)) end
+    assert_raise Postgrex.Error, fn -> release.("v3", String.duplicate("g", 64)) end
+    assert_raise Postgrex.Error, fn -> release.("v3", String.slice(sha256, 0, 50)) end
+
+    # Running it again is nothing. Down over a 64-hex release is refused;
+    # with drop_data: true it deletes that release alone and is v10 exactly.
+    run(db, [{2, Workshop.LibraryMigrationV11}], :up)
+
+    error =
+      assert_raise Workshop.Migration.DataError, fn ->
+        run(db, [{2, Workshop.LibraryMigrationV11}], :down, to: 2)
+      end
+
+    assert error.message =~ "workshop_releases.sha: 1 row would lose a value"
+    assert version(db) == [["#{@newest}"]]
+
+    run(db, [{2, Workshop.LibraryMigrationV11DropData}], :down, to: 2)
+    assert version(db) == [["10"]]
+    assert shape(db) == v10
+    assert q(db, "SELECT sha FROM workshop_releases") == [[sha1]]
+
+    # With only 40-hex releases, down goes through with nothing to lose.
+    run(db, [{2, Workshop.LibraryMigrationV11}], :up)
+    run(db, [{2, Workshop.LibraryMigrationV11}], :down, to: 2)
+    assert version(db) == [["10"]]
+    assert shape(db) == v10
   end
 end

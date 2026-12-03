@@ -46,13 +46,16 @@ defmodule Workshop.Releases do
     end
   end
 
-  @doc "A full commit: 40 hex characters, kept lowercase."
+  @doc """
+  A full commit: 40 hex characters, or 64 in a SHA-256 repository, kept
+  lowercase (the database's `workshop_releases_sha` check, from v11).
+  """
   def check_sha(raw) do
     sha = raw |> Text.trim() |> Text.lowercase()
 
-    if Text.length(sha) == 40 and all_in?(sha, "0123456789abcdef"),
+    if Text.length(sha) in [40, 64] and all_in?(sha, "0123456789abcdef"),
       do: {:ok, sha},
-      else: {:error, "A sha is the full 40-character commit."}
+      else: {:error, "A sha is the full commit: 40 hex characters, or 64."}
   end
 
   @doc """
