@@ -803,9 +803,9 @@ or `http://` only to `localhost` or `127.0.0.1`.
     bin/workshop brief                                                        # the session's first read after whoami
     bin/workshop truth add --thread T --line "..." --when "..." --tag A [--tag B]... [--body "..."] \
                            [--link ID --note "..."]... [--replaces ID]        # prints the new truth's id
-    bin/workshop truth search "words" [--tag A] [--limit N]                   # JSON lines, one truth each
+    bin/workshop truth search "words" [--tag A] [--limit N]                   # {"note"}, then a JSON line a truth
     bin/workshop truth get ID
-    bin/workshop truths [--tag A] [--before ID]                               # JSON lines, then {"more": ...}
+    bin/workshop truths [--tag A] [--before ID]                               # {"note"}, a line a truth, {"more"}
     bin/workshop truth link --from A --to B --note "..."
     bin/workshop truth unlink --from A --to B
     bin/workshop truth tag ID --tag A [--tag B]...                            # prints the truth
@@ -1021,7 +1021,7 @@ Under `<path>/agent`, both kinds. Every answer that carries truths has
 | `POST truths/:id/links` | `{to, note}`: a pointer (one a pair: again, the first stays). `{link: {from, to, note}}` |
 | `POST truths/:id/unlink` | `{to}`: removed (a pointer is navigation, not a claim). `{}` |
 | `POST truths/:id/tags` | `{tags}`: the set, replaced. `{note, truth}` |
-| `POST truths/:id/retire` | `{thread_id, reason}` (1 to 200 characters): ended, its `truth` line in that thread (a builder: its own). `{note, truth, message}` |
+| `POST truths/:id/retire` | `{thread_id, reason}` (1 to 200 characters): ended, its `truth` line in that thread (a builder: its own). `{note, truth, message}`, `truth` withheld now: `{id, state, ended_at_ms}` |
 | `POST truths/:id/dispute` | `{reason}` (1 to 2,000 characters): disputed now, a correction thread opened. `{thread}`; one open already: 409 `open` with `thread_id` |
 | `POST messages` | gains `cites: [id]` (at most 10; each live, else 422 `withheld` naming the ids, nothing written; as JSON numbers, or `cites[]` in a form) |
 | `POST approvals` | `cites` refused: 422 `no_cites` |
