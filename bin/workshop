@@ -52,8 +52,8 @@
 #   WORKSHOP_URL         the app's origin, https (or http://localhost, http://127.0.0.1); required
 #   WORKSHOP_TOKEN       the agent's token
 #   WORKSHOP_CONFIG_DIR  default ~/.config/workshop: workshop.env (mode 600) and workshop.cursor
-#   WORKSHOP_ENV_PREFIX  e.g. MYAPP_: then MYAPP_WORKSHOP_URL and MYAPP_WORKSHOP_TOKEN are read
-#                        first (from the environment and from workshop.env)
+#   WORKSHOP_ENV_PREFIX  e.g. MYAPP_: then only MYAPP_WORKSHOP_URL and MYAPP_WORKSHOP_TOKEN are
+#                        read (from the environment and from workshop.env), never the plain names
 #   WORKSHOP_API_PATH    where the app mounts the Workshop; default /papi/workshop
 #   WORKSHOP_DEFAULT_URL used only when neither the environment nor workshop.env names a URL
 #                        (said on stderr); from the environment only; under a prefix only
@@ -89,12 +89,10 @@ PREFIX="${WORKSHOP_ENV_PREFIX:-}"
 API="${WORKSHOP_API_PATH:-/papi/workshop}"
 [[ "$API" =~ ^(/[A-Za-z0-9._~-]+)+$ ]] || die 2 "WORKSHOP_API_PATH must be a plain path like /papi/workshop"
 
-# The prefixed name first, then the plain one.
-pick() { # pick NAME: the value of ${PREFIX}NAME, else NAME, from the environment
-  local v=""
-  if [[ -n "$PREFIX" ]]; then v="$(printenv "${PREFIX}$1" || true)"; fi
-  [[ -n "$v" ]] || v="$(printenv "$1" || true)"
-  printf '%s' "$v"
+# Under a prefix only the prefixed name, never the plain one: one app's
+# token and URL never pair with another's.
+pick() { # pick NAME: the value of ${PREFIX}NAME from the environment
+  printf '%s' "$(printenv "${PREFIX}$1" || true)"
 }
 TOKEN="$(pick WORKSHOP_TOKEN)"
 URL="$(pick WORKSHOP_URL)"
@@ -106,32 +104,22 @@ if [[ ( -z "$TOKEN" || -z "$URL" ) && -f "$ENV_FILE" ]]; then
   owner="$(stat -f '%u' "$ENV_FILE" 2>/dev/null || stat -c '%u' "$ENV_FILE" 2>/dev/null)" || die 3 "cannot stat $ENV_FILE"
   [[ "$mode" == "600" ]] || die 3 "$ENV_FILE must be mode 600 (it is $mode)"
   [[ "$owner" == "$(id -u)" ]] || die 3 "$ENV_FILE must belong to you"
-  file_token="" file_url="" plain_token="" plain_url=""
+  file_token="" file_url=""
   while IFS= read -r line || [[ -n "$line" ]]; do
-    if [[ -n "$PREFIX" ]]; then
-      case "$line" in
-        "${PREFIX}WORKSHOP_TOKEN="*) file_token="${line#"${PREFIX}"WORKSHOP_TOKEN=}"; continue ;;
-        "${PREFIX}WORKSHOP_URL="*) file_url="${line#"${PREFIX}"WORKSHOP_URL=}"; continue ;;
-      esac
-    fi
     case "$line" in
-      WORKSHOP_TOKEN=*) plain_token="${line#WORKSHOP_TOKEN=}" ;;
-      WORKSHOP_URL=*) plain_url="${line#WORKSHOP_URL=}" ;;
+      "${PREFIX}WORKSHOP_TOKEN="*) file_token="${line#"${PREFIX}"WORKSHOP_TOKEN=}" ;;
+      "${PREFIX}WORKSHOP_URL="*) file_url="${line#"${PREFIX}"WORKSHOP_URL=}" ;;
     esac
   done <"$ENV_FILE"
-  [[ -n "$TOKEN" ]] || TOKEN="${file_token:-$plain_token}"
-  [[ -n "$URL" ]] || URL="${file_url:-$plain_url}"
+  [[ -n "$TOKEN" ]] || TOKEN="$file_token"
+  [[ -n "$URL" ]] || URL="$file_url"
 fi
 # The default, only when neither the environment nor the file named a URL;
 # checked as any URL is. Under a prefix only the prefixed default counts
 # (one app's token never goes to another's default), and the origin it
 # will talk to is said on stderr.
 if [[ -z "$URL" ]]; then
-  if [[ -n "$PREFIX" ]]; then
-    URL="$(printenv "${PREFIX}WORKSHOP_DEFAULT_URL" || true)"
-  else
-    URL="$(printenv WORKSHOP_DEFAULT_URL || true)"
-  fi
+  URL="$(pick WORKSHOP_DEFAULT_URL)"
   if [[ -n "$URL" ]]; then
     origin="$URL"
     [[ "$URL" =~ ^([A-Za-z]+://[^/]*) ]] && origin="${BASH_REMATCH[1]}"
