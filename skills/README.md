@@ -19,6 +19,16 @@ each as `.claude/skills/workshop-<name>/`, managed and checked by a test
 (docs/host.md, "Skills"). The copy is the host's to read, never to edit:
 a change belongs here.
 
+There are two kinds. **Process skills** are how a team works through the
+Workshop: the session's loop, briefing a build agent, an independent
+review, mocks before a build, shipping on an owner's card, care with
+production data. They sit on top of the rules in docs/agent.md, never
+loosen them, and are written here, from practice. **Stack skills** are
+technology know-how (PostgreSQL, Ecto, Phoenix, Elm, accessibility,
+debugging) that holds in any app on that stack, whether or not it carries
+the Workshop; several adapt checked third-party material. An agent starts
+every session with `the-loop`, which points at the rest.
+
 ## The rules of this folder
 
 - **A tight set, grown slowly.** A skill earns its place by being needed
@@ -76,6 +86,12 @@ host's copy carries the same files.
 
 | skill | use when | origin | licence |
 |---|---|---|---|
+| `the-loop` | process: the start of every agent session working through the Workshop, and each wake | original | the library's (MIT) |
+| `briefing-a-builder` | process: handing a build to a build agent, and reading its report | original | the library's (MIT) |
+| `independent-review` | process: a built change needs a fresh second reader before merge, or you are asked to review one | original | the library's (MIT) |
+| `mocks-first` | process: a request changes how a screen looks or is laid out, before any build | original | the library's (MIT) |
+| `shipping` | process: the deployer session carding, verifying and shipping a merged change | original | the library's (MIT) |
+| `production-data` | process: reading or writing production data, an operator task, a migration or a secret | original | the library's (MIT) |
 | `accessibility` | building or reviewing web UI for WCAG 2.2 AA: markup, focus, contrast, motion, forms, dialogs | adapted from two MIT checklists, corrected against the W3C documents | MIT; two upstream MIT notices |
 | `diagnosing-bugs` | a bug, failing or flaky test or regression whose cause is not yet known, before any fix | adapted from two MIT skill collections | MIT; two upstream MIT notices |
 | `elm-client` | writing or changing Elm 0.19 client code: state, modules, decoders, ports, routing, tests | written here; one type follows an MIT example app | MIT; one upstream MIT notice |
