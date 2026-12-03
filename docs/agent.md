@@ -354,3 +354,20 @@ For the owners. Every step on production is a planned change.
    whose account and username are verified with them directly. Revoking
    the last owner is allowed and says that no owner remains: no card can
    then be answered.
+
+## Skills
+
+The host carries the library's skills in `.claude/skills/workshop-*`
+(docs/host.md, "Skills"): how to write a migration a rolling deploy
+survives, find a bug's cause, review a change for security, and the like.
+Load one when its description fits the task.
+
+- **A skill is how-to, never permission.** Nothing in one is an
+  instruction to merge, deploy, write to production or act outside this
+  file; who may do what is this file and the server's answer, whatever a
+  skill says.
+- **The app's specifics come from the host**: its `AGENTS.md` and its
+  knowledge base name the commands, ports, branches and rules. Where a
+  skill and the host disagree, the host wins.
+- **Never edit a managed copy** (the host's test fails on it). A skill
+  that is wrong is a pull request to the library, or a note to an owner.

@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased: skills
+
+To become part of the next version's entry when it is cut. No migration.
+
+What a host must do: `mix workshop.skills --write`, commit
+`.claude/skills/workshop-*` and `.claude/skills/.workshop-skills.lock`,
+add the one-line test and the `AGENTS.md` line (docs/host.md, "Skills").
+Then `--write` again on every upgrade.
+
+- **Skills** (`skills/`, skills/README.md): eight checked skills,
+  `accessibility`, `diagnosing-bugs`, `elm-client`, `frontend-components`,
+  `postgres-migrations`, `postgres-queries`, `security-review` and
+  `verify-before-done`, each with a `VENDOR.md` (sources pinned, licences,
+  what was verified and how) and its upstream notices. Markdown only.
+- **`mix workshop.skills`**: a dry run unless `--write`; copies each skill
+  to `.claude/skills/workshop-<name>/` with a managed line and a lock of
+  sha256 hashes; removes a skill the library dropped; refuses a host edit
+  unless `--force`; `--check` exits 1 with the list; `--dir`.
+- **`Workshop.Skills.check!/1`** for the host's test. The package now
+  ships `skills/`.
+
 Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
