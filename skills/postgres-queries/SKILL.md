@@ -155,6 +155,9 @@ ALTER ROLE app_user SET statement_timeout = '15s';
 SET LOCAL statement_timeout = '60s';   -- one known-slow query, in a transaction
 ```
 
+Migrations and operator tasks run as that role too: they set their own limit
+for their session (skill:postgres-migrations).
+
 `SET LOCAL` outside a transaction only warns and does nothing: in Ecto run it
 with `Repo.query!` inside the transaction. Ecto's `:timeout` (default 15000 ms)
 is client side; a server limit at or below it stops the database work too.
@@ -163,7 +166,6 @@ and block vacuum), not `idle_session_timeout`: the pool keeps idle connections
 on purpose.
 
 ## 7. Connection pool basics
-
 - Every app node opens `pool_size` connections per repo. Total = nodes x (sum
   of all pool sizes) + migrations, consoles and other clients; keep it under
   `max_connections` minus `superuser_reserved_connections` (default 3) and

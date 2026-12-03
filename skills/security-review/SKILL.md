@@ -1,6 +1,6 @@
 ---
 name: security-review
-description: Use when asked to security-review a diff, branch or pull request, or when a change touches authentication, sessions, cookies, uploads, raw SQL, redirects, outbound HTTP or socket/channel handlers in an Elixir/Phoenix/Ecto/Elm app. Reports only findings traced from attacker input to a harmful sink; not for general code review or scanning a whole codebase.
+description: Use when asked to security-review or audit a diff, branch or pull request in an Elixir/Phoenix/Ecto/Elm app, above all one touching authentication, sessions, cookies, uploads, raw SQL, redirects, outbound HTTP or socket/channel handlers. Reports only findings traced from attacker input to a harmful sink; not for building a change, general code review or scanning a whole codebase.
 ---
 
 # Security review
@@ -36,11 +36,10 @@ cookie or token. For each door write down:
 ## 3. Trace input to sink, then grade
 
 Attacker-controlled: params, body, query string, path segments, headers
-(including `x-forwarded-*`), unsigned cookies, upload bytes, names and
-declared types, channel topics and payloads, rows written by other users,
-responses from third-party hosts. Server-controlled: config, environment,
-compile-time constants, signed or encrypted values the server issued and
-verifies.
+(including `x-forwarded-*`), unsigned cookies, upload bytes, names and declared
+types, channel topics and payloads, rows written by other users, responses from
+third-party hosts. Server-controlled: config, environment, compile-time
+constants, signed or encrypted values the server issued and verifies.
 
 | Confidence | Meaning | Action |
 |---|---|---|
@@ -173,7 +172,8 @@ needs an ordinary account; medium needs unusual conditions; low otherwise.
 
 ## Do not
 
-- Do not edit code, push or open issues; report and let the human decide.
+- While reviewing, do not edit code, push or open issues; report and let the
+  human decide. A builder making such a change may use this as a checklist.
 - Do not run scanners, exploits or traffic against any system, and do not
   fetch, install or run anything from the internet for this review.
 - Do not paste secrets you find into the report; give the location only.

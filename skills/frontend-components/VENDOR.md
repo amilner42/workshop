@@ -127,3 +127,12 @@ example (written for this skill).
   at henriquecbuss@1b36838: `member fn forbidden && not (member module allowed)`).
   `NoDeprecated` confirmed in jfmengels/elm-review-common 1.3.5.
 - CLS's 500 ms input exclusion kept as cited (web.dev).
+
+## Review fixes (2026-12-02)
+
+- One sentence: the examples are Elm, the rules hold for any front end.
+- Touch target worded as in accessibility: 24 by 24 CSS px is the WCAG 2.2
+  AA minimum (2.5.8), 44 by 44 preferred on touch-first screens (2.5.5 is
+  AAA). The top paragraph re-wrapped and the blank line before the first
+  code fence dropped (CommonMark lets a fence interrupt a paragraph) to stay
+  at 180 lines.

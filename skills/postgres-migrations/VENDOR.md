@@ -281,3 +281,33 @@ migrations with ecto_sql 3.13.5 / postgrex 0.22.4 against the scratch database.
 - Not confirmed on 16: none of the above depends on a PG 17/18 change, but it
   was not re-run on a 16 server. PG 18 also records NOT NULL as catalogued
   constraints (`posts_flag_not_null`), which does not change the recipes.
+
+## Review fixes (2026-12-02)
+
+- NOT NULL recipe: before step 1, give the column a default or confirm no
+  running release writes NULL to it. An unvalidated CHECK applies to new
+  writes at once (PG 16 sql-altertable, NOT VALID), so the old release's
+  NULL writes would fail. Ecto omits nil fields on insert
+  (`Ecto.Changeset.Relation.surface_changes/3`, ecto 3.13.6: only non-nil
+  struct values are surfaced), so a column default covers old inserts that
+  do not set the field.
+- Section 5: a role's `statement_timeout` applies to migrations; set it per
+  migration. PG 16 runtime-config-client ("A value of zero (the default)
+  disables the timeout"), sql-set ("Issuing this outside of a transaction
+  block emits a warning and otherwise has no effect"). [PG18 run] a
+  database-level `statement_timeout = '100ms'` cancelled `CREATE INDEX
+  CONCURRENTLY` on 2M rows and left the index `indisvalid = false`; `SET
+  statement_timeout = 0`, the build, `RESET` in one session built it valid
+  and the session's value returned to 100ms; `SET LOCAL` outside a
+  transaction warned and left 100ms. Ecto (ecto_sql 3.13.5 source,
+  `Ecto.Migrator.run_maybe_in_transaction/5` calls the migration bare when
+  `@disable_ddl_transaction`, in a `Task`, with no checkout), so separate
+  statements may take different pooled connections. Run with ecto_sql: a
+  `@disable_ddl_transaction` migration doing the build with `repo().query!`
+  inside `repo().checkout/1` between `SET statement_timeout TO 0` and
+  `RESET` (in `after`) succeeded under the 100ms default; the same build as
+  a plain `execute/1` was cancelled and left INVALID; the pool's sessions
+  still showed 100ms afterwards.
+- Lines kept to 180 by dropping the blank line after each `##` heading and
+  one before a code fence (rendering unchanged), and by re-wrapping the edited
+  paragraph; no other word changed.

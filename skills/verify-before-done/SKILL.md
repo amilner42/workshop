@@ -43,9 +43,10 @@ proves something changed, not that it is correct.
 ## Regression tests
 
 To show a test guards the bug: run it with the fix (pass), take the fix out
-(it must fail, for the reason you expect), put the fix back (pass). Do this
-without disturbing anyone else's work in the checkout. A test that was never
-seen failing proves little.
+without a shared stash: use a temporary commit or a scratch copy (it must fail,
+for the reason you expect), put the fix back (pass). Do this without disturbing
+anyone else's work in the checkout. A test that was never seen failing proves
+little.
 
 ## Reporting
 

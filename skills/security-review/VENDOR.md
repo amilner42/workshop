@@ -275,3 +275,15 @@ elm/virtual-dom 1.0.5 (local package cache) and 1.0.6 (GitHub tag).
   no shared 8-word run. No CC BY-SA wording is present.
 - Still unverified: browser SameSite behaviour (from the cookie spec, not run);
   the `System.cmd/3` leading-dash note.
+
+## Review fixes (2026-12-02)
+
+- Description narrowed to a request to security-review or audit a change;
+  "not for building a change" added. "Do not edit code" is scoped to the
+  review, with one sentence that a builder may use the checklist as a guide.
+- elixir-phoenix.md, the elm/virtual-dom claim re-checked: the package's
+  release list (package.elm-lang.org releases.json) has 1.0.0 to 1.0.6; the
+  kernel diff between 1.0.5 (local package cache) and the 1.0.6 tag adds
+  `__proto__` to the renamed keys, `(^|:)script` for namespaced script tags,
+  and `[\0-\x20\s]*` before `javascript:` and `data:text/html`. The claim
+  stands; no change.

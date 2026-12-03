@@ -6,7 +6,6 @@ description: Use when writing or reviewing an Ecto migration for PostgreSQL in a
 # Safe Ecto migrations on PostgreSQL 16 (rolling deploys)
 
 ## 1. Apply the test first: old code on the new schema
-
 The new release migrates at boot while the old one keeps serving (and, after
 a rollback, serves for good). A migration is acceptable only if **the previous
 release works unchanged on the migrated schema**:
@@ -21,7 +20,6 @@ indexes, constraints old code satisfies. Removing or renaming is a later step,
 shipped once no running code uses the old shape.
 
 ## 2. Know the lock each statement takes
-
 Every lock is held until its transaction ends. Conflicting requests queue: an
 ACCESS EXCLUSIVE request waiting behind one long query also holds up every
 later query on the table, reads included.
@@ -45,7 +43,6 @@ with `SET client_min_messages = debug1` a rewrite logs `rewriting table` and a
 full scan `verifying table`.
 
 ## 3. Never take a weaker lock on a table, then a stronger one, in one transaction
-
 A migration that creates `child` with `REFERENCES parent` holds SHARE ROW
 EXCLUSIVE on `parent` to commit. If it later runs DDL on `parent` (ADD COLUMN,
 any ACCESS EXCLUSIVE step), it is upgrading its lock. An app transaction that
@@ -58,7 +55,6 @@ into two migrations so each transaction holds one kind of lock on that table.
 A migration aborted this way rolls back whole and can simply run again.
 
 ## 4. Know what Ecto wraps around a migration
-
 - Each migration is one transaction unless `@disable_ddl_transaction`: every
   lock is held to its end. One risky operation per migration.
 - `migration_lock` keeps two booting nodes apart. The default `:table_lock`
@@ -68,10 +64,8 @@ A migration aborted this way rolls back whole and can simply run again.
   the SQL. `modify/3` always emits `ALTER COLUMN ... TYPE`: use `execute/2`.
 
 ## 5. Set a lock_timeout on every transactional migration
-
 Ecto has no option for it. Use a shared module, and point the generator at it
 (`config :ecto_sql, migration_module: MyApp.Migration`):
-
 ```elixir
 defmodule MyApp.Migration do
   defmacro __using__(_opts) do
@@ -90,8 +84,14 @@ end
 migration rolls back and the boot fails instead of stalling traffic; find the
 blocker in `pg_stat_activity` and redeploy.
 
-## 6. Recipes
+A role's `statement_timeout` applies to migrations too and would cancel a long
+VALIDATE or backfill: in `after_begin` also `SET LOCAL statement_timeout TO 0`
+(or a generous limit). With no transaction `SET LOCAL` only warns, and Ecto may
+send each statement on another pooled connection: run a concurrent build with
+`repo().query!` inside `repo().checkout(fn -> ... end)`, `SET statement_timeout
+TO 0` before it, `RESET statement_timeout` in an `after`.
 
+## 6. Recipes
 **Add a column.** Nullable, or with a non-volatile default, is metadata-only
 (no rewrite since PG 11): `add :approved, :boolean, default: false, null: false`.
 `now()` is STABLE, so `default: fragment("now()")` is also metadata-only (every
@@ -137,8 +137,10 @@ check: "price > 0", validate: false)` (brief ACCESS EXCLUSIVE; checks new writes
 only), then `VALIDATE CONSTRAINT price_positive` in a later migration.
 
 **NOT NULL on an existing column.** `SET NOT NULL` alone scans the table under
-ACCESS EXCLUSIVE. Instead: (1) add `CHECK (active IS NOT NULL)` with
-`validate: false`; (2) backfill nulls; (3) validate it; (4) next migration,
+ACCESS EXCLUSIVE. First give the column a default (metadata-only) or confirm
+no running release writes NULL to it: the unvalidated CHECK rejects NULL writes
+at once, the old release's included. Then: (1) add `CHECK (active IS NOT NULL)`
+with `validate: false`; (2) backfill nulls; (3) validate it; (4) next migration,
 `execute "ALTER TABLE products ALTER COLUMN active SET NOT NULL", "ALTER TABLE products ALTER COLUMN active DROP NOT NULL"`
 (no scan: the valid CHECK proves it), then drop the CHECK.
 
@@ -156,7 +158,6 @@ the new, stop declaring the old, drop it. No rewrite (brief ACCESS EXCLUSIVE):
 once no machine runs the old release, drops the column.
 
 ## 7. Backfill outside the schema migration
-
 Not in the boot migration (one transaction holding row locks; a slow boot
 holds up the deploy). Use an operator task in raw SQL (never the app's schemas,
 which change later): keyset batches on the primary key, each its own short
@@ -172,7 +173,6 @@ SELECT max(id) FROM batch;   -- the next $1; stop when it is NULL
 ```
 
 ## 8. Before you hand it over
-
 - The previous release works on the migrated schema (the host's instructions
   say whether its check command tests this).
 - Up, down, up runs clean on a database with realistic row counts.

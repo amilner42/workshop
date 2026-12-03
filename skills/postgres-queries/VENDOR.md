@@ -216,3 +216,14 @@ not 16) with 300k-400k rows; Ecto snippets were compiled against ecto 3.13.6.
   ecto 3.13.6 (`Ecto.Query` macros; no database).
 - Still advice, not documented: "server statement_timeout at or below Ecto's
   `:timeout`".
+
+## Review fixes (2026-12-02)
+
+- Section 6: one sentence that migrations and operator tasks set their own
+  limit for their session, with a cross-reference to postgres-migrations
+  (where the reasons and the recipe are, with their sources).
+- Section 7 re-checked: `queue_target` 50 ms and `queue_interval` 2000 ms are
+  DBConnection's defaults (db_connection 2.10.2 source,
+  `DBConnection.ConnectionPool`: `@queue_target 50`, `@queue_interval 2000`;
+  moduledoc "Queue config"). No change.
+- One blank line after a heading dropped to stay at 180 lines.

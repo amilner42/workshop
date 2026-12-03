@@ -84,11 +84,11 @@ html { scroll-padding-top: 4rem; scroll-padding-bottom: 4rem; }
 
 ## 6. Target size (phone first)
 
-- Pointer targets are at least 24x24 CSS px (2.5.8, AA). An undersized
-  target passes if a 24 CSS px circle centred on it intersects no other
-  target and no other undersized target's circle. Other exceptions: an
-  equivalent passing control on the page, links inside a sentence,
-  unmodified browser controls, essential presentation.
+- Pointer targets are at least 24 by 24 CSS px (WCAG 2.2 AA, 2.5.8); prefer 44
+  by 44 on touch-first screens. An undersized target passes if a 24 CSS px
+  circle centred on it intersects no other target and no other undersized
+  target's circle. Other exceptions: an equivalent passing control on the page,
+  links inside a sentence, unmodified browser controls, essential presentation.
 - 44x44 CSS px is 2.5.5 (AAA); prefer it for primary controls on phones.
 - A checkbox or radio and its label share one hit target (wrap the input
   in the `<label>`); nothing that looks tappable is dead.

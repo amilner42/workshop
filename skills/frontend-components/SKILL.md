@@ -5,11 +5,11 @@ description: Use before adding or changing a UI element (button, input, dialog, 
 
 # Frontend components
 
-The failure this prevents: a button with slightly different padding or hover,
-a one-off modal, a literal colour, a row that jumps when a control changes.
-Each comes from writing markup before looking. App specifics (paths, token
-names, viewport sizes, the gallery) are in the host's instructions or knowledge
-base. Do the steps in order.
+The failure this prevents: a button with slightly different padding or hover, a
+one-off modal, a literal colour, a row that jumps when a control changes. Each
+comes from writing markup before looking. App specifics (paths, token names,
+viewport sizes, the gallery) are in the host's instructions or knowledge base.
+Do the steps in order. The examples are Elm; the rules hold for any front end.
 
 ## 1. Read the system first
 
@@ -54,7 +54,6 @@ One module per piece. Required things (label, action) are arguments; optional
 ones are a closed list of options. "`className` for layout, not styling":
 callers get layout knobs (fill width) at most, never a class, style or `css`
 escape hatch. That hatch is how forks start.
-
 ```elm
 module Ui.Button exposing (Option, loading, secondary, view)
 
@@ -127,7 +126,8 @@ through tokens, never size, and are decided in the piece, not in pages.
 - A token focus ring on `:focus-visible`, never removed. Keyboard per the
   WAI-ARIA pattern for the role; dialogs take a title, trap focus, close on
   Escape, return focus to the trigger.
-- Hit target at least 24 by 24 CSS px, 44 on touch-first screens.
+- Pointer targets are at least 24 by 24 CSS px (WCAG 2.2 AA, 2.5.8); prefer
+  44 by 44 on touch-first screens.
 - Disabled: `aria-disabled="true"` with no handler stays focusable and can
   explain itself; native `disabled` leaves the tab order. One rule per host.
 - "Loading buttons show spinner and keep original label." Never colour alone.

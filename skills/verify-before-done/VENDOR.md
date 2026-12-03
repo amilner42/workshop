@@ -95,3 +95,8 @@ holds up as well as the upstream's insistence is unmeasured.
 ## Specialist pass (2026-12-02)
 
 Read; no technical claims to test. No change.
+
+## Review fixes (2026-12-02)
+
+- Taking the fix out: "without a shared stash: use a temporary commit or a
+  scratch copy" (a stash is shared by every checkout of a repository).

@@ -211,3 +211,9 @@ on real devices, not only by reading.
 Spot-checked against the W3C Understanding page for 1.4.3 (fetched): large
 text "approximately 18.5px and 24px", and "4.499:1 would not meet" (no
 rounding). Description sharpened; one blank line removed. No other change.
+
+## Review fixes (2026-12-02)
+
+- The target sentence now matches frontend-components: 24 by 24 CSS px
+  (WCAG 2.2 AA, 2.5.8), 44 by 44 preferred on touch-first screens. Bullet
+  re-wrapped; no other word changed.
