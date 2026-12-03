@@ -14,6 +14,7 @@ Do the steps in order. The examples are Elm; the rules hold for any front end.
 ## 1. Read the system first
 
 Read the host's design-system doc and the gallery pieces near your need.
+What is loud on a screen, and what gets a box, is skill:visual-hierarchy's.
 
 ## 2. Inventory: search before you write markup
 

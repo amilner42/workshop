@@ -100,6 +100,7 @@ host's copy carries the same files.
 | `postgres-migrations` | writing or reviewing an Ecto migration that runs while the previous release serves | short code passages from an MIT guide; other ideas restated | MIT; one upstream MIT notice |
 | `postgres-queries` | a PostgreSQL or Ecto query is slow or about to run on a large table | ideas restated from an MIT skill, checked against the manual | MIT; upstream MIT notice as a courtesy |
 | `security-review` | asked to security-review or audit a change, above all one touching auth, sessions, uploads, raw SQL, redirects, outbound HTTP or sockets (Elixir, Phoenix, Ecto, Elm; detail in `elixir-phoenix.md`) | written here from primary docs; ideas only from an Apache-2.0 skill | MIT; upstream Apache-2.0 text kept as a precaution |
+| `visual-hierarchy` | before designing or changing any screen, panel, list, form, empty state or navigation, and reviewing one: what the eye hits first, the one primary action, boxes only for a reason, the glance tests | written here; one OGL sentence, ideas from MIT and Apache-2.0 design systems and skills | MIT; the OGL attribution |
 | `verify-before-done` | right before reporting work done, a bug fixed, tests passing or a pull request ready | adapted from an MIT skill | MIT; one upstream MIT notice |
 
 Each skill's `VENDOR.md` names its sources and pinned commits.
