@@ -115,12 +115,58 @@ Workshop.Route.toPath config.pageBase route  -- String
 ```
 
 `<base>` is the Inbox, `<base>/t/<id>` a thread, `<base>/releases` the
-releases, `<base>/agent` "My agent", `<base>/knowledge` the Knowledge tab
+releases (`?v=<version>`: one picked, the same page address), `<base>/agent` "My agent", `<base>/knowledge` the Knowledge tab
 `<base>/knowledge/<id>` one truth (a positive number), `<base>/skills` the
 library's skills and `<base>/skills/<name>` one skill (`workshop-` and
 lowercase letters, digits and hyphens). Anything else under the base is
 `Nothing`: the host's unknown page. A host serves its app shell at all
 eight (docs/host.md).
+
+### The layout
+
+One rule everywhere (from 0.8.0): **a section bar over everything says
+where you are; under it, the list of that section; beside it (from
+1024px) or instead of it (under 1024px) the one item picked.** Never an
+empty column: with nothing picked the item's side says what goes there
+and offers the section's action.
+
+- **The section bar** (`nav.ws-sections`, the width of the page, under the
+  host's bar): the sections as pills, Inbox (`#ws-tab-inbox`), Releases
+  (`#ws-tab-releases`, the live version beside it as quiet text,
+  `#ws-ver`) and the third tab (`#ws-tab-knowledge`, or `#ws-tab-skills`
+  while truths are off), a tablist; the current one filled. The gear
+  (`#ws-agent-open`) at its end; on "My agent" no section is selected and
+  the gear is.
+- **Inbox**: the list column's head holds "Show archived" (`#ws-archived`)
+  and New thread (`#ws-new`, the section's one filled button, labelled);
+  then the threads (`#ws-inbox`). The item side: the thread, the new
+  thread's composer, or "Pick a thread, or start one." with a quieter New
+  thread (`#ws-new-empty`).
+- **Releases**: the list column's head says what is live (`#ws-rel-live`);
+  then a row a release (`ws-rel-row-<version>`, a link: its version, LIVE,
+  when, its first line; `li.ws-rel-entry` with `data-version`). The item
+  side: the release picked in full (`#ws-rel-detail`: its words, the
+  threads that asked, the commit), the newest when none is picked. A
+  release's address is `<base>/releases?v=<version>` (the same page
+  address, so a host serves nothing new); a deploy card's "Live in vNNN"
+  links there.
+- **Knowledge**: the list column's head is the Truths | Skills switch
+  (`#ws-reads-switch`; with only one of them, its name), then the truths
+  (the search, the tags, the five lists, the rows; `#ws-knowledge`) or the
+  skills (`#ws-skills`). The item side: the truth (`#ws-truth-page`) or
+  the skill (`#ws-sk-page`) its address names, its row selected in the
+  list, or a sentence saying what truths or skills are (`#ws-kn-pick`,
+  `#ws-sk-pick`).
+- **My agent** has no list: it takes the whole width.
+- **Under 1024px**, one at a time: the list, until an item is picked (a
+  thread, a release, a truth, a skill, "My agent": `.ws.is-open`), then
+  the item with a back arrow (`.ws-back`) to its list.
+- **Emphasis**: one filled button a screen (New thread; a truth's Confirm
+  for an owner while it is unconfirmed; a card's approve), the rest
+  outlined or text; a list's repeated action (a row's Confirm) is a text
+  button. Boxes only where they mean something: a message, a card awaiting
+  a decision, code, an input, the selected row. A release and a skill sit
+  on the surface at the reading measure, a skill set like a README.
 
 ### Embedding the page
 
@@ -184,11 +230,10 @@ The library's skills, read only (`Workshop.SkillsPane`, docs/workshop.md,
 agents load it, `workshop-<name>`). The third tab is their home: while
 truths are on it is "Knowledge" and its pane starts with a switch,
 Truths | Skills (`#ws-reads-switch`, two links, the current one
-`aria-current`; the same row on either side, and on a short landscape
-screen in the pane's head row, so nothing moves); while truths are off
+`aria-current`, the head of the list column on either side, so nothing
+moves); while truths are off
 and the list's `skills` is above 0 it is "Skills" (`#ws-tab-skills`),
-skills alone; with neither there is no third tab. With a third tab the
-live version is on the Releases pane only, as in 0.6.2. As with
+skills alone; with neither there is no third tab ("The layout"). As with
 Knowledge, nothing starts at a skills address until the list has
 answered.
 
@@ -253,12 +298,9 @@ sentence on the row or control that was used.
   when the lobby says a pinned truth changed; a failed read or unpin says
   the server's sentence in the strip (`#ws-strip-error`).
 - **The Knowledge tab** (`Workshop.Knowledge`, `#ws-tab-knowledge` beside
-  Releases; its pane fills the pane as the releases do). With three tabs
-  the live version is not in the Releases tab (the head would not fit on
-  one line at 320, nor in the 340px column): it is on the Releases pane;
-  with two tabs (truths off) the tab carries it as before. The head's
-  three tabs, the gear and the plus fit at 320, 390 and in the column, and
-  selecting a tab moves nothing. The pane: a search
+  Releases; the truths are its list column and the truth picked its item
+  side, "The layout"). The section bar's three tabs and the gear fit at
+  320, and selecting a tab moves nothing. The list: a search
   (`#ws-kn-q`, sent on Enter), the tags with All (pressed toggles), and
   five lists (`ws-kn-tab-<key>`, a tablist: the arrows, Home and End):
   Live (`state=live&sort=recent`), Verify these (`live`, `read`: the most
@@ -783,7 +825,7 @@ focus), and `<workshop-zoom>` (the viewer's stage). The page also draws
 `ws-react-<message id>` (a message's reaction control), `ws-truth-<message id>`,
 `ws-cited-<message id>`, `ws-cited-toggle-<message id>`, `#ws-strip`, `#ws-strip-toggle`,
 `ws-unpin-<id>`, `#ws-correction`, `#ws-keep`, `ws-ask-*`, `#ws-knowledge`,
-`#ws-truth-page`, `#ws-tab-knowledge` and the `ws-kn-*` and `ws-truth-*` ids inside the pane, `#ws-head-agent`
+`#ws-truth-page`, `#ws-tab-knowledge`, `#ws-tab-skills`, `#ws-reads-switch`, `#ws-skills`, `#ws-sk-page` and the `ws-kn-*`, `ws-sk-*` and `ws-truth-*` ids inside the pane, `#ws-releases`, `#ws-rel-detail`, `ws-rel-row-<version>`, `#ws-new`, `#ws-new-empty`, `#ws-head-agent`
 (who is listening), `#ws-move` (move the thread), `#ws-agent-open`,
 `#ws-agent-panel` and the `#ws-agent-*`, `#ws-route-*` and `#ws-req-*`
 ids inside it, and `ws-handover-<message id>` (a handover); every message row (a message, a card, a handover, a quiet line, a truth line) carries `data-msg-id="<message id>"`. The bell draws

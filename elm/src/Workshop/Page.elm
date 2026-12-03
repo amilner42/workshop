@@ -248,6 +248,10 @@ type alias Model =
     -- server shows (the list's `skills`), the pane while a skills address
     -- is open, and one opened before the list said
     , skillsCount : Int
+
+    -- The release picked in the Releases list (its version); none: the
+    -- newest is shown on a wide screen, the list on a phone
+    , releasePick : Maybe String
     , skills : Maybe Skills.Model
     , skillsWaits : Maybe (Maybe String)
     , pinnedTruths : List T.Truth
@@ -512,7 +516,8 @@ initPlain config at =
             { config = config
             , selected = selected
             , showArchived = False
-            , releasesOpen = at == Route.Releases
+            , releasesOpen = isReleases at
+            , releasePick = pickOf at
             , agentPanel = Nothing
             , moving = False
             , releases = Nothing
@@ -623,6 +628,31 @@ open at model =
     ( withSkills, Cmd.batch [ cmd, panelCmd, knowledgeCmd, skillsCmd ] )
 
 
+isReleases : Route.Route -> Bool
+isReleases at =
+    case at of
+        Route.Releases ->
+            True
+
+        Route.Release _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| The release an address picks (`<base>/releases?v=<version>`).
+-}
+pickOf : Route.Route -> Maybe String
+pickOf at =
+    case at of
+        Route.Release v ->
+            Just v
+
+        _ ->
+            Nothing
+
+
 openPlain : Route.Route -> Model -> ( Model, Cmd Msg )
 openPlain at model =
     let
@@ -630,15 +660,15 @@ openPlain at model =
             selectedOf at
 
         releasesOpen =
-            at == Route.Releases
+            isReleases at
     in
     if selected == model.selected && releasesOpen == model.releasesOpen then
-        ( model, Cmd.none )
+        ( { model | releasePick = pickOf at }, Cmd.none )
 
     else if selected == model.selected then
         -- Between the two tabs: to Releases leaves a new thread unsent; to
         -- the Inbox keeps one the plus just opened (`NewThread`).
-        ( { model | releasesOpen = releasesOpen, composing = model.composing && not releasesOpen }, Cmd.none )
+        ( { model | releasesOpen = releasesOpen, releasePick = pickOf at, composing = model.composing && not releasesOpen }, Cmd.none )
 
     else
         let
@@ -646,6 +676,7 @@ openPlain at model =
                 { model
                     | selected = selected
                     , releasesOpen = releasesOpen
+                    , releasePick = pickOf at
                     , composing = model.composing && selected == Nothing && not releasesOpen
                     , current = Nothing
                     , threadLoad =
@@ -774,6 +805,21 @@ onKnowledge model =
     model.knowledge /= Nothing && model.selected == Nothing && not model.composing
 
 
+{-| On a phone the detail (an item picked) replaces the list: a thread
+open or being started, a release picked, a truth's or a skill's page,
+"My agent".
+-}
+detailOpen : Model -> Bool
+detailOpen model =
+    model.selected
+        /= Nothing
+        || model.composing
+        || onAgent model
+        || (onReleases model && model.releasePick /= Nothing)
+        || (onKnowledge model && (model.knowledge |> Maybe.andThen .truth) /= Nothing)
+        || (onSkills model && (model.skills |> Maybe.andThen .shown) /= Nothing)
+
+
 {-| The skills pane fills the pane while its address is open.
 -}
 onSkills : Model -> Bool
@@ -850,6 +896,8 @@ type Msg
     | Unarchive
     | Unarchived (Result Api.Error Thread)
     | GotReleases (Result Api.Error R.Page)
+    | PickRelease String
+    | ReleaseBack
     | AgentPanelMsg AgentPanel.Msg
     | Move String
     | Moved (Result Api.Error { message : Message, thread : Thread })
@@ -1598,6 +1646,12 @@ updatePage msg model =
 
         Marked _ ->
             ( model, Cmd.none, NoOut )
+
+        PickRelease version ->
+            ( { model | releasePick = Just version }, Cmd.none, NoOut )
+
+        ReleaseBack ->
+            ( { model | releasePick = Nothing }, Cmd.none, NoOut )
 
         GotReleases (Ok page) ->
             -- The newest page, again or for the first time: older pages
@@ -3258,13 +3312,17 @@ view model =
     Html.div
         [ class "ws"
         , classList
-            [ ( "is-open", model.selected /= Nothing || model.composing )
-            , ( "is-releases", onReleases model || onAgent model || onKnowledge model || onSkills model )
+            [ ( "is-open", detailOpen model )
             , ( "is-agent", onAgent model )
             ]
         , id "workshop"
         ]
-        [ listView model
+        [ sectionBar model
+        , if onAgent model then
+            Html.text ""
+
+          else
+            listView model
         , paneView model
         , whoView model
         , viewerView model
@@ -3402,7 +3460,7 @@ tabsView model =
                         "false"
                     )
                  , A.tabindex
-                    (if selected then
+                    (if selected || (key == "inbox" && onAgent model) then
                         0
 
                      else
@@ -3440,16 +3498,15 @@ tabsView model =
                 (Html.span [ class "ws-tab-label" ] [ Html.text label ] :: extra)
     in
     Html.div [ class "ws-tabs", A.attribute "role" "tablist", A.attribute "aria-label" "Workshop" ]
-        ([ tab "inbox" (pathTo model Route.Inbox) (not releases && not knowledge) "Inbox" []
+        ([ tab "inbox" (pathTo model Route.Inbox) (not releases && not knowledge && not (onAgent model)) "Inbox" []
          , tab "releases"
             (pathTo model Route.Releases)
             releases
             "Releases"
-            -- The live version rides in the tab while there are two tabs;
-            -- with the Knowledge tab there is no room for it on one line at
-            -- 320 or in the 340px column, so it is on the Releases pane only.
-            (case ( version, thirdTab model ) of
-                ( Just v, Nothing ) ->
+            -- The live version rides in the tab: the section bar, which
+            -- holds only the sections and the gear, has room for it at 320.
+            (case ( version, () ) of
+                ( Just v, _ ) ->
                     [ Html.span [ class "ws-ver", id "ws-ver", A.attribute "aria-label" ("live version " ++ v) ] [ Html.text v ] ]
 
                 _ ->
@@ -3500,7 +3557,7 @@ activity, dimmed and tagged.
 -}
 archivedSwitch : Model -> Html Msg
 archivedSwitch model =
-    Html.div [ class "ws-list-bar" ]
+    Html.div [ class "ws-archived-wrap" ]
         [ Html.button
             [ A.type_ "button"
             , class "ws-switch"
@@ -3521,41 +3578,80 @@ archivedSwitch model =
         ]
 
 
+{-| The section bar: where you are (Inbox, Releases, the third tab) over
+both columns, the gear at its end.
+-}
+sectionBar : Model -> Html Msg
+sectionBar model =
+    Html.nav [ class "ws-sections", A.attribute "aria-label" "Workshop" ]
+        [ Html.h1 [ class "ws-sr-only" ] [ Html.text "Workshop" ]
+        , tabsView model
+        , Html.a
+            [ A.href (pathTo model Route.MyAgent)
+            , class "ws-icon-btn ws-agent-open"
+            , classList [ ( "is-on", onAgent model ) ]
+            , id "ws-agent-open"
+            , A.attribute "data-tip" "My agent"
+            , A.attribute "aria-label" "My agent"
+            ]
+            [ Icon.icon "cog-6-tooth" Icon.S20 ]
+        ]
+
+
+{-| The list column: the list of the section you are in, under its own
+head (the Inbox's switch and New thread; what is live; the Truths |
+Skills switch).
+-}
 listView : Model -> Html Msg
 listView model =
-    Html.aside [ class "ws-list", A.attribute "aria-label" "Workshop" ]
-        [ Html.header [ class "ws-list-head" ]
-            [ Html.h1 [ class "ws-sr-only" ] [ Html.text "Workshop" ]
-            , tabsView model
-            , Html.span [ class "ws-list-tools" ]
-                [ Html.a
-                    [ A.href (pathTo model Route.MyAgent)
-                    , class "ws-icon-btn ws-agent-open"
-                    , classList [ ( "is-on", onAgent model ) ]
-                    , id "ws-agent-open"
-                    , A.attribute "data-tip" "My agent"
-                    , A.attribute "aria-label" "My agent"
+    Html.aside [ class "ws-list", A.attribute "aria-label" "List" ]
+        (if onReleases model then
+            R.columnView (releasesConfig model)
+
+         else
+            case ( onKnowledge model, model.knowledge, ( onSkills model, model.skills ) ) of
+                ( True, Just k, _ ) ->
+                    readsHead model False :: (Knowledge.columnView (knowledgeContext model) k |> List.map (Html.map KnowledgeMsg))
+
+                ( _, _, ( True, Just sk ) ) ->
+                    readsHead model True :: (Skills.columnView model.config sk |> List.map (Html.map SkillsMsg))
+
+                _ ->
+                    [ Html.div [ class "ws-col-head ws-list-bar" ]
+                        [ archivedSwitch model
+                        , Html.button
+                            [ A.type_ "button", class "ws-btn-primary ws-new", id "ws-new", A.attribute "aria-label" "New thread", E.onClick NewThread ]
+                            [ Icon.icon "plus" Icon.S16, Html.span [ class "ws-new-label" ] [ Html.text "New thread" ] ]
+                        ]
+                    , Html.div
+                        [ class "ws-inbox"
+                        , id "ws-inbox"
+                        , A.attribute "role" "tabpanel"
+                        , A.attribute "aria-labelledby" "ws-tab-inbox"
+                        ]
+                        [ inboxBody model ]
                     ]
-                    [ Icon.icon "cog-6-tooth" Icon.S20 ]
-                , Html.button
-                    [ A.type_ "button", class "ws-icon-btn ws-new", id "ws-new", A.attribute "data-tip" "New thread", A.attribute "aria-label" "New thread", E.onClick NewThread ]
-                    [ Icon.icon "plus" Icon.S20 ]
-                ]
-            ]
-        , if onReleases model || onAgent model || onKnowledge model || onSkills model then
-            -- The releases (or "My agent") fill the pane; this column keeps
-            -- only its tabs.
-            Html.div [ class "ws-list-rest" ] []
+        )
+
+
+{-| The head of the Knowledge column: the Truths | Skills switch while
+both are there, else the one there is, named.
+-}
+readsHead : Model -> Bool -> Html Msg
+readsHead model skills =
+    Html.div [ class "ws-col-head ws-reads-head" ]
+        [ if model.truthsOn && model.skillsCount > 0 then
+            readsSwitch model skills
 
           else
-            Html.div
-                [ class "ws-inbox"
-                , id "ws-inbox"
-                , A.attribute "role" "tabpanel"
-                , A.attribute "aria-labelledby" "ws-tab-inbox"
-                ]
-                [ archivedSwitch model
-                , inboxBody model
+            Html.span [ class "ws-col-title" ]
+                [ Html.text
+                    (if skills then
+                        "Skills"
+
+                     else
+                        "Truths"
+                    )
                 ]
         ]
 
@@ -4077,14 +4173,10 @@ so nothing moves. With truths off the tab is Skills alone: no switch.
 -}
 readsSwitch : Model -> Bool -> Html Msg
 readsSwitch model skills =
-    if model.truthsOn && model.skillsCount > 0 then
-        Html.nav [ class "ws-reads-switch", id "ws-reads-switch", A.attribute "aria-label" "What the agents read" ]
-            [ switchLink "ws-reads-truths" (pathTo model Route.Knowledge) (not skills) "Truths"
-            , switchLink "ws-reads-skills" (pathTo model Route.Skills) skills "Skills"
-            ]
-
-    else
-        Html.text ""
+    Html.nav [ class "ws-reads-switch", id "ws-reads-switch", A.attribute "aria-label" "What the agents read" ]
+        [ switchLink "ws-reads-truths" (pathTo model Route.Knowledge) (not skills) "Truths"
+        , switchLink "ws-reads-skills" (pathTo model Route.Skills) skills "Skills"
+        ]
 
 
 switchLink : String -> String -> Bool -> String -> Html Msg
@@ -4117,29 +4209,24 @@ paneView model =
                         AgentPanel.view { now = model.now } panel |> List.map (Html.map AgentPanelMsg)
 
                     ( Nothing, Just k, _ ) ->
-                        readsSwitch model False :: (Knowledge.view (knowledgeContext model) k |> List.map (Html.map KnowledgeMsg))
+                        Knowledge.detailView (knowledgeContext model) k |> List.map (Html.map KnowledgeMsg)
 
                     ( Nothing, Nothing, Just sk ) ->
-                        readsSwitch model True :: (Skills.view model.config [] sk |> List.map (Html.map SkillsMsg))
+                        Skills.detailView model.config sk |> List.map (Html.map SkillsMsg)
 
                     ( Nothing, Nothing, Nothing ) ->
-                        [ Html.div [ class "ws-pane-empty" ]
-                            [ Html.p [] [ Html.text "Pick a thread, or start one." ] ]
+                        [ Html.div [ class "ws-pane-empty", id "ws-pane-empty" ]
+                            [ Html.div [ class "ws-empty-words" ]
+                                [ Html.p [ class "ws-empty-title" ] [ Html.text "Pick a thread, or start one." ]
+                                , Html.p [] [ Html.text "Threads are where you talk with the agent: ask for a change, answer its questions, approve what ships." ]
+                                , Html.button [ A.type_ "button", class "ws-btn-secondary", id "ws-new-empty", E.onClick NewThread ]
+                                    [ Icon.icon "plus" Icon.S16, Html.text "New thread" ]
+                                ]
+                            ]
                         ]
 
             ( True, _, _ ) ->
-                R.view
-                    { page = model.releases
-                    , older = model.releasesOlder
-                    , more = model.releasesMore
-                    , loadingOlder = model.releasesLoadingOlder
-                    , failed = model.releasesFailed
-                    , now = model.now
-                    , zone = model.zone
-                    , threadHref = \id -> pathTo model (Route.Thread id)
-                    , onOlder = OlderReleases
-                    , onRetry = RetryReleases
-                    }
+                R.detailView (releasesConfig model)
 
             _ ->
                 [ headView model
@@ -4147,6 +4234,26 @@ paneView model =
                 , footView model
                 ]
         )
+
+
+releasesConfig : Model -> R.ViewConfig Msg
+releasesConfig model =
+    { page = model.releases
+    , older = model.releasesOlder
+    , more = model.releasesMore
+    , loadingOlder = model.releasesLoadingOlder
+    , failed = model.releasesFailed
+    , now = model.now
+    , zone = model.zone
+    , threadHref = \id -> pathTo model (Route.Thread id)
+    , onOlder = OlderReleases
+    , onRetry = RetryReleases
+    , picked = model.releasePick
+    , onPick = PickRelease
+    , onBack = ReleaseBack
+    , href = \v -> pathTo model (Route.Release v)
+    , listHref = pathTo model Route.Releases
+    }
 
 
 dropped : List File -> Msg
@@ -5011,7 +5118,7 @@ cardView model m =
                             case ( state, card.deploy, card.liveIn ) of
                                 ( "approved", True, Just version ) ->
                                     -- A release of its commit is recorded: live.
-                                    [ Html.a [ class "ws-stamp is-live", A.href (pathTo model Route.Releases) ]
+                                    [ Html.a [ class "ws-stamp is-live", A.href (pathTo model (Route.Release version)) ]
                                         [ Icon.icon "rocket-launch" Icon.S20
                                         , words
                                             [ Html.span [ class "ws-stamp-live" ] [ Html.text ("Live in " ++ version) ]

@@ -14,6 +14,7 @@ import Test.Html.Event as Event
 import Test.Html.Query as Query
 import Test.Html.Selector exposing (attribute, class, classes, id, tag, text)
 import Time
+import Url
 import Workshop.Api as W
 import Workshop.Config as Config exposing (Config)
 import Workshop.Markdown as Md exposing (Block(..), Inline(..))
@@ -109,6 +110,9 @@ addresses =
                     , \_ -> Route.fromPath "/workshop" "/workshop/skills/the-loop" |> Expect.equal Nothing
                     , \_ -> Route.fromPath "/workshop" "/workshop/skills/workshop-<b>" |> Expect.equal Nothing
                     , \_ -> Route.toPath "/workshop" (Route.Skill "workshop-the-loop") |> Expect.equal "/workshop/skills/workshop-the-loop"
+                    , \_ -> Route.toPath "/workshop" (Route.Release "v58") |> Expect.equal "/workshop/releases?v=v58"
+                    , \_ -> Url.fromString "https://app.example.com/workshop/releases?v=v58" |> Maybe.andThen (Route.fromUrl "/workshop") |> Expect.equal (Just (Route.Release "v58"))
+                    , \_ -> Url.fromString "https://app.example.com/workshop/releases?v=<b>" |> Maybe.andThen (Route.fromUrl "/workshop") |> Expect.equal (Just Route.Releases)
                     ]
                     ()
         ]
@@ -127,7 +131,7 @@ tab =
                     , \_ -> start Route.Inbox False 0 |> html |> Query.findAll [ class "ws-tab" ] |> Query.count (Expect.equal 2)
                     ]
                     ()
-        , test "with the Skills tab the live version leaves the Releases tab, as with Knowledge" <|
+        , test "the live version rides in the Releases tab with the Skills tab too" <|
             \_ ->
                 let
                     live =
@@ -137,7 +141,7 @@ tab =
                         start Route.Inbox False skills |> step (GotReleases (Ok { live = live, releases = [], more = Nothing })) |> html
                 in
                 Expect.all
-                    [ \_ -> withVersion 3 |> Query.findAll [ id "ws-ver" ] |> Query.count (Expect.equal 0)
+                    [ \_ -> withVersion 3 |> Query.find [ id "ws-ver" ] |> Query.has [ text "v553" ]
                     , \_ -> withVersion 0 |> Query.find [ id "ws-ver" ] |> Query.has [ text "v553" ]
                     ]
                     ()
@@ -199,7 +203,7 @@ pane =
                 Expect.all
                     [ \m -> m |> html |> Query.find [ id "ws-sk-card" ] |> Query.has [ text "workshop-shipping", text "Use when you are the deployer." ]
                     , \m -> m |> html |> Query.find [ id "ws-sk-version" ] |> Query.has [ text "The library's text, version 0.7.0. The agents load this app's own copy; this app's own instructions win where they differ." ]
-                    , \m -> m |> html |> Query.find [ id "ws-sk-body" ] |> Query.has [ tag "h3", text "Shipping", tag "code", text "bin/workshop approved", tag "ul" ]
+                    , \m -> m |> html |> Query.find [ id "ws-sk-body" ] |> Query.has [ tag "h2", text "Shipping", tag "code", text "bin/workshop approved", tag "ul" ]
                     , \m -> m |> html |> Query.findAll [ id "ws-sk-sources" ] |> Query.count (Expect.equal 0)
                     , \m -> m |> html |> Query.find [ id "ws-sk-sources-toggle" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-expanded" "false"), text "Sources and licences" ]
                     , \m -> m |> step (SkillsMsg Skills.ToggleSources) |> html |> Query.find [ id "ws-sk-sources" ] |> Query.has [ text "VENDOR.md", text "Original to this library." ]

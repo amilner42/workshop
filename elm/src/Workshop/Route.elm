@@ -17,6 +17,7 @@ type Route
     = Inbox
     | Thread Int
     | Releases
+    | Release String
     | MyAgent
     | Knowledge
     | Truth Int
@@ -29,7 +30,39 @@ are not read.
 -}
 fromUrl : String -> Url -> Maybe Route
 fromUrl base url =
-    fromPath base url.path
+    case fromPath base url.path of
+        Just Releases ->
+            -- One release picked: `<base>/releases?v=<version>` (the same
+            -- page address, so a host serves nothing new).
+            case url.query |> Maybe.andThen versionOf of
+                Just v ->
+                    Just (Release v)
+
+                Nothing ->
+                    Just Releases
+
+        other ->
+            other
+
+
+versionOf : String -> Maybe String
+versionOf query =
+    query
+        |> String.split "&"
+        |> List.filterMap
+            (\pair ->
+                case String.split "=" pair of
+                    [ "v", v ] ->
+                        if String.startsWith "v" v && String.length v <= 12 && String.length v > 1 && String.all Char.isDigit (String.dropLeft 1 v) then
+                            Just v
+
+                        else
+                            Nothing
+
+                    _ ->
+                        Nothing
+            )
+        |> List.head
 
 
 fromPath : String -> String -> Maybe Route
@@ -136,6 +169,9 @@ toPath base route =
 
         Releases ->
             root ++ "/releases"
+
+        Release v ->
+            root ++ "/releases?v=" ++ v
 
         MyAgent ->
             root ++ "/agent"

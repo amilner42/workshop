@@ -253,6 +253,7 @@ suite =
         , review
         , msgIds
         , layout
+        , hierarchy
         ]
 
 
@@ -1442,7 +1443,7 @@ liveV553 =
 layout : Test
 layout =
     describe "the list head, the switch's first load, what is drawn"
-        [ test "with the Knowledge tab the live version is not in the Releases tab (no room); with two tabs it is" <|
+        [ test "the live version rides in the Releases tab in the section bar, with three tabs or two" <|
             \_ ->
                 let
                     headOf on =
@@ -1451,7 +1452,7 @@ layout =
                             |> html
                 in
                 Expect.all
-                    [ \_ -> headOf True |> Query.findAll [ id "ws-ver" ] |> Query.count (Expect.equal 0)
+                    [ \_ -> headOf True |> Query.find [ id "ws-tab-releases" ] |> Query.find [ id "ws-ver" ] |> Query.has [ text "v553" ]
                     , \_ -> headOf True |> Query.has [ id "ws-tab-knowledge" ]
                     , \_ -> headOf False |> Query.find [ id "ws-tab-releases" ] |> Query.find [ id "ws-ver" ] |> Query.has [ text "v553" ]
                     ]
@@ -1512,5 +1513,112 @@ layout =
                         [ Query.has [ text "Recipe privacy" ]
                         , Query.has [ text "Short-phone layout" ]
                         , Query.hasNot [ text "Recipe\u{202E} privacyㅤ" ]
+                        ]
+        ]
+
+
+
+-- THE LAYOUT'S STRUCTURE (0.8.0)
+
+
+releaseOf : Int -> String -> R.Release
+releaseOf n body =
+    { id = n, version = "v" ++ String.fromInt n, sha = String.repeat 20 "a1", body = body, threads = [], shippedAt = now - n, live = n == 553 }
+
+
+withReleases : Page.Model -> Page.Model
+withReleases model =
+    model |> step (GotReleases (Ok { live = liveV553, releases = [ releaseOf 553 "Point numbers.\nMore words.", releaseOf 552 "Pictures." ], more = Nothing }))
+
+
+opens : Page.Model -> Expect.Expectation
+opens model =
+    Page.view model |> Query.fromHtml |> Query.has [ id "workshop", class "is-open" ]
+
+
+staysOnList : Page.Model -> Expect.Expectation
+staysOnList model =
+    Page.view model |> Query.fromHtml |> Query.hasNot [ class "is-open" ]
+
+
+hierarchy : Test
+hierarchy =
+    describe "the section bar, a list column, the item picked"
+        [ test "the section bar holds the sections and the gear; the list column holds no tab" <|
+            \_ ->
+                start Route.Inbox "owner" ann.id True
+                    |> html
+                    |> Expect.all
+                        [ Query.find [ class "ws-sections" ] >> Query.has [ id "ws-tab-inbox", id "ws-tab-releases", id "ws-tab-knowledge", id "ws-agent-open" ]
+                        , Query.find [ class "ws-list" ] >> Query.findAll [ class "ws-tab" ] >> Query.count (Expect.equal 0)
+                        ]
+        , test "Inbox: the threads and New thread on the left; on the right what to do, with New thread too" <|
+            \_ ->
+                start Route.Inbox "owner" ann.id True
+                    |> html
+                    |> Expect.all
+                        [ Query.find [ class "ws-list" ] >> Query.has [ id "ws-inbox", id "ws-new", id "ws-archived" ]
+                        , Query.find [ class "ws-list" ] >> Query.find [ id "ws-new" ] >> Query.has [ class "ws-btn-primary", text "New thread" ]
+                        , Query.find [ class "ws-pane" ] >> Query.has [ id "ws-pane-empty", id "ws-new-empty", text "Pick a thread, or start one." ]
+                        ]
+        , test "Releases: the versions on the left, the newest in full on the right until another is picked" <|
+            \_ ->
+                let
+                    on =
+                        start Route.Releases "owner" ann.id True |> withReleases
+                in
+                Expect.all
+                    [ \m -> m |> html |> Query.find [ class "ws-list" ] |> Query.findAll [ class "ws-rel-row" ] |> Query.count (Expect.equal 2)
+                    , \m -> m |> html |> Query.find [ id "ws-rel-row-v553" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-current" "true"), text "Point numbers." ]
+                    , \m -> m |> html |> Query.find [ class "ws-pane" ] |> Query.find [ id "ws-rel-detail" ] |> Query.has [ text "Point numbers.\nMore words." ]
+                    , \m -> m |> step (PickRelease "v552") |> html |> Query.find [ id "ws-rel-detail" ] |> Query.has [ text "Pictures." ]
+                    , \_ -> start (Route.Release "v552") "owner" ann.id True |> withReleases |> html |> Query.find [ id "ws-rel-detail" ] |> Query.has [ text "Pictures." ]
+                    , \_ -> start (Route.Release "v552") "owner" ann.id True |> withReleases |> opens
+                    , \_ -> start Route.Releases "owner" ann.id True |> withReleases |> (\m -> Page.open (Route.Release "v552") m |> Tuple.first) |> html |> Query.find [ id "ws-rel-detail" ] |> Query.has [ text "Pictures." ]
+                    , \m -> m |> step (PickRelease "v552") |> html |> Query.find [ id "ws-rel-row-v552" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-current" "true") ]
+                    , \m -> m |> html |> Query.find [ id "ws-rel-row-v552" ] |> Query.has [ attribute (Html.Attributes.href "/workshop/releases?v=v552") ]
+                    ]
+                    on
+        , test "Knowledge: the switch and the truths on the left; on the right the truth its address names, or what truths are" <|
+            \_ ->
+                Expect.all
+                    [ \_ -> knowledgeOf "owner" ann.id |> html |> Query.find [ class "ws-list" ] |> Query.has [ id "ws-knowledge", id "ws-kn-q" ]
+                    , \_ -> knowledgeOf "owner" ann.id |> html |> Query.find [ class "ws-pane" ] |> Query.has [ id "ws-kn-pick" ]
+                    , \_ ->
+                        knowledgeOf "owner" ann.id
+                            |> (\m -> Page.open (Route.Truth 42) m |> Tuple.first)
+                            |> step (KnowledgeMsg (Knowledge.GotStory 42 (Ok (storyOf (withMay "owner" ann.id (truth 42 "Short phones keep the main layout."))))))
+                            |> html
+                            |> Expect.all
+                                [ Query.find [ class "ws-pane" ] >> Query.has [ id "ws-truth-page" ]
+                                , Query.find [ class "ws-list" ] >> Query.find [ id "ws-kn-row-42" ] >> Query.has [ class "is-selected" ]
+                                ]
+                    ]
+                    ()
+        , test "On a phone one at a time: the list until an item is picked, then the item (is-open), and back" <|
+            \_ ->
+                let
+                    releases =
+                        start Route.Releases "owner" ann.id True |> withReleases
+                in
+                Expect.all
+                    [ \_ -> start Route.Inbox "owner" ann.id True |> staysOnList
+                    , \_ -> opened "owner" ann.id (thread 7 "Recipe privacy") [] Nothing |> opens
+                    , \_ -> releases |> staysOnList
+                    , \_ -> releases |> step (PickRelease "v552") |> opens
+                    , \_ -> releases |> step (PickRelease "v552") |> step ReleaseBack |> staysOnList
+                    , \_ -> knowledgeOf "owner" ann.id |> staysOnList
+                    , \_ -> paged "owner" ann.id (truth 42 "A line.") |> opens
+                    , \_ -> start Route.MyAgent "owner" ann.id True |> opens
+                    , \_ -> start Route.MyAgent "owner" ann.id True |> html |> Query.findAll [ class "ws-list" ] |> Query.count (Expect.equal 0)
+                    ]
+                    ()
+        , test "My agent: the gear is on, no section is" <|
+            \_ ->
+                start Route.MyAgent "owner" ann.id True
+                    |> html
+                    |> Expect.all
+                        [ Query.find [ id "ws-agent-open" ] >> Query.has [ class "is-on" ]
+                        , Query.findAll [ class "ws-tab is-on" ] >> Query.count (Expect.equal 0)
                         ]
         ]

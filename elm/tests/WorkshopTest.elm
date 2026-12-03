@@ -636,13 +636,13 @@ suite =
                             , Query.hasNot [ text "Live in" ]
                             , Query.hasNot [ text "Shipped" ]
                             ]
-            , test "a deploy's card whose release is recorded is live in that version, a link to the releases" <|
+            , test "a deploy's card whose release is recorded is live in that version, a link to that release" <|
                 \_ ->
                     Page.view (opened "owner" [ deployCard (Just "v553") ])
                         |> Query.fromHtml
                         |> Query.find [ id "ws-card-9" ]
                         |> Expect.all
-                            [ Query.find [ class "ws-stamp" ] >> Query.has [ class "is-live", text "Live in v553", text " · approved by Sam", attribute (Html.Attributes.href "/workshop/releases") ]
+                            [ Query.find [ class "ws-stamp" ] >> Query.has [ class "is-live", text "Live in v553", text " · approved by Sam", attribute (Html.Attributes.href "/workshop/releases?v=v553") ]
                             , Query.hasNot [ text "Shipping" ]
                             ]
             , test "a held deploy card is held: never shipping" <|
@@ -1091,7 +1091,7 @@ suite =
                         , \h -> h |> Query.has [ id "ws-new" ]
                         ]
                         html
-            , test "Releases selected: the releases fill the pane, the list is gone, the plus stays" <|
+            , test "Releases selected: the releases are the list column, the Inbox's list and its New thread are gone, the gear stays" <|
                 \_ ->
                     let
                         html =
@@ -1102,8 +1102,10 @@ suite =
                         , \h -> h |> Query.find [ id "ws-tab-inbox" ] |> Query.has [ selected False ]
                         , \h -> h |> Query.hasNot [ id "ws-inbox" ]
                         , \h -> h |> Query.has [ id "ws-releases" ]
-                        , \h -> h |> Query.has [ id "ws-new" ]
-                        , \h -> h |> Query.has [ class "is-releases" ]
+                        , \h -> h |> Query.hasNot [ id "ws-new" ]
+                        , \h -> h |> Query.has [ id "ws-agent-open" ]
+                        , \h -> h |> Query.find [ class "ws-list" ] |> Query.has [ id "ws-releases" ]
+                        , \h -> h |> Query.find [ class "ws-pane" ] |> Query.has [ id "ws-rel-detail-empty" ]
                         ]
                         html
             , test "Releases, then Inbox: the fresh landing again" <|
@@ -1246,13 +1248,20 @@ suite =
                     in
                     Expect.all
                         [ \h -> h |> Query.findAll [ class "ws-rel-entry" ] |> Query.count (Expect.equal 2)
-                        , \h -> h |> Query.findAll [ class "ws-rel-live-chip" ] |> Query.count (Expect.equal 1)
-                        , \h -> h |> Query.find [ class "is-live" ] |> Query.has [ text "v553" ]
-                        , \h -> h |> Query.find [ class "is-live" ] |> Query.has [ text "Point <b>numbers</b>." ]
-                        , \h -> h |> Query.find [ class "is-live" ] |> Query.has [ text "a1b2c3d" ]
+                        , \h -> h |> Query.find [ id "ws-rel-row-v553" ] |> Query.has [ text "v553", text "LIVE", text "Point <b>numbers</b>." ]
+                        , \h -> h |> Query.find [ id "ws-rel-row-v552" ] |> Query.findAll [ class "ws-rel-live-chip" ] |> Query.count (Expect.equal 0)
+
+                        -- The newest is shown in full beside the list.
+                        , \h -> h |> Query.find [ id "ws-rel-detail" ] |> Query.has [ text "LIVE", text "Point <b>numbers</b>.", text sha553 ]
                         , \h -> h |> Query.findAll [ tag "b" ] |> Query.count (Expect.equal 0)
-                        , \h ->
-                            h
+                        , \_ ->
+                            -- Another release picked: it is shown in full, its threads links.
+                            releasesOpen (live (Just sha553) True)
+                                [ release 553 "Point <b>numbers</b>.", release 552 "Pictures." ]
+                                |> step (PickRelease "v552")
+                                |> Page.view
+                                |> Query.fromHtml
+                                |> Query.find [ id "ws-rel-detail" ]
                                 |> Query.find [ class "ws-rel-thread" ]
                                 |> Expect.all
                                     [ Query.has [ text "The level sheet" ]

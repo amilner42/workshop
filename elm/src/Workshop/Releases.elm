@@ -4,13 +4,15 @@ module Workshop.Releases exposing
     , Release
     , ReleaseThread
     , ViewConfig
+    , columnView
+    , detailView
     , exact
     , fetch
     , liveLine
     , note
     , pageDecoder
     , relative
-    , view
+    , shownVersion
     )
 
 {-| The Workshop's releases (`GET <apiBase>/releases`, the page's
@@ -148,6 +150,14 @@ type alias ViewConfig msg =
     , threadHref : Int -> String
     , onOlder : msg
     , onRetry : msg
+
+    -- The release picked (its version), else the newest is shown; how a
+    -- row picks one, and the back arrow on a phone
+    , picked : Maybe String
+    , onPick : String -> msg
+    , onBack : msg
+    , href : String -> String
+    , listHref : String
     }
 
 
@@ -196,62 +206,84 @@ note live =
             Nothing
 
 
-view : ViewConfig msg -> List (Html msg)
-view config =
+{-| Every entry the page has, newest first.
+-}
+entriesOf : ViewConfig msg -> List Release
+entriesOf config =
+    (config.page |> Maybe.map .releases |> Maybe.withDefault []) ++ config.older
+
+
+{-| The version the detail shows: the one picked, else the newest.
+-}
+shownVersion : ViewConfig msg -> Maybe String
+shownVersion config =
+    let
+        entries =
+            entriesOf config
+    in
+    case config.picked |> Maybe.andThen (\v -> List.filter (\r -> r.version == v) entries |> List.head) of
+        Just r ->
+            Just r.version
+
+        Nothing ->
+            List.head entries |> Maybe.map .version
+
+
+{-| The list column: what is live in its head, then a row a release
+(its version, LIVE, when, its first line), the shown one selected, and
+Older.
+-}
+columnView : ViewConfig msg -> List (Html msg)
+columnView config =
     let
         live =
             Maybe.map .live config.page
 
         entries =
-            (config.page |> Maybe.map .releases |> Maybe.withDefault []) ++ config.older
+            entriesOf config
+
+        shown =
+            shownVersion config
     in
-    -- No back arrow: the Inbox tab, over this pane on every width, is the
-    -- way back.
-    [ Html.header [ class "ws-head ws-rel-head" ]
-        [ Html.div [ class "ws-head-main" ]
-            [ Html.h2 [ class "ws-head-title ws-rel-title" ] [ Html.text "Releases" ]
-            , Html.div [ class "ws-head-status" ]
-                [ Html.span [ class "ws-head-quiet ws-rel-live", id "ws-rel-live" ]
-                    [ Html.text (live |> Maybe.map (liveLine config.zone config.now) |> Maybe.withDefault "") ]
-                ]
-            ]
-        , Html.span [ class "ws-icon-btn is-blank" ] []
+    [ Html.div [ class "ws-col-head ws-rel-colhead" ]
+        [ Html.span [ class "ws-col-meta ws-rel-live", id "ws-rel-live" ]
+            [ Html.text (live |> Maybe.map (liveLine config.zone config.now) |> Maybe.withDefault "") ]
         ]
-    , Html.div [ class "ws-log ws-rel-log", id "ws-releases" ]
-        [ Html.div [ class "ws-rel-list" ]
-            ((case live |> Maybe.andThen note of
-                Just words ->
-                    [ Html.p [ class "ws-rel-note", id "ws-rel-note" ] [ Html.text words ] ]
+    , Html.div [ class "ws-col-body ws-rel-log", id "ws-releases" ]
+        ((case live |> Maybe.andThen note of
+            Just words ->
+                [ Html.p [ class "ws-rel-note", id "ws-rel-note" ] [ Html.text words ] ]
 
-                Nothing ->
-                    []
-             )
-                ++ (case ( config.page, entries ) of
-                        ( Nothing, _ ) ->
-                            if config.failed then
-                                -- A 404 included: mid-roll, an older machine
-                                -- has no releases yet. Never the unknown page.
-                                [ Html.div [ class "ws-empty ws-list-empty", id "ws-rel-failed" ]
-                                    [ Html.p [] [ Html.text "Couldn't load the releases." ]
-                                    , Html.button [ A.type_ "button", class "ws-older", id "ws-rel-retry", E.onClick config.onRetry ]
-                                        [ Html.text "Retry" ]
-                                    ]
+            Nothing ->
+                []
+         )
+            ++ (case ( config.page, entries ) of
+                    ( Nothing, _ ) ->
+                        if config.failed then
+                            -- A 404 included: mid-roll, an older machine
+                            -- has no releases yet. Never the unknown page.
+                            [ Html.div [ class "ws-empty ws-list-empty", id "ws-rel-failed" ]
+                                [ Html.p [] [ Html.text "Couldn't load the releases." ]
+                                , Html.button [ A.type_ "button", class "ws-older", id "ws-rel-retry", E.onClick config.onRetry ]
+                                    [ Html.text "Retry" ]
                                 ]
-
-                            else
-                                List.repeat 3 (Html.div [ class "ws-skel ws-rel-skel" ] [])
-
-                        ( Just _, [] ) ->
-                            [ Html.p [ class "ws-empty ws-rel-empty", id "ws-rel-empty" ] [ Html.text "No releases written up yet." ] ]
-
-                        ( Just _, _ ) ->
-                            [ Keyed.node "ol"
-                                [ class "ws-rel-entries" ]
-                                (List.map (\r -> ( String.fromInt r.id, entry config r )) entries)
                             ]
-                   )
-                ++ (case config.more of
-                        Just _ ->
+
+                        else
+                            List.repeat 4 (Html.div [ class "ws-skel ws-rel-skel" ] [])
+
+                    ( Just _, [] ) ->
+                        [ Html.p [ class "ws-empty ws-rel-empty", id "ws-rel-empty" ] [ Html.text "No releases written up yet." ] ]
+
+                    ( Just _, _ ) ->
+                        [ Keyed.node "ol"
+                            [ class "ws-rel-entries" ]
+                            (List.map (\r -> ( String.fromInt r.id, row config (shown == Just r.version) r )) entries)
+                        ]
+               )
+            ++ (case config.more of
+                    Just _ ->
+                        [ Html.div [ class "ws-list-more" ]
                             [ Html.button
                                 [ A.type_ "button"
                                 , class "ws-older"
@@ -261,46 +293,118 @@ view config =
                                 ]
                                 [ Html.text "Older" ]
                             ]
+                        ]
 
-                        Nothing ->
-                            []
-                   )
-            )
-        ]
+                    Nothing ->
+                        []
+               )
+        )
     ]
 
 
-entry : ViewConfig msg -> Release -> Html msg
-entry config release =
-    Html.li [ class "ws-rel-entry", classList [ ( "is-live", release.live ) ], A.attribute "data-version" release.version ]
-        [ Html.div [ class "ws-rel-top" ]
-            [ Html.strong [ class "ws-rel-version" ] [ Html.text release.version ]
-            , if release.live then
-                Html.span [ class "ws-rel-live-chip" ] [ Html.text "LIVE" ]
+row : ViewConfig msg -> Bool -> Release -> Html msg
+row config selected release =
+    Html.li [ class "ws-rel-entry", classList [ ( "is-live", release.live ), ( "is-selected", selected ) ], A.attribute "data-version" release.version ]
+        [ Html.a
+            [ A.href (config.href release.version)
+            , class "ws-rel-row"
+            , id ("ws-rel-row-" ++ release.version)
+            , A.attribute "aria-current"
+                (if selected then
+                    "true"
 
-              else
-                Html.text ""
-            , Html.span
-                [ class "ws-rel-time", A.attribute "data-tip" (exact config.zone release.shippedAt) ]
-                [ Html.text (relative config.zone config.now release.shippedAt) ]
-            , Html.code [ class "ws-rel-sha", A.attribute "data-tip" release.sha ] [ Html.text (short release.sha) ]
-            ]
-        , Html.p [ class "ws-rel-body" ] (Text.view release.body)
-        , if List.isEmpty release.threads then
-            Html.text ""
-
-          else
-            Html.div [ class "ws-rel-threads" ]
-                (List.map
-                    (\t ->
-                        Html.a [ A.href (config.threadHref t.id), class "ws-rel-thread" ]
-                            [ Icon.icon "chat-bubble-left-right" Icon.S16
-                            , Html.span [ class "ws-rel-thread-title" ] [ Html.text t.title ]
-                            ]
-                    )
-                    release.threads
+                 else
+                    "false"
                 )
+            ]
+            [ Html.span [ class "ws-rel-top" ]
+                [ Html.strong [ class "ws-rel-version" ] [ Html.text release.version ]
+                , if release.live then
+                    Html.span [ class "ws-rel-live-chip" ] [ Html.text "LIVE" ]
+
+                  else
+                    Html.text ""
+                , Html.span [ class "ws-rel-time", A.attribute "data-tip" (exact config.zone release.shippedAt) ]
+                    [ Html.text (relative config.zone config.now release.shippedAt) ]
+                ]
+            , Html.span [ class "ws-rel-summary" ] [ Html.text (firstLine release.body) ]
+            ]
         ]
+
+
+firstLine : String -> String
+firstLine body =
+    String.lines body |> List.map String.trim |> List.filter ((/=) "") |> List.head |> Maybe.withDefault ""
+
+
+{-| The detail: the shown release in full (its version, LIVE, when, its
+commit, its words, the threads that asked), on the reading measure; a
+back arrow to the list on a phone.
+-}
+detailView : ViewConfig msg -> List (Html msg)
+detailView config =
+    let
+        shown =
+            shownVersion config
+
+        release =
+            entriesOf config |> List.filter (\r -> Just r.version == shown) |> List.head
+    in
+    case release of
+        Nothing ->
+            [ Html.div [ class "ws-pane-empty", id "ws-rel-detail-empty" ]
+                [ Html.p [] [ Html.text "Each release is written up here as it ships: what changed, and which threads asked for it." ] ]
+            ]
+
+        Just r ->
+            [ Html.header [ class "ws-head ws-detail-head" ]
+                [ Html.a [ A.href config.listHref, class "ws-icon-btn ws-back", id "ws-rel-back", A.attribute "aria-label" "Releases" ]
+                    [ Icon.icon "chevron-left" Icon.S20 ]
+                , Html.div [ class "ws-head-main" ]
+                    [ Html.h2 [ class "ws-head-title ws-rel-title" ] [ Html.text ("Release " ++ r.version) ]
+                    , Html.div [ class "ws-head-status" ]
+                        [ Html.span [ class "ws-head-quiet" ]
+                            [ Html.text
+                                ((if r.live then
+                                    "Live · "
+
+                                  else
+                                    ""
+                                 )
+                                    ++ "shipped "
+                                    ++ exact config.zone r.shippedAt
+                                )
+                            ]
+                        ]
+                    ]
+                ]
+            , Html.div [ class "ws-log ws-detail-log", id "ws-rel-detail" ]
+                [ Html.article [ class "ws-detail ws-rel-detail", classList [ ( "is-live", r.live ) ], A.attribute "data-version" r.version ]
+                    [ if r.live then
+                        Html.span [ class "ws-rel-live-chip" ] [ Html.text "LIVE" ]
+
+                      else
+                        Html.text ""
+                    , Html.p [ class "ws-rel-body" ] (Text.view r.body)
+                    , if List.isEmpty r.threads then
+                        Html.text ""
+
+                      else
+                        Html.div [ class "ws-rel-threads" ]
+                            (Html.span [ class "ws-rel-asked" ] [ Html.text "Asked in" ]
+                                :: List.map
+                                    (\t ->
+                                        Html.a [ A.href (config.threadHref t.id), class "ws-rel-thread" ]
+                                            [ Icon.icon "chat-bubble-left-right" Icon.S16
+                                            , Html.span [ class "ws-rel-thread-title" ] [ Html.text t.title ]
+                                            ]
+                                    )
+                                    r.threads
+                            )
+                    , Html.p [ class "ws-rel-full-sha" ] [ Html.text "Commit ", Html.code [] [ Html.text r.sha ] ]
+                    ]
+                ]
+            ]
 
 
 

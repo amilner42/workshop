@@ -4,6 +4,61 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.8.0
+
+The page's hierarchy: one layout rule everywhere, and emphasis where the
+eye should go first (skill:visual-hierarchy). No migration (the database
+stays at version 11), no new route, port, overlay, token or Config field.
+
+What a host must do: nothing required. A host whose smokes or styles
+reach into the page reads what moved below.
+
+- **A section bar** (`nav.ws-sections`) now spans the page under the
+  host's bar: Inbox, Releases and the third tab as pills, the current one
+  filled, the gear (`#ws-agent-open`) at its end. The tabs keep their ids
+  (`#ws-tab-inbox`, `#ws-tab-releases`, `#ws-tab-knowledge`,
+  `#ws-tab-skills`) but are no longer inside the list column
+  (`.ws-list-head` is gone). The live version (`#ws-ver`) is back beside
+  Releases in every state, as quiet text. On "My agent" no tab is
+  selected.
+- **Every section is a list and an item.** From 1024px the left column is
+  the list of the section you are in and the right side the item picked;
+  under 1024px one at a time (the list, then the item with a back arrow;
+  `.ws.is-open` whenever an item is shown, "My agent" included). The
+  `is-releases` class is gone, and so is the empty `.ws-list-rest`.
+- **Inbox**: New thread (`#ws-new`) is now a labelled, filled button in
+  the list column's head beside "Show archived" (it was the `+` icon in
+  the tab row); the empty side says what threads are for and offers New
+  thread again, quieter (`#ws-new-empty`).
+- **Releases**: the versions are rows in the list column
+  (`ws-rel-row-<version>` links; `li.ws-rel-entry` with `data-version`
+  and `is-live` kept; `#ws-releases` and `#ws-rel-live` there), and the
+  release picked is shown in full on the right (`#ws-rel-detail`), the
+  newest by default. A release has an address,
+  `<page_path>/releases?v=<version>`, the same page address with a query,
+  so a host serves nothing new; a deploy card's "Live in vNNN" links to it.
+  No more stack of bordered cards.
+- **Knowledge**: the Truths | Skills switch (`#ws-reads-switch`) heads the
+  list column; the truths or the skills are the list, the truth
+  (`#ws-truth-page`) or skill (`#ws-sk-page`) picked is the right side,
+  its row selected (`is-selected`), else a sentence saying what truths or
+  skills are (`#ws-kn-pick`, `#ws-sk-pick`). The addresses are unchanged
+  and now mean "that item selected".
+- **Emphasis and boxes**: one filled button a screen; a list's repeated
+  Confirm is a text button; secondary actions outlined. A truth's page,
+  a release and a skill sit on the surface without a card. A skill reads
+  like a README: body text at 16px on a capped measure, headings in clear
+  steps with hairlines, real bullets and numbers, inline code tinted,
+  fenced code the one boxed element, tables as ruled rows of text, "Sources
+  and licences" a plain disclosure. A document's `#` heading is now an
+  `h2` (the page's title is the `h1`).
+- **The client**: `Workshop.Knowledge.view` is now `columnView` and
+  `detailView`; `Workshop.SkillsPane.view` likewise;
+  `Workshop.Releases.view` is `columnView` and `detailView` (its
+  `ViewConfig` gains `picked`, `onPick`, `onBack`, `href` and `listHref`);
+  `Workshop.Route` gains `Release String`. A host that embeds only
+  `Workshop.Page` changes nothing.
+
 ## 0.7.1
 
 A skill on visual hierarchy. No migration (the database stays at version
