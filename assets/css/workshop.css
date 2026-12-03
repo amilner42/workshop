@@ -1025,3 +1025,46 @@ html.ws-viewer-open, html.ws-viewer-open body { overflow: hidden; }
 }
 .ws-agent-steps { margin: 0; padding-left: 20px; font-size: var(--fs-sm); color: var(--fg-secondary); display: flex; flex-direction: column; gap: 4px; }
 .ws-agent-steps code { background: var(--code-bg); color: var(--code-fg); padding: 1px 4px; border-radius: var(--round-sm); }
+
+/* ---- Telegram (Workshop.Telegram): an owner's card in My agent. Its
+   status line always holds one line, its buttons keep their labels while
+   busy and its switches are of fixed size, so nothing moves within a
+   step. ---- */
+.ws-tg .ws-skel { margin: 0; height: 36px; }
+.ws-tg-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; margin: 0; }
+.ws-tg-input {
+  flex: 1 1 180px; min-width: 0; height: 36px; box-sizing: border-box; padding: 0 10px; font: inherit; font-size: var(--fs-body);
+  color: var(--fg); background: var(--ws-field); border: 1px solid var(--ws-line); border-radius: var(--round-md);
+}
+.ws-tg-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; border-color: var(--border-strong); }
+.ws-tg-pair { display: flex; flex-direction: column; gap: 8px; }
+.ws-tg-code {
+  display: inline-flex; align-items: center; height: 36px; box-sizing: border-box; padding: 0 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-md); font-weight: 700; letter-spacing: .12em;
+  color: var(--code-fg); background: var(--code-bg); border: 1px solid var(--ws-line); border-radius: var(--round-md); user-select: all;
+}
+.ws-tg-open { display: inline-flex; align-items: center; box-sizing: border-box; text-decoration: none; }
+.ws-tg-open:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.ws-agent-btn:disabled { cursor: default; opacity: .6; }
+.ws-tg-status { margin: 0; min-height: 1.5em; font-size: var(--fs-sm); line-height: 1.5; color: var(--ws-muted); overflow-wrap: anywhere; }
+.ws-tg-status.is-error { color: var(--fg-error); }
+.ws-tg-toggle {
+  display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0; background: none; border: 0;
+  font: inherit; font-size: var(--fs-sm); color: var(--fg); cursor: pointer; text-align: left;
+}
+.ws-tg-toggle:disabled { cursor: default; }
+.ws-tg-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--round-sm); }
+.ws-tg-track {
+  flex: none; position: relative; width: 36px; height: 20px; box-sizing: border-box; border-radius: var(--round-pill);
+  background: var(--surface-idle); transition: background var(--motion-fast) var(--motion-ease);
+}
+.ws-tg-track.is-on { background: var(--surface-primary); }
+.ws-tg-knob {
+  position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--surface-raised); transition: transform var(--motion-fast) var(--motion-ease);
+}
+.ws-tg-track.is-on .ws-tg-knob { transform: translateX(16px); }
+.ws-tg-confirm { min-height: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .ws-tg-track, .ws-tg-knob { transition: none; }
+}

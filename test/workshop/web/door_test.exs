@@ -34,7 +34,13 @@ defmodule Workshop.Web.DoorTest do
         {:post, "/papi/workshop/agents/reveal"},
         {:post, "/papi/workshop/agents/route"},
         {:post, "/papi/workshop/agents/1/revoke"},
-        {:post, "/papi/workshop/threads/1/agent"}
+        {:post, "/papi/workshop/threads/1/agent"},
+        {:get, "/papi/workshop/telegram"},
+        {:post, "/papi/workshop/telegram/token"},
+        {:post, "/papi/workshop/telegram/code"},
+        {:post, "/papi/workshop/telegram/check"},
+        {:post, "/papi/workshop/telegram/settings"},
+        {:post, "/papi/workshop/telegram/remove"}
       ] do
     test "#{method} #{path} for a stranger answers as an unknown address" do
       unknown = fn conn ->

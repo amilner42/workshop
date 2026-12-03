@@ -54,6 +54,12 @@ client (`elm/`, `assets/`), `bin/workshop` for the agent's laptop.
   own) and `POST agents/reveal` (a member's, approved, minted then) make
   one, and only that answer carries it: never stored in clear, logged,
   broadcast, put in a URL or a bell note (`my_agent_test.exs` holds it).
+- **An owner's bot token is never answered.** Only `POST telegram/token`
+  reads one; it is sealed at rest, wrapped in `Workshop.Telegram.Secret`
+  in memory, and never in an answer, a broadcast, a log line or an
+  error's message (`telegram_test.exs` holds it). What Telegram is sent
+  is a bell entry the owner could read, made only through
+  `Workshop.Bell.rang/1` (docs/workshop.md, "Telegram").
 - **Asides are never the agent's.** A message that tags a person is an
   aside: every agent door, `bin/workshop` with them, leaves it out
   (docs/workshop.md, "Asides"). A new agent-facing read must too, with a

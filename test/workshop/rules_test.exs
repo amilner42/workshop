@@ -99,6 +99,8 @@ defmodule Workshop.RulesTest do
     TestStore.stub(:withdraw, fn _ -> true end)
     TestStore.stub(:mark_read, fn _, _, _ -> :ok end)
     TestStore.stub(:announce, fn _ -> :ok end)
+    # A bell that rang: what an owner's Telegram is told (Workshop.Bell.rang/1).
+    TestStore.stub(:ring, fn _ -> :ok end)
     TestStore.stub(:usage, fn _ -> %{day_messages: 0, day_bytes: 0, total_bytes: 0} end)
     TestStore.stub(:card_ref_taken?, fn _ -> false end)
     TestStore.stub(:threads, fn _, _, _ -> [] end)

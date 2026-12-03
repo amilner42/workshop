@@ -4,6 +4,65 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.3.0
+
+An owner's Telegram: each owner may have their bell sent to a Telegram
+bot of their own as well (docs/workshop.md, "Telegram"; docs/host.md,
+"Telegram (v9)"). Off until the host sets `public_origin` and
+`encryption_secret`.
+
+- **Migration v9** (expand-only): `workshop_telegram`, one row an owner,
+  its key `REFERENCES users(id) ON DELETE CASCADE`. Its one statement
+  naming `users` is that table's creation (SHARE ROW EXCLUSIVE, after any
+  ACCESS EXCLUSIVE on `users`, no scan); `down(version: 9)` drops it and
+  refuses while it holds a row. Adopt it with a migration calling
+  `up(version: 9)` and `def down, do: :ok`.
+- **The doors**: `GET telegram`, `POST telegram/token`, `telegram/code`,
+  `telegram/check`, `telegram/settings`, `telegram/remove`: an owner's
+  only (anyone else 404, a stranger the unknown answer), the host's
+  forgery protection on the writes, a minute of thirty Telegram acts.
+- **The token**: checked against a strict pattern before it reaches a
+  path, sealed with AES-256-GCM under a key derived from the host's
+  secret and bound to the account, never answered, broadcast, logged or
+  inspected (`Workshop.Telegram.Secret`), blanked from the conn's params
+  before the handler runs; a primary `:logger` filter redacts a bot token
+  in any address that reaches a log at `:warning` or above.
+- **Pairing**: an 8-character code (a keyed digest at rest, 15 minutes, once,
+  compared in constant time), sent to the bot in a private chat; only that
+  chat binds.
+- **The fan-out**: `Workshop.Bell.rang/1`, the one function every
+  bell-ringing write calls (a message through
+  `Workshop.Handlers.People.announce_message/3`, a reaction, an agent
+  event). Each owner whose Telegram is on gets one plain-text message per
+  unread bell entry, made from that entry alone (`Workshop.Bell.entry/2`,
+  `agent_entry/2`), the link from `public_origin`; the excerpt only when
+  they turn it on; never a card's body.
+- **Delivery**: `Workshop.Telegram.Outbox`, a bounded per-node queue
+  (500, the oldest dropped and counted) sending from tasks, so nothing
+  waits on Telegram; retries with backoff and Telegram's `retry_after`; a
+  401 or 403 turns that owner's delivery off.
+- **HTTP without a dependency**: `Workshop.Telegram.Httpc` on OTP's
+  `:httpc` and `:ssl` (peer and host name verified against the system's
+  trust store); a host's tests name a stand-in with `telegram_http:`. The
+  library now starts `:inets` and `:ssl`.
+- **Roles**: making an owner a member, or taking their role, through the
+  operator tasks deletes their Telegram; every send asks the role again.
+- **The client**: `Workshop.Telegram`, a card in "My agent" for an owner
+  (docs/client.md, "Telegram").
+- **Defanged words**: Telegram links URLs, `t.me/...`, `@names` and
+  `/commands` even in plain text; every line but the final link is
+  passed through `Workshop.Telegram.defang/1` (visible stand-ins for the
+  characters those are made of).
+- **Owner-only writes**: every write of a Telegram row is conditional on
+  the owner role in the same statement.
+- **Pairing codes** are stored as an HMAC under a key derived from the
+  host's secret (not a bare sha256), drawn by rejection sampling.
+- **Below v9**: 0.3.0 runs on a database at v8. Taking or changing a
+  role checks for `workshop_telegram` before deleting from it; Telegram
+  stays off until `public_origin` and `encryption_secret` are set, which
+  a host should do only after `up(version: 9)` (docs/host.md, "Telegram
+  (v9)"). Hosts should add `"token"` to Phoenix's `filter_parameters`.
+
 ## 0.2.0
 
 Safer migrations for a host's database. No new migration version: a

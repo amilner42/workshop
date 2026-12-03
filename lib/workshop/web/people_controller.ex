@@ -9,7 +9,7 @@ defmodule Workshop.Web.PeopleController do
 
   import Workshop.Web.Reply
 
-  alias Workshop.Handlers.{MyAgent, People, Releases}
+  alias Workshop.Handlers.{MyAgent, People, Releases, Telegram}
 
   defp reader(conn), do: Workshop.Config.host().reader(conn)
 
@@ -105,6 +105,35 @@ defmodule Workshop.Web.PeopleController do
 
   def move(conn, %{"id" => id}),
     do: reply(conn, MyAgent.move_json(reader(conn), id, conn.body_params, now()))
+
+  # An owner's Telegram (`Workshop.Handlers.Telegram`). The bot token is
+  # taken out of the conn before anything else runs, so nothing that
+  # reports on the conn (an error page, a host's error reporter) holds it.
+  def telegram(conn, _params), do: reply(conn, Telegram.panel_json(reader(conn)))
+
+  def telegram_token(conn, _params) do
+    token =
+      case conn.body_params do
+        %{"token" => token} when is_binary(token) -> token
+        _ -> nil
+      end
+
+    conn = %{
+      conn
+      | body_params: %{"token" => "[FILTERED]"},
+        params: Map.put(conn.params, "token", "[FILTERED]")
+    }
+
+    reply(conn, Telegram.connect_json(reader(conn), %{"token" => token}))
+  end
+
+  def telegram_code(conn, _params), do: reply(conn, Telegram.code_json(reader(conn)))
+  def telegram_check(conn, _params), do: reply(conn, Telegram.check_json(reader(conn)))
+
+  def telegram_settings(conn, _params),
+    do: reply(conn, Telegram.settings_json(reader(conn), conn.body_params))
+
+  def telegram_remove(conn, _params), do: reply(conn, Telegram.remove_json(reader(conn)))
 
   def file(conn, %{"id" => id}), do: send_image(conn, People.file(reader(conn), id))
 

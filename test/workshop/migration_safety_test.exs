@@ -240,7 +240,7 @@ defmodule Workshop.MigrationSafetyTest do
     ~s{CREATE TABLE IF NOT EXISTS "workshop_reads" ("user_id" uuid, CONSTRAINT "workshop_reads_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "thread_id" bigint, CONSTRAINT "workshop_reads_thread_id_fkey" FOREIGN KEY ("thread_id") REFERENCES "workshop_threads"("id") ON DELETE CASCADE, "last_read_message_id" bigint NOT NULL, PRIMARY KEY ("user_id","thread_id"))}
   ]
 
-  # v3, v5, v7 and v8's tables, the same.
+  # v3, v5, v7, v8 and v9's tables, the same.
   @later_tables [
     ~s{CREATE TABLE IF NOT EXISTS "workshop_tags" ("message_id" bigint, CONSTRAINT "workshop_tags_message_id_fkey" FOREIGN KEY ("message_id") REFERENCES "workshop_messages"("id") ON DELETE CASCADE, "user_id" uuid, CONSTRAINT "workshop_tags_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "written" text NOT NULL, PRIMARY KEY ("message_id","user_id"))},
     ~s{CREATE TABLE IF NOT EXISTS "workshop_reactions" ("message_id" bigint, CONSTRAINT "workshop_reactions_message_id_fkey" FOREIGN KEY ("message_id") REFERENCES "workshop_messages"("id") ON DELETE CASCADE, "user_id" uuid, CONSTRAINT "workshop_reactions_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "reaction" text NOT NULL, "inserted_at" timestamp NOT NULL, PRIMARY KEY ("message_id","user_id","reaction"))},
@@ -249,7 +249,8 @@ defmodule Workshop.MigrationSafetyTest do
     ~s{CREATE TABLE IF NOT EXISTS "workshop_agent_requests" ("id" bigserial, "user_id" uuid NOT NULL, CONSTRAINT "workshop_agent_requests_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "state" text NOT NULL, "decided_by" uuid, CONSTRAINT "workshop_agent_requests_decided_by_fkey" FOREIGN KEY ("decided_by") REFERENCES "users"("id") ON DELETE SET NULL, "decided_at" timestamp, "agent_id" bigint, CONSTRAINT "workshop_agent_requests_agent_id_fkey" FOREIGN KEY ("agent_id") REFERENCES "workshop_agents"("id") ON DELETE SET NULL, "inserted_at" timestamp NOT NULL, PRIMARY KEY ("id"))},
     ~s{CREATE TABLE IF NOT EXISTS "workshop_agent_events" ("id" bigserial, "kind" text NOT NULL, "actor_id" uuid, CONSTRAINT "workshop_agent_events_actor_id_fkey" FOREIGN KEY ("actor_id") REFERENCES "users"("id") ON DELETE SET NULL, "subject_id" uuid, CONSTRAINT "workshop_agent_events_subject_id_fkey" FOREIGN KEY ("subject_id") REFERENCES "users"("id") ON DELETE SET NULL, "agent_id" bigint, CONSTRAINT "workshop_agent_events_agent_id_fkey" FOREIGN KEY ("agent_id") REFERENCES "workshop_agents"("id") ON DELETE SET NULL, "inserted_at" timestamp NOT NULL, PRIMARY KEY ("id"))},
     ~s{CREATE TABLE IF NOT EXISTS "workshop_agent_event_reads" ("user_id" uuid, CONSTRAINT "workshop_agent_event_reads_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "last_event_id" bigint NOT NULL, PRIMARY KEY ("user_id"))},
-    ~s{CREATE TABLE IF NOT EXISTS "workshop_pins" ("user_id" uuid, CONSTRAINT "workshop_pins_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "thread_id" bigint, CONSTRAINT "workshop_pins_thread_id_fkey" FOREIGN KEY ("thread_id") REFERENCES "workshop_threads"("id") ON DELETE CASCADE, "pinned_at" timestamp NOT NULL, PRIMARY KEY ("user_id","thread_id"))}
+    ~s{CREATE TABLE IF NOT EXISTS "workshop_pins" ("user_id" uuid, CONSTRAINT "workshop_pins_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "thread_id" bigint, CONSTRAINT "workshop_pins_thread_id_fkey" FOREIGN KEY ("thread_id") REFERENCES "workshop_threads"("id") ON DELETE CASCADE, "pinned_at" timestamp NOT NULL, PRIMARY KEY ("user_id","thread_id"))},
+    ~s{CREATE TABLE IF NOT EXISTS "workshop_telegram" ("user_id" uuid, CONSTRAINT "workshop_telegram_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "token_box" bytea NOT NULL, "bot_username" text NOT NULL, "chat_id" bigint, "code_hash" bytea, "code_expires_at" timestamp, "enabled" boolean DEFAULT true NOT NULL, "excerpt" boolean DEFAULT false NOT NULL, "problem" text, "updated_at" timestamp NOT NULL, PRIMARY KEY ("user_id"))}
   ]
 
   # From an empty database to the newest version: the catalog is read (at
@@ -282,7 +283,7 @@ defmodule Workshop.MigrationSafetyTest do
                         "SELECT count(*) FROM users WHERE workshop_role IS NOT NULL"
                       ] ++ @users_down_v1
 
-  # Every DO block the migrations issue (empty database to v8), as text:
+  # Every DO block the migrations issue (empty database to v9), as text:
   # each only adds a check to a Workshop table that has none of that name.
   # No EXECUTE, nothing built at run time.
   @do_blocks [
@@ -359,9 +360,9 @@ defmodule Workshop.MigrationSafetyTest do
     users(db)
     seed_host(db)
     before = sums(db, "t.id, t.name")
-    statements = audit(fn -> migrate(db, fn -> Workshop.Migration.up(version: 8) end) end)
+    statements = audit(fn -> migrate(db, fn -> Workshop.Migration.up(version: 9) end) end)
 
-    assert version(db) == "8"
+    assert version(db) == "9"
     assert writes_outside_workshop(statements) == []
     refute Enum.any?(statements, &(&1 =~ "host_orders"))
     assert naming_users(statements) == @users_from_empty
@@ -392,14 +393,14 @@ defmodule Workshop.MigrationSafetyTest do
              "COMMENT ON TABLE public.workshop_threads IS '1'"
            ]
 
-    statements = audit(fn -> migrate(ref, fn -> Workshop.Migration.up(version: 8) end) end)
-    assert version(ref) == "8"
+    statements = audit(fn -> migrate(ref, fn -> Workshop.Migration.up(version: 9) end) end)
+    assert version(ref) == "9"
     assert writes_outside_workshop(statements) == []
     refute Enum.any?(statements, &(&1 =~ "host_orders"))
     assert naming_users(statements) == @users_from_adopted
     assert_users_exclusive_first(statements)
 
-    assert List.last(statements) == "COMMENT ON TABLE public.workshop_threads IS '8'"
+    assert List.last(statements) == "COMMENT ON TABLE public.workshop_threads IS '9'"
 
     assert sums(ref) == before
 
@@ -408,11 +409,11 @@ defmodule Workshop.MigrationSafetyTest do
       migrate_down(ref, fn -> Workshop.Migration.down(version: 1) end)
     end
 
-    assert version(ref) == "8"
+    assert version(ref) == "9"
     assert sums(ref) == before
 
-    # An existing host at v8: up is a no-op that only reads.
-    again = audit(fn -> migrate(ref, fn -> Workshop.Migration.up(version: 8) end) end)
+    # An existing host at v9: up is a no-op that only reads.
+    again = audit(fn -> migrate(ref, fn -> Workshop.Migration.up(version: 9) end) end)
     assert Enum.all?(again, &String.starts_with?(&1, "SELECT")), inspect(again)
     assert sums(ref) == before
   end
@@ -432,7 +433,7 @@ defmodule Workshop.MigrationSafetyTest do
              0
   end
 
-  test "the short-lock pattern: adopt + up(2), then up(8), each holding one kind of lock on users" do
+  test "the short-lock pattern: adopt + up(2), then up(9), each holding one kind of lock on users" do
     {ref, _} = fresh("workshop_test_two_step")
     reference(ref)
     seed_host(ref)
@@ -446,7 +447,7 @@ defmodule Workshop.MigrationSafetyTest do
         end)
       end)
 
-    two = audit(fn -> migrate(ref, fn -> Workshop.Migration.up(version: 8) end) end)
+    two = audit(fn -> migrate(ref, fn -> Workshop.Migration.up(version: 9) end) end)
 
     # Transaction one: the index drop is its only contact with users.
     assert naming_users(one) == [@drop_index]
@@ -454,17 +455,17 @@ defmodule Workshop.MigrationSafetyTest do
     refute Enum.any?(two, &users_exclusive?/1)
     assert naming_users(two) == @later_tables
     assert writes_outside_workshop(one ++ two) == []
-    assert version(ref) == "8"
+    assert version(ref) == "9"
     assert sums(ref) == before
 
-    # The same end as one up(8).
+    # The same end as one up(9).
     {single, _} = fresh("workshop_test_two_step_single")
     reference(single)
     seed_host(single)
 
     migrate(single, fn ->
       Workshop.Migration.adopt()
-      Workshop.Migration.up(version: 8)
+      Workshop.Migration.up(version: 9)
     end)
 
     assert shape(ref) == shape(single)
@@ -480,11 +481,11 @@ defmodule Workshop.MigrationSafetyTest do
       audit(fn ->
         migrate(ref, fn ->
           Workshop.Migration.adopt()
-          Workshop.Migration.up(version: 8, keep_one_owner_index: true)
+          Workshop.Migration.up(version: 9, keep_one_owner_index: true)
         end)
       end)
 
-    assert version(ref) == "8"
+    assert version(ref) == "9"
     assert naming_users(statements) == @later_tables
     refute Enum.any?(statements, &users_exclusive?/1)
     assert owner_index(ref) == 1
@@ -492,16 +493,16 @@ defmodule Workshop.MigrationSafetyTest do
 
     # Re-runs, kept or not, change nothing: v2 is behind the database.
     for opts <- [[keep_one_owner_index: true], []] do
-      again = audit(fn -> migrate(ref, fn -> Workshop.Migration.up([version: 8] ++ opts) end) end)
+      again = audit(fn -> migrate(ref, fn -> Workshop.Migration.up([version: 9] ++ opts) end) end)
       assert Enum.all?(again, &String.starts_with?(&1, "SELECT")), inspect(again)
       assert owner_index(ref) == 1
     end
 
-    # The shape is a v8 one plus v1's index.
+    # The shape is a v9 one plus v1's index.
     {lib, _} = fresh("workshop_test_keep_index_lib")
     users(lib)
     seed_host(lib)
-    migrate(lib, fn -> Workshop.Migration.up(version: 8) end)
+    migrate(lib, fn -> Workshop.Migration.up(version: 9) end)
     kept = shape(ref)
     assert Map.delete(kept, :indexes) == Map.delete(shape(lib), :indexes)
 
@@ -512,7 +513,7 @@ defmodule Workshop.MigrationSafetyTest do
     dropping = audit(fn -> migrate(ref, fn -> Workshop.Migration.allow_several_owners() end) end)
     assert naming_users(dropping) == [@catalog_owner_index, @drop_index]
     assert owner_index(ref) == 0
-    assert version(ref) == "8"
+    assert version(ref) == "9"
     assert shape(ref) == shape(lib)
 
     again = audit(fn -> migrate(ref, fn -> Workshop.Migration.allow_several_owners() end) end)
@@ -533,7 +534,7 @@ defmodule Workshop.MigrationSafetyTest do
 
     statements =
       audit(fn ->
-        migrate(empty, fn -> Workshop.Migration.up(version: 8, keep_one_owner_index: true) end)
+        migrate(empty, fn -> Workshop.Migration.up(version: 9, keep_one_owner_index: true) end)
       end)
 
     assert naming_users(statements) ==
@@ -555,7 +556,7 @@ defmodule Workshop.MigrationSafetyTest do
     {db, _} = fresh("workshop_test_audit_down")
     users(db)
     seed_host(db)
-    migrate(db, fn -> Workshop.Migration.up(version: 8) end)
+    migrate(db, fn -> Workshop.Migration.up(version: 9) end)
     before = sums(db, "t.id, t.name")
 
     # Counted (nothing held): every table locked before any count.
@@ -569,12 +570,12 @@ defmodule Workshop.MigrationSafetyTest do
       for {s, i} <- Enum.with_index(statements), String.starts_with?(s, "LOCK TABLE"), do: i
 
     first_count = Enum.find_index(statements, &String.starts_with?(&1, "SELECT count(*)"))
-    assert length(locks) == 15
+    assert length(locks) == 16
     assert Enum.max(locks) < first_count
     assert sums(db, "t.id, t.name") == before
 
     # With drop_data: true over data: the same drops, no lock or count.
-    migrate(db, fn -> Workshop.Migration.up(version: 8) end)
+    migrate(db, fn -> Workshop.Migration.up(version: 9) end)
     q(db, "UPDATE users SET workshop_role = 'owner' WHERE name = 'person1'")
 
     statements =
@@ -611,7 +612,7 @@ defmodule Workshop.MigrationSafetyTest do
       "ALTER TABLE users ADD CONSTRAINT users_workshop_role_known CHECK (#{@role_check})"
     )
 
-    statements = audit(fn -> migrate(db, fn -> Workshop.Migration.up(version: 8) end) end)
+    statements = audit(fn -> migrate(db, fn -> Workshop.Migration.up(version: 9) end) end)
     users_ddl = naming_users(statements) -- [@catalog_column, @catalog_check]
 
     refute Enum.any?(users_ddl, &String.starts_with?(&1, "ALTER TABLE users")), inspect(users_ddl)
@@ -641,12 +642,12 @@ defmodule Workshop.MigrationSafetyTest do
     q(db, "ALTER TABLE decoy.workshop_releases ADD CONSTRAINT workshop_releases_sha CHECK (true)")
 
     migrate(db, fn -> Workshop.Migration.up(version: 1) end)
-    migrate(db, fn -> Workshop.Migration.up(version: 8) end)
+    migrate(db, fn -> Workshop.Migration.up(version: 9) end)
 
     {lib, _} = fresh("workshop_test_decoy_lib")
     users(lib)
     migrate(lib, fn -> Workshop.Migration.up(version: 1) end)
-    migrate(lib, fn -> Workshop.Migration.up(version: 8) end)
+    migrate(lib, fn -> Workshop.Migration.up(version: 9) end)
 
     assert public_shape(db) == public_shape(lib)
   end
@@ -685,7 +686,7 @@ defmodule Workshop.MigrationSafetyTest do
     # up refuses tables it did not make until they are adopted.
     error =
       assert_raise ShapeError, fn ->
-        migrate(ref, fn -> Workshop.Migration.up(version: 8) end)
+        migrate(ref, fn -> Workshop.Migration.up(version: 9) end)
       end
 
     assert error.message =~ "with no version recorded"
@@ -709,13 +710,13 @@ defmodule Workshop.MigrationSafetyTest do
 
     migrate(two, fn ->
       Workshop.Migration.adopt()
-      Workshop.Migration.up(version: 8)
+      Workshop.Migration.up(version: 9)
     end)
 
     {lib, _} = fresh("workshop_test_adopt_lib")
     users(lib)
-    migrate(lib, fn -> Workshop.Migration.up(version: 8) end)
-    assert version(two) == "8"
+    migrate(lib, fn -> Workshop.Migration.up(version: 9) end)
+    assert version(two) == "9"
     assert shape(two) == shape(lib)
   end
 
@@ -899,10 +900,10 @@ defmodule Workshop.MigrationSafetyTest do
 
   # ---- down ----
 
-  defp at_v8_with_data(name) do
+  defp at_newest_with_data(name) do
     {db, _} = fresh(name)
     users(db)
-    migrate(db, fn -> Workshop.Migration.up(version: 8) end)
+    migrate(db, fn -> Workshop.Migration.up(version: 9) end)
     seed_host(db)
     q(db, "UPDATE users SET workshop_role = 'owner' WHERE name = 'person1'")
 
@@ -921,7 +922,7 @@ defmodule Workshop.MigrationSafetyTest do
   end
 
   test "down refuses to drop data, naming the tables and counts, and changes nothing" do
-    db = at_v8_with_data("workshop_test_down_refused")
+    db = at_newest_with_data("workshop_test_down_refused")
     before = {shape(db), sums(db)}
 
     error =
@@ -937,7 +938,7 @@ defmodule Workshop.MigrationSafetyTest do
     assert error.message =~ "`def down, do: :ok`"
     assert error.message =~ "drop_data: true"
     refute error.message =~ "workshop_pins"
-    assert version(db) == "8"
+    assert version(db) == "9"
     assert {shape(db), sums(db)} == before
 
     # Only exactly true drops data.
@@ -947,7 +948,7 @@ defmodule Workshop.MigrationSafetyTest do
       end
     end
 
-    # v8's own table is empty: v8 alone goes down.
+    # v9's and v8's own tables are empty: down(version: 8) takes both.
     migrate_down(db, fn -> Workshop.Migration.down(version: 8) end)
     assert version(db) == "7"
 
@@ -963,7 +964,7 @@ defmodule Workshop.MigrationSafetyTest do
   end
 
   test "down refuses a version whose own table holds rows; an empty Workshop goes down" do
-    db = at_v8_with_data("workshop_test_down_pins")
+    db = at_newest_with_data("workshop_test_down_pins")
 
     q(
       db,
@@ -979,11 +980,28 @@ defmodule Workshop.MigrationSafetyTest do
     assert error.message =~ "down(version: 8) refused"
     assert error.message =~ "  workshop_pins: 1 row\n"
     refute error.message =~ "workshop_threads"
-    assert version(db) == "8"
+    assert version(db) == "9"
+
+    # v9's own table: an owner's Telegram is data its down would lose.
+    q(
+      db,
+      "INSERT INTO workshop_telegram (user_id, token_box, bot_username, updated_at) " <>
+        "SELECT id, '\\x01'::bytea, 'a_bot', now() FROM users WHERE name = 'person1'"
+    )
+
+    error =
+      assert_raise DataError, fn ->
+        migrate_down(db, fn -> Workshop.Migration.down(version: 9) end)
+      end
+
+    assert error.message =~ "down(version: 9) refused"
+    assert error.message =~ "  workshop_telegram: 1 row\n"
+    refute error.message =~ "workshop_pins"
+    assert version(db) == "9"
 
     {empty, _} = fresh("workshop_test_down_empty")
     users(empty)
-    migrate(empty, fn -> Workshop.Migration.up(version: 8) end)
+    migrate(empty, fn -> Workshop.Migration.up(version: 9) end)
     migrate_down(empty, fn -> Workshop.Migration.down(version: 1) end)
     assert version(empty) == :none
   end
@@ -991,22 +1009,22 @@ defmodule Workshop.MigrationSafetyTest do
   test "a version out of range is refused before anything" do
     {db, _} = fresh("workshop_test_version_range")
     users(db)
-    migrate(db, fn -> Workshop.Migration.up(version: 8) end)
+    migrate(db, fn -> Workshop.Migration.up(version: 9) end)
 
-    for bad <- [0, -1, 9, "1", nil] do
+    for bad <- [0, -1, 10, "1", nil] do
       error =
         assert_raise ArgumentError, fn ->
           migrate_down(db, fn -> Workshop.Migration.down(version: bad) end)
         end
 
-      assert error.message =~ "version must be an integer from 1 to 8"
+      assert error.message =~ "version must be an integer from 1 to 9"
 
       assert_raise ArgumentError, fn ->
         migrate(db, fn -> Workshop.Migration.up(version: bad) end)
       end
     end
 
-    assert version(db) == "8"
+    assert version(db) == "9"
   end
 
   # ---- locks ----
@@ -1019,7 +1037,7 @@ defmodule Workshop.MigrationSafetyTest do
       users(db)
 
       statements =
-        audit(fn -> migrate(db, fn -> Workshop.Migration.up([version: 8] ++ opts) end) end)
+        audit(fn -> migrate(db, fn -> Workshop.Migration.up([version: 9] ++ opts) end) end)
 
       [first_change | _] = Enum.reject(statements, &String.starts_with?(&1, "SELECT"))
       assert first_change == "SET LOCAL lock_timeout = '#{want}'"
@@ -1065,7 +1083,7 @@ defmodule Workshop.MigrationSafetyTest do
 
     error =
       assert_raise Postgrex.Error, fn ->
-        migrate(db, fn -> Workshop.Migration.up(version: 8, lock_timeout: "200ms") end)
+        migrate(db, fn -> Workshop.Migration.up(version: 9, lock_timeout: "200ms") end)
       end
 
     assert error.postgres.code == :lock_not_available
@@ -1084,7 +1102,7 @@ defmodule Workshop.MigrationSafetyTest do
 
     error =
       assert_raise RuntimeError, fn ->
-        migrate(db, fn -> Workshop.Migration.up(version: 8) end, CallOutside)
+        migrate(db, fn -> Workshop.Migration.up(version: 9) end, CallOutside)
       end
 
     assert error.message =~ "must run inside the host migration's transaction"

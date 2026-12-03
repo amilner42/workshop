@@ -220,6 +220,65 @@ defmodule Workshop.Bell do
     :ok
   end
 
+  @doc """
+  Something rang a bell: **the one place every bell-ringing write goes
+  through** (docs/workshop.md, "Telegram"), called right after the write
+  and its broadcasts. It decides whose bell rang, the same rules as
+  `notes/3`, and hands that to the outbox (`Workshop.Store.ring/1`, which
+  never blocks); the outbox reads each owner's bell entry for it
+  (`entry/2`, `agent_entry/2`) and sends what that entry says to the
+  owners whose Telegram is on. Every bell-ringing write:
+
+    * `{:message, message}`: any message written (`Workshop.Handlers.People.announce_message/3`
+      sees every one): the agent's text or card rings every role-holder's
+      bell (`:owners`: only owners have a Telegram); a person's aside rings
+      the bells of those it tags, but its writer's; nothing else rings
+      (a status line, a handover, an answer, a move, a person's text).
+    * `{:reaction, thread_id, author_id, reactor_id}`: a reaction put on a
+      person's text rings its author's bell, never for their own.
+    * `{:agent_event, event_id}`: an agent added, asked for, approved,
+      declined, cancelled or removed rings every owner's bell but the
+      actor's, and the person it is about.
+  """
+  def rang({:message, %{kind: kind, author: :agent, thread_id: thread_id}})
+      when kind in ["text", "approval"],
+      do: @store.ring({:thread, thread_id, :owners})
+
+  def rang({:message, %{kind: "text", aside: true, tags: tags, author: %{user_id: by}} = m}) do
+    case for(%{user_id: id} <- tags, id != by, uniq: true, do: id) do
+      [] -> :ok
+      ids -> @store.ring({:thread, m.thread_id, ids})
+    end
+  end
+
+  def rang({:reaction, thread_id, author_id, reactor_id})
+      when is_binary(author_id) and author_id != reactor_id,
+      do: @store.ring({:thread, thread_id, [author_id]})
+
+  def rang({:agent_event, event_id}) when is_integer(event_id),
+    do: @store.ring({:agent_event, event_id})
+
+  def rang(_), do: :ok
+
+  @doc """
+  The reader's bell entry for one thread now, as `notes/3` draws it
+  (`note/1`), or nil when it has none. Only a role-holder has any.
+  """
+  def entry(user_id, thread_id) when is_binary(user_id) and is_integer(thread_id) do
+    case @store.bell_entry(user_id, thread_id) do
+      nil -> nil
+      bell -> note(bell)
+    end
+  end
+
+  @doc "One agent event as the reader's bell draws it (`agent_note/1`), or nil when it is not theirs."
+  def agent_entry(user_id, event_id) when is_binary(user_id) and is_integer(event_id) do
+    case @store.agent_bell_entry(user_id, event_id) do
+      nil -> nil
+      event -> agent_note(event)
+    end
+  end
+
   @doc "How many threads have news for the reader (0 without a role)."
   def unread(reader) do
     case Rules.enter(reader) do
