@@ -237,6 +237,11 @@ type alias Model =
     -- correction's Keep it on its way and its refusal, an unpin on its way
     , truthsOn : Bool
     , knowledge : Maybe Knowledge.Model
+
+    -- A Knowledge address opened before the list said whether truths are
+    -- on: the pane starts only once it says on (`Just Nothing`: the list,
+    -- `Just (Just id)`: a truth's page)
+    , knowledgeWaits : Maybe (Maybe Int)
     , pinnedTruths : List T.Truth
     , pinnedAsked : Bool
     , stripOpen : Bool
@@ -318,19 +323,29 @@ knowledgeFor at model =
                 _ ->
                     Nothing
     in
-    case
-        ( truth
-            |> Maybe.andThen
-                (\t ->
-                    if model.listLoad == Ready && not model.truthsOn then
-                        Nothing
+    if truth /= Nothing && model.listLoad /= Ready then
+        -- Not known yet whether truths are on: nothing starts (no pane, no
+        -- request) until the list says (`landList`).
+        ( { model | knowledge = Nothing, knowledgeWaits = truth }, Cmd.none )
 
-                    else
-                        Just t
-                )
-        , model.knowledge
-        )
-    of
+    else
+        startKnowledge
+            (truth
+                |> Maybe.andThen
+                    (\t ->
+                        if model.truthsOn then
+                            Just t
+
+                        else
+                            Nothing
+                    )
+            )
+            { model | knowledgeWaits = Nothing }
+
+
+startKnowledge : Maybe (Maybe Int) -> Model -> ( Model, Cmd Msg )
+startKnowledge truth model =
+    case ( truth, model.knowledge ) of
         ( Just shown, Just k ) ->
             let
                 ( next, cmd ) =
@@ -486,6 +501,7 @@ initPlain config at =
             , who = Nothing
             , truthsOn = False
             , knowledge = Nothing
+            , knowledgeWaits = Nothing
             , pinnedTruths = []
             , pinnedAsked = False
             , stripOpen = False
@@ -1830,6 +1846,32 @@ in, it is merged into them (and the cursor kept).
 -}
 landList : W.Listing -> Model -> ( Model, Cmd Msg, Out )
 landList listing model =
+    let
+        ( landed, cmd, out ) =
+            landListPlain listing model
+
+        -- A Knowledge address waiting on this answer: the pane starts now
+        -- if truths are on, else the page shows what the Inbox does.
+        ( started, startCmd ) =
+            case model.knowledgeWaits of
+                Just shown ->
+                    startKnowledge
+                        (if listing.truthsOn then
+                            Just shown
+
+                         else
+                            Nothing
+                        )
+                        { landed | knowledgeWaits = Nothing }
+
+                Nothing ->
+                    ( landed, Cmd.none )
+    in
+    ( started, Cmd.batch [ cmd, startCmd ], out )
+
+
+landListPlain : W.Listing -> Model -> ( Model, Cmd Msg, Out )
+landListPlain listing model =
     ( { model
         | listLoad = Ready
         , truthsOn = listing.truthsOn
@@ -2474,7 +2516,7 @@ truthChanged change model =
         ( knowledge, knowledgeCmd ) =
             case model.knowledge of
                 Just k ->
-                    Knowledge.refresh (knowledgeContext model) change.id k |> Tuple.mapFirst Just
+                    Knowledge.refresh (knowledgeContext model) change.id change.state k |> Tuple.mapFirst Just
 
                 Nothing ->
                     ( Nothing, Cmd.none )
@@ -3284,11 +3326,14 @@ tabsView model =
             (pathTo model Route.Releases)
             releases
             "Releases"
-            (case version of
-                Just v ->
+            -- The live version rides in the tab while there are two tabs;
+            -- with the Knowledge tab there is no room for it on one line at
+            -- 320 or in the 340px column, so it is on the Releases pane only.
+            (case ( version, model.truthsOn ) of
+                ( Just v, False ) ->
                     [ Html.span [ class "ws-ver", id "ws-ver", A.attribute "aria-label" ("live version " ++ v) ] [ Html.text v ] ]
 
-                Nothing ->
+                _ ->
                     []
             )
          ]

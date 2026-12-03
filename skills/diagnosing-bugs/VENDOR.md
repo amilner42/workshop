@@ -185,3 +185,11 @@ version; worth a trim and a trigger check after a few real uses.
 Trimmed to 180 lines (shorter loop list items; the "say you do not
 understand" line folded away). Added `iex` and `:sys.get_state/1` as the BEAM
 debugger/REPL option. git bisect exit-code contract re-read: unchanged.
+
+## Changes (library 0.6.2, 2026-12-03)
+
+Written from the maintainers' practice; no third-party text.
+
+- Reproducing under load only on a machine that is yours; on a shared
+  machine a load-sensitive red is reported with its evidence, not
+  hammered.

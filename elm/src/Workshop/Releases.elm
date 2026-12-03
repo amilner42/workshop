@@ -21,7 +21,7 @@ The pane: the live version under the title, a quiet note when the running
 build has no entry, then one entry per deploy: its version, when
 (relative; the exact time in the tip), the short commit, the agent's words
 (drawn as text, `Workshop.Text`) and the threads that asked. (The newest
-version rides in the Releases tab, `Workshop.Page`.)
+version rides in the Releases tab while there is no Knowledge tab, `Workshop.Page`.)
 
 A release is information about a deploy, never an approval.
 

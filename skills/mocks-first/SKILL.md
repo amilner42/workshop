@@ -12,10 +12,11 @@ first, let them pick, then build to the picked image.
 ## 1. Make mocks from the real thing
 
 - Start from the real app where you can: a temporary local change to it,
-  made by a build agent on a scratch branch never merged to the trunk
-  (skill:briefing-a-builder), or a static page outside the product code,
-  which the planner may make itself, styled with the host's real tokens,
-  fonts and shared pieces (skill:frontend-components).
+  or a static page outside the product code styled with the host's real
+  tokens, fonts and shared pieces (skill:frontend-components), made either
+  way by a build agent on a scratch branch never merged to the trunk
+  (skill:briefing-a-builder). The planning session never writes code, a
+  mock included.
   A mock in another style lies about the result.
 - Fill it with real-looking content at realistic extremes: the largest
   number a real account has, an empty state, a long name, a single item,

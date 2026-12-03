@@ -368,6 +368,39 @@ defmodule Workshop.Web.MyAgentTest do
     end
   end
 
+  describe "the bell's agent mark" do
+    test "never past the newest event the reader sees: a huge id marks nothing ahead" do
+      owner = account("owner")
+      other = account("owner")
+      count = fn who -> ok!(who, :get, "/bell")["unread"] end
+
+      mark = fn ->
+        ok!(other, :post, "/bell/read", %{
+          "items" => [%{"subject" => "agent-999999999", "at_ms" => 0}]
+        })
+      end
+
+      read = fn ->
+        Repo.query!(
+          "SELECT last_event_id FROM workshop_agent_event_reads WHERE user_id = $1::text::uuid",
+          [other.id]
+        ).rows
+      end
+
+      # Nothing for the reader yet: nothing written.
+      mark.()
+      assert read.() == []
+
+      ok!(owner, :post, "/agents/mine")
+      [[seen]] = Repo.query!("SELECT max(id) FROM workshop_agent_events", []).rows
+      mark.()
+      assert read.() == [[seen]]
+
+      ok!(owner, :post, "/agents/mine/revoke")
+      assert count.(other) == 1
+    end
+  end
+
   describe "a few a day" do
     test "an owner adds three agents a day; a member asks three times" do
       owner = account("owner")

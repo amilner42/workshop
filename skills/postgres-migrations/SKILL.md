@@ -175,6 +175,9 @@ SELECT max(id) FROM batch;   -- the next $1; stop when it is NULL
 ## 8. Before you hand it over
 - The previous release works on the migrated schema (the host's instructions
   say whether its check command tests this).
-- Up, down, up runs clean on a database with realistic row counts.
+- Up, down, up runs clean on a database with realistic row counts. Where
+  the host's migrations are expand-only with a no-op down, that does not
+  apply: instead apply the migration to a copy of the schema with the
+  previous release's code still running against it.
 - No migration that has run anywhere was edited or deleted (it will not run
   again); no data change shares a transactional migration with DDL.

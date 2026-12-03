@@ -53,9 +53,11 @@ little.
 - Quote the command and the result that matters ("`<check command>`: exit 0,
   412 tests, 0 failures").
 - Say plainly what you did not verify and why: a suite you did not run, a
-  width you did not screenshot, a path you could not reproduce, a check that
-  failed outside your change. "Not verified: X" is a finished report;
-  silence about X is not.
+  width you did not screenshot, a path you could not reproduce. "Not
+  verified: X" is for what could not be run, never for a red you saw;
+  silence about X is not a report.
+- A failing check outside your change is still yours: run it alone on the
+  trunk's tip and report what it did there.
 - If a check is red, the work is not done. Report the failure, not a
   qualified success.
 

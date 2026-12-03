@@ -333,4 +333,23 @@ defmodule Workshop.Web.TruthsPeopleWireTest do
                person_post(owner, "/truths/#{id}/confirm") |> ok!()
     end
   end
+
+  describe "one truth alone" do
+    test "?part=truth answers the truth and what the reader may do, not its story" do
+      owner = account("owner")
+      id = save(thread())["id"]
+      conn = person_get(owner, "/truths/#{id}?part=truth")
+
+      assert Jason.decode!(conn.resp_body, objects: :ordered_objects).values
+             |> Enum.map(&elem(&1, 0)) ==
+               ["ok", "truth"]
+
+      truth = ok!(conn)["truth"]
+      assert truth["id"] == id
+      assert truth["may"]["confirm"] == true
+      assert person_get(owner, "/truths/#{id}") |> ok!() |> Map.has_key?("history")
+      assert {422, "validation_failed"} = person_get(owner, "/truths/#{id}?part=all") |> refused()
+      assert {404, _} = person_get(account(nil), "/truths/#{id}?part=truth") |> refused()
+    end
+  end
 end

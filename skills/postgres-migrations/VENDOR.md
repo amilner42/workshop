@@ -325,3 +325,11 @@ migrations with ecto_sql 3.13.5 / postgrex 0.22.4 against the scratch database.
   row, then 2): a direct query is not a command Ecto can reverse.
 - Two blank lines before code fences that follow a paragraph dropped to stay
   at 180 lines (rendering unchanged).
+
+## Changes (library 0.6.2, 2026-12-03)
+
+Written from the maintainers' practice; no third-party text.
+
+- The same exception in "Before you hand it over": with expand-only
+  migrations and a no-op down, the previous release's code running
+  against the migrated copy replaces "up, down, up".

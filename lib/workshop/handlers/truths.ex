@@ -732,37 +732,50 @@ defmodule Workshop.Handlers.Truths do
     end
   end
 
-  @doc "`GET truths/:id`: its whole story, any state."
-  def people_get_json(reader, raw_id) do
+  @doc """
+  `GET truths/:id`: its whole story, any state. `?part=truth`: the truth
+  alone (`{truth}`, its `may`), one row's read for a list that patches it
+  in place.
+  """
+  def people_get_json(reader, raw_id, part \\ nil) do
     with {:ok, who} <- Rules.enter(reader),
          :ok <- on() |> off_is_missing(),
          {:ok, id} <- positive(raw_id),
+         {:ok, part} <- one_of(part, ~w(truth), "story"),
          %{} = t <- Store.get(id) || {:error, Rules.not_found()} do
-      {history, more?} = Store.history(t, Truths.history_depth())
-
-      {:ok,
-       ok([
-         {"truth", TW.people_truth_json(t, who)},
-         {"history", Enum.map(history, &TW.truth_json/1)},
-         {"history_more", more?},
-         {"links_out", Enum.map(Store.links_out(id), &TW.people_link_json/1)},
-         {"links_in", Enum.map(Store.links_in(id), &TW.people_link_json/1)},
-         {"cited_in",
-          Enum.map(Store.cited_in(id, 20), fn c ->
-            object([
-              {"thread_id", c.thread_id},
-              {"title", c.title},
-              {"message_id", c.message_id},
-              {"at_ms", c.at_ms}
-            ])
-          end)},
-         {"alongside",
-          Enum.map(Store.alongside(id, 5), fn a ->
-            object([{"id", a.id}, {"line", a.line}, {"state", a.state}, {"count", a.count}])
-          end)},
-         {"disputes", Enum.map(Store.disputes(id), &TW.dispute_json/1)}
-       ])}
+      if part == "truth",
+        do: {:ok, ok([{"truth", TW.people_truth_json(t, who)}])},
+        else: story_json(t, who)
     end
+  end
+
+  defp story_json(t, who) do
+    id = t.id
+
+    {history, more?} = Store.history(t, Truths.history_depth())
+
+    {:ok,
+     ok([
+       {"truth", TW.people_truth_json(t, who)},
+       {"history", Enum.map(history, &TW.truth_json/1)},
+       {"history_more", more?},
+       {"links_out", Enum.map(Store.links_out(id), &TW.people_link_json/1)},
+       {"links_in", Enum.map(Store.links_in(id), &TW.people_link_json/1)},
+       {"cited_in",
+        Enum.map(Store.cited_in(id, 20), fn c ->
+          object([
+            {"thread_id", c.thread_id},
+            {"title", c.title},
+            {"message_id", c.message_id},
+            {"at_ms", c.at_ms}
+          ])
+        end)},
+       {"alongside",
+        Enum.map(Store.alongside(id, 5), fn a ->
+          object([{"id", a.id}, {"line", a.line}, {"state", a.state}, {"count", a.count}])
+        end)},
+       {"disputes", Enum.map(Store.disputes(id), &TW.dispute_json/1)}
+     ])}
   end
 
   # A person at a truth's door: a role-holder, their role allowed (else

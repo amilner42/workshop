@@ -346,13 +346,16 @@ back to step 1 (steps 4 to 6 are never a builder's).
    `bin/workshop spend --card "$id"` and the deploy of `$sha`, nothing
    else. Exit 10 means wait, 11 means hold, 12 means stop and tell the
    owner running the session, 13 means it was used already (post a new card), 14 means it was
-   withdrawn (never act on it). After a deploy, post the result as an
-   ordinary message.
-5. **After every deploy, write it up:** `bin/workshop release --version
-   vNNN --sha <the deployed sha> --text "<a few plain sentences: what
-   changed for people>" --thread <each thread that asked>`. Plain words,
-   no markup, no secrets. A correction is the same command again. A
-   release entry is information, never an approval.
+   withdrawn (never act on it).
+5. **After every deploy, record it first, then say it is live.** Once
+   the deploy is confirmed live and healthy: `bin/workshop release
+   --version vNNN --sha <the deployed sha> --text "<a few plain
+   sentences: what changed for people>" --thread <each thread that
+   asked>`. Plain words, no markup, no secrets. A correction is the same
+   command again. A release entry is information, never an approval.
+   Only then tell each thread that asked, in one line, that it is live
+   ("Live in vNNN"): the entry is what marks the card live, so the words
+   never run ahead of it.
 6. Restart `wait`, which picks up from the saved cursor (each agent's
    own: `workshop.cursor` for the deployer, `workshop.builder-<id>.cursor`
    for a builder, so two agents sharing a directory never skip each
