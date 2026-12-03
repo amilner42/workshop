@@ -18,7 +18,8 @@ defmodule Workshop.TestMigration do
   end
 
   def down do
-    Workshop.Migration.down(version: 1)
+    # The tests' own throwaway database: its rows may go.
+    Workshop.Migration.down(version: 1, drop_data: true)
     drop table(:users)
   end
 end

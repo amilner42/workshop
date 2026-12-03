@@ -3,8 +3,11 @@ defmodule Workshop.Migrations.V1 do
   Version 1 of the Workshop's tables (docs/workshop.md, "The rows"):
 
     * `users.workshop_role`: `owner`, `member` or null (a check), and one
-      owner at most (a unique partial index). The host's `users` table
-      (uuid `id`, `name`) must exist first.
+      owner at most (a unique partial index; left out when the same run
+      goes on to v2, which drops it). The host's `users` table (uuid `id`,
+      `name`) must exist first. The catalog is read before any statement
+      on `users`, and only what is missing is added (docs/host.md, "What
+      the migrations touch outside workshop_*").
 
     * `workshop_threads`: a title, who made it (null for the agent), when it
       was archived, when it last spoke, and the agent's status line
@@ -32,21 +35,22 @@ defmodule Workshop.Migrations.V1 do
 
   use Ecto.Migration
 
+  @role_check "workshop_role IS NULL OR workshop_role IN ('owner', 'member')"
+
   def up do
-    alter table(:users) do
-      add_if_not_exists :workshop_role, :text
-    end
+    role_column()
+    tables()
+    owner_index()
+  end
 
-    constraint!(:users, :users_workshop_role_known,
-      check: "workshop_role IS NULL OR workshop_role IN ('owner', 'member')"
-    )
-
-    # One owner at most: the one account whose tap approves.
-    create_if_not_exists unique_index(:users, [:workshop_role],
-                           where: "workshop_role = 'owner'",
-                           name: :users_one_workshop_owner
-                         )
-
+  @doc """
+  The Workshop's own v1 tables (no statement on `users` but their foreign
+  keys to it, SHARE ROW EXCLUSIVE). `Workshop.Migration.up/1` runs
+  `role_column/0` (ACCESS EXCLUSIVE on `users`, when anything is missing)
+  before these and `owner_index/0` (SHARE) after, so a call never asks
+  for a stronger lock on `users` than one it already holds.
+  """
+  def tables do
     create_if_not_exists table(:workshop_threads, primary_key: false) do
       add :id, :bigserial, primary_key: true
       add :title, :text, null: false
@@ -177,12 +181,62 @@ defmodule Workshop.Migrations.V1 do
     end
   end
 
+  @doc """
+  The host's users table's role column and its check: the catalog is read
+  first, and a statement is issued only for what is missing, so a users
+  table that already holds both sees no DDL and no lock. When both are
+  missing they are added in one statement (ACCESS EXCLUSIVE: no rewrite,
+  one pass to check the all-null column). The catalog is read for the
+  `users` that `to_regclass` resolves, never another schema's.
+  """
+  def role_column do
+    column? = exists?("SELECT 1 FROM pg_attribute
+       WHERE attrelid = to_regclass('users') AND attname = 'workshop_role' AND NOT attisdropped")
+
+    check? = exists?("SELECT 1 FROM pg_constraint
+       WHERE conname = 'users_workshop_role_known' AND conrelid = to_regclass('users')")
+
+    case {column?, check?} do
+      {true, true} ->
+        :ok
+
+      {false, _} ->
+        execute(
+          "ALTER TABLE users ADD COLUMN workshop_role text, " <>
+            "ADD CONSTRAINT users_workshop_role_known CHECK (#{@role_check})"
+        )
+
+      {true, false} ->
+        execute(
+          "ALTER TABLE users ADD CONSTRAINT users_workshop_role_known CHECK (#{@role_check})"
+        )
+    end
+  end
+
+  @doc """
+  One owner at most (the one account whose tap approves): v1's unique
+  partial index, made only where it is missing (SHARE on `users`, one
+  pass). Left out by a call that goes on to v2, which drops it.
+  """
+  def owner_index do
+    if not exists?("SELECT 1 FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
+            WHERE x.indrelid = to_regclass('users') AND i.relname = 'users_one_workshop_owner'") do
+      create unique_index(:users, [:workshop_role],
+               where: "workshop_role = 'owner'",
+               name: :users_one_workshop_owner
+             )
+    end
+  end
+
+  defp exists?(sql), do: repo().query!(sql, []).rows != []
+
   # A check, added only when no constraint of that name exists.
   defp constraint!(table, name, check: check) do
     execute("""
     DO $$
     BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '#{name}') THEN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '#{name}'
+                       AND conrelid = to_regclass('#{table}')) THEN
         ALTER TABLE #{table} ADD CONSTRAINT #{name} CHECK (#{check});
       END IF;
     END $$

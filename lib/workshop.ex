@@ -20,6 +20,14 @@ defmodule Workshop do
   must not see the Workshop.
   """
 
+  @version Mix.Project.config()[:version]
+
+  @doc """
+  This release of the library, as in its `mix.exs` (CHANGELOG.md). The
+  newest migration version it knows is `Workshop.Migration.current_version/0`.
+  """
+  def version, do: @version
+
   @doc "Whether the reader holds a role (and so the Workshop exists for it)."
   def enter?(reader), do: match?({:ok, _}, Workshop.Rules.enter(reader))
 

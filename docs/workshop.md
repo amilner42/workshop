@@ -375,19 +375,25 @@ an owner), and never to an agent or on a channel.
 ## The rows
 
 `Workshop.Migration` v1, v2 (which only drops v1's one-owner index), v3
-(asides, tags and reactions), v4 (thread names) and v5 (agents; docs/host.md, "The
+(asides, tags and reactions), v4 (thread names), v5 (agents), v6
+(reaction notes), v7 (my agent) and v8 (pins; docs/host.md, "The
 migration"):
 
 | table | what |
 |---|---|
-| `users.workshop_role` | `owner` \| `member` \| null (a check); any number of owners since v2 (v1 had a one-owner index) |
+| `users.workshop_role` | `owner` \| `member` \| null (a check); any number of owners since v2 (v1 had a one-owner index), unless the host kept that index (`keep_one_owner_index: true`, docs/host.md, "Keeping one owner"): then one owner at most until `Workshop.Migration.allow_several_owners/1` |
 | `workshop_threads` | title, `created_by` (null: the agent), `archived_at`, `last_message_at`, the agent's status (`status_state`, `status_text`, `status_at`), `named` (v4: a person named it); v5: `agent_id`, the builder that owns it (null: the deployer; a builder no longer active reads as null), and `status_agent_id`, the builder that set the status (null: the deployer) |
-| `workshop_messages` | the id is the cursor; `author_kind` user\|agent (`user_id` null for the agent); `author_role`; `kind` text\|status\|approval\|answer; `body`; `replies` (up to 4, each at most 40 characters, agent only); card fields (`approval_title`, `approval_ref`, `approval_state` pending\|approved\|declined\|withdrawn, `answered_by`, `answered_at`, `answered_role`, `spent_at`, `withdrawn_at`); `answer_of` (an answer's card); `aside` (v3: a person's text that tags someone; a check keeps it to those); v5: `agent_id` (the builder that wrote an agent's text, status line or handover; null: the deployer; never on a card, a check) and `handover_ref`; `kind` may be `handover` (an agent's, with its `agent_id` and ref, a check) |
+| `workshop_messages` | the id is the cursor; `author_kind` user\|agent (`user_id` null for the agent); `author_role`; `kind` text\|status\|approval\|answer; `body`; `replies` (up to 4, each at most 40 characters, agent only); card fields (`approval_title`, `approval_ref`, `approval_state` pending\|approved\|declined\|withdrawn, `answered_by`, `answered_at`, `answered_role`, `spent_at`, `withdrawn_at`); `answer_of` (an answer's card); `aside` (v3: a person's text that tags someone; a check keeps it to those); v5: `agent_id` (the builder that wrote an agent's text, status line or handover; null: the deployer; never on a card, a check) and `handover_ref`; `kind` may be `handover` (an agent's, with its `agent_id` and ref, a check); v7: `routed` (boolean, not null, default false: rows before v7 are false and read by the thread's owner now) and `routed_agent_id` (whose inbox a person's message was for when written; null the deployer), `kind` may be `move` (a person's: they moved the thread) with `move_agent_id` (the builder it went to; null the deployer; only on a move, a check) |
+| `workshop_presence` | v7: `key` (`deployer` or `builder:<id>`, the key) and `seen_at`: when that agent's loop last checked in |
+| `workshop_agent_prefs` | v7: `user_id` (the key), `route` (`auto` \| `mine` \| `main`, a check), `updated_at`: a person's routing choice for the threads they start; goes with the account |
+| `workshop_agent_requests` | v7: `id`, `user_id`, `state` (`pending` \| `approved` \| `declined` \| `revealed` \| `void`, a check), `decided_by`, `decided_at`, `agent_id` (the agent it became), `inserted_at`; one open (pending or approved) a person (a unique partial index). No token is ever stored here |
+| `workshop_agent_events` | v7: `id`, `kind` (`added` \| `requested` \| `approved` \| `declined` \| `removed` \| `cancelled`, a check), `actor_id`, `subject_id`, `agent_id`, `inserted_at`: what rings the owners' bells about agents |
+| `workshop_agent_event_reads` | v7: `user_id` (the key) and `last_event_id`: a reader's mark in those events |
 | `workshop_agents` | v5: `id`, `kind` (`builder`, a check: the deployer has no row), `user_id` (the person; null once the account is gone), `token_hash` (sha256, 32 bytes, unique), `inserted_at`, `revoked_at`; one unrevoked a person (a unique partial index). No name column: a builder is shown as "<username>'s agent" |
 | `workshop_tags` | v3: `(message_id, user_id)` (the key) and `written`, the tag as it stands in the words; goes with its message and with the account |
 | `workshop_reactions` | v3: `(message_id, user_id, reaction)` (the key: one of a kind per person per message) and `inserted_at`; goes with its message and with the account |
 | `workshop_files` | `message_id`, sniffed `content_type`, `size`, `width`, `height`, `bytes` |
-| `workshop_reads` | `(user_id, thread_id) -> last_read_message_id` (it only moves forward) |
+| `workshop_reads` | `(user_id, thread_id) -> last_read_message_id` (it only moves forward); v6: `reactions_seen_at` (timestamp, not null; its default the moment of the migration, so every reaction before it counts as seen): until when the reader has seen the reactions on their messages in the thread |
 | `workshop_pins` | v8: `(user_id, thread_id)` (the key) and `pinned_at`: a thread a person pinned for themselves; goes with the account and with the thread |
 | `workshop_releases` | one row per deploy: `version` (`v553`, unique) and its `number`, `sha` (40 hex), `body`, `thread_ids` (bigint[]), `shipped_at`, `inserted_at`, `updated_at` |
 
@@ -751,8 +757,20 @@ standard library; `approved` always needs python3. It reads
 `WORKSHOP_URL` (required) and `WORKSHOP_TOKEN` from the environment, or
 from `$WORKSHOP_CONFIG_DIR/workshop.env` (default `~/.config/workshop`;
 the file must be mode 600 and the user's own; read as `KEY=value` lines,
-never sourced). With `WORKSHOP_ENV_PREFIX=MYAPP_` it reads
-`MYAPP_WORKSHOP_URL` and `MYAPP_WORKSHOP_TOKEN` first, from both places.
+never sourced). With `WORKSHOP_ENV_PREFIX=MYAPP_` it reads only
+`MYAPP_WORKSHOP_URL` and `MYAPP_WORKSHOP_TOKEN`, from both places, never
+the plain names (a prefixed token and only a plain URL stop at "no URL":
+one app's token never goes to another's address).
+`workshop.env` is read whenever the token or the URL is missing from the
+environment, so a URL written there is used even when the token comes
+from the environment. `WORKSHOP_DEFAULT_URL` (optional; read from the
+environment only) is used only when neither the environment nor
+`workshop.env` names a URL: a host's wrapper can point a fresh laptop at
+its local server without overriding anyone's own URL. Under
+`WORKSHOP_ENV_PREFIX=MYAPP_` only `MYAPP_WORKSHOP_DEFAULT_URL` counts,
+never the plain one. When the default is used, one line on stderr names the origin
+(`workshop: no URL set; using the default, http://localhost:4000`). It is
+checked as any URL is.
 `WORKSHOP_API_PATH` (default `/papi/workshop`) is where the app mounts the
 Workshop. The token goes to curl as a config file on stdin, so it never
 appears in argv, a URL or the script's output. The URL is parsed, not

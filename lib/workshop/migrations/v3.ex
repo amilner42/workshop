@@ -72,7 +72,8 @@ defmodule Workshop.Migrations.V3 do
     execute("""
     DO $$
     BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '#{name}') THEN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '#{name}'
+                       AND conrelid = to_regclass('#{table}')) THEN
         ALTER TABLE #{table} ADD CONSTRAINT #{name} CHECK (#{check});
       END IF;
     END $$

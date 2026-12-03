@@ -180,28 +180,368 @@ more for it.
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
   def up, do: Workshop.Migration.up(version: 8)
-  def down, do: Workshop.Migration.down(version: 1)
+  # Never reverse the Workshop over what people wrote in it.
+  def down, do: :ok
 end
 ```
 
-It must run after the migration that makes `users`. v1 makes each piece
-only where it is missing, so an app that already holds exactly this shape
-runs it as a no-op that records the version (on `workshop_threads`'
-comment). A later version of the library is adopted with a new host
-migration calling `up(version: N)`.
+It must run after the migration that makes `users`, inside the
+migration's transaction (Ecto's default: never set
+`@disable_ddl_transaction` in it). The version reached is recorded as
+the comment on `workshop_threads`. A later version of the library is
+adopted with a new host migration calling `up(version: N)`.
+
+**Why `def down, do: :ok`.** A rollback of this migration would drop the
+Workshop's tables and `users.workshop_role`: every thread, message,
+image, card and release, and every account's role. `Workshop.Migration.down/1`
+refuses that (it raises `Workshop.Migration.DataError`, naming each
+table and its row count, and changes nothing) unless it is passed
+`drop_data: true`, but the safe migration is the one with nothing to
+refuse. Every example on this page writes `def down, do: :ok`.
+
+**Reversing an empty install (the one exception).** A migration whose
+`down` is `Workshop.Migration.down(version: N)` reverses version N and
+later, and goes through only while what they made is still empty (a
+deploy rolled back before anyone used it); over data it refuses as
+above. Write it only in a migration you mean to roll back, for example
+while trying the library on a staging copy, never in one that reaches a
+database people use.
+
+**Options.** `up/1`, `adopt/1` and `down/1` take `lock_timeout:`
+(default `"5s"`; a Postgres interval such as `"500ms"` or `"1min"`, or an
+integer of milliseconds; `"0"` waits forever), set with `SET LOCAL
+lock_timeout` before their first statement. `up/1` takes
+`keep_one_owner_index:` ("Keeping one owner"). `down/1` takes
+`drop_data:` (only `true` counts). A call with nothing to do (a database already at
+the version) issues no statement but catalog reads.
+
+**Locks and failure.** Every statement the library issues is
+transactional DDL, run in the host migration's one transaction. When a
+lock cannot be had within `lock_timeout` (a long query holding `users`,
+say), Postgres fails the statement with `lock_not_available`, the
+migration raises, and the whole transaction rolls back: nothing of that
+migration is applied, the recorded version is unchanged, and running it
+again later is safe. A call outside a transaction is refused before it
+issues anything.
 
 | version | what |
 |---|---|
-| 1 | `users.workshop_role` (its check, and a unique partial index `users_one_workshop_owner`: one owner at most), the Workshop's tables |
+| 1 | `users.workshop_role` (its check, and a unique partial index `users_one_workshop_owner`: one owner at most; left out when the same call goes on to v2, which drops it), the Workshop's tables |
 | 2 | any number of owners: drops `users_one_workshop_owner` where it exists. `down(version: 2)` makes it again only while at most one account is an owner, and otherwise raises with a sentence saying so and changes nothing |
 | 3 | people to people: `workshop_messages.aside` (boolean, not null, default false, with a check: a person's text only), `workshop_tags` and `workshop_reactions` (docs/workshop.md, "The rows"). `down(version: 3)` drops the two tables and the column |
 | 4 | thread names: `workshop_threads.named` (boolean, not null, default false: a person has named the thread; docs/workshop.md, "Thread names"). `down(version: 4)` drops the column |
 | 5 | agents: `workshop_agents`, `workshop_threads.agent_id`, `workshop_messages.agent_id` and `handover_ref` (all nullable), a handover among an agent's kinds (v1's author check replaced by the same rule plus `handover`, a relaxation) and two checks of its own (docs/workshop.md, "The rows"). `down(version: 5)` drops the checks, the handovers, the columns and the table, and puts v1's author check back |
 | 6 | reaction notes: `workshop_reads.reactions_seen_at` (timestamp, not null, its default the moment of the migration, so every reaction before it counts as seen; docs/workshop.md, "The bell"). `down(version: 6)` drops the column |
-| 8 | personal pins: `workshop_pins` (`(user_id, thread_id)`, `pinned_at`; goes with the account and the thread). `down(version: 8)` drops it |
 | 7 | my agent: `workshop_presence`, `workshop_agent_prefs`, `workshop_agent_requests`, `workshop_agent_events`, `workshop_agent_event_reads`; `workshop_messages.routed` (default false: no row rewritten), `routed_agent_id`, `move_agent_id`; a person's `move` among their kinds (the author check relaxed again) and a check keeping `move_agent_id` to a move, validated as it is added (a scan of `workshop_messages` under its lock). `down(version: 7)` drops them, the moves with them, and puts the author check back |
+| 8 | personal pins: `workshop_pins` (`(user_id, thread_id)`, `pinned_at`; goes with the account and the thread). `down(version: 8)` drops it |
 
-An app that ran v1 adopts v2 with its own migration:
+Each `down(version: N)` above first locks, then counts, what it would
+take away: a table's rows, the rows whose value in a dropped column is
+set (an `aside`, a `named` thread, an `agent_id`, a `routed` line, any
+read mark's `reactions_seen_at`, any account's `workshop_role`), and the
+handovers and moves it deletes. Any count above zero and it refuses,
+changing nothing, unless `drop_data: true` (which skips the locks and
+counts). A `version:` that is not an integer from 1 to the newest raises
+an `ArgumentError` before anything, for `up/1` and `down/1` alike.
+
+**`down/1`'s locks.** It locks the Workshop tables it will drop or alter
+ACCESS EXCLUSIVE (it would take that lock anyway), then `users` SHARE
+(the lightest lock that stops every write, so no role is granted between
+the count and the drop, while reads go on), all until the commit. When
+it goes on to v1's down, dropping `users.workshop_role` and its check
+needs ACCESS EXCLUSIVE on `users`: an upgrade from the SHARE it holds,
+which is exactly the weaker-then-stronger order "The order rule" (below)
+keeps `up/1` from, and which can deadlock with an app transaction that
+read `users` and then writes it. That happens only on an explicit
+`down(version: 1)`, which a host should never have in a migration that
+reaches a database people use; run it with the app stopped.
+
+## Adopting tables you already have
+
+A host that made the Workshop's tables with its own migrations, before
+this library, holds them in v1's shape with no version recorded.
+`up/1` refuses such tables (`Workshop.Migration.ShapeError`: "...
+are here with no version recorded ...") until they are adopted:
+
+```elixir
+defmodule MyApp.Repo.Migrations.AdoptWorkshop do
+  use Ecto.Migration
+
+  def up do
+    # Checks the tables are v1's shape and records version 1; nothing else.
+    Workshop.Migration.adopt()
+    # Then the later versions, as for any host.
+    Workshop.Migration.up(version: 8)
+  end
+
+  # The tables held data before this migration: never drop them here.
+  def down, do: :ok
+end
+```
+
+The host keeps its own five (or however many) old migrations: on a
+fresh database (dev, CI) they make v1's shape and this migration adopts
+it the same way. `stamp(version: 1)` records the version without any
+check; it is there for an expert who has verified the shape by other
+means, and `adopt/1` is what a host wants.
+
+**What `adopt/1` verifies.** It reads the catalog only, then:
+
+- **The Workshop's v1 tables** (`workshop_threads`, `workshop_messages`,
+  `workshop_files`, `workshop_reads`, `workshop_releases`): all there,
+  each with exactly v1's columns (name; full type with its modifiers, as
+  `format_type` renders it, so `timestamp(3)` is not `timestamp`;
+  nullability; default; identity and generated columns are told apart:
+  none missing, none extra, none different) and exactly v1's constraints
+  (primary keys, foreign keys with their `ON DELETE`, checks: by name and
+  definition, none extra, since an extra check or key could refuse the
+  library's writes). Every v1 index by name and definition. An extra
+  index of the host's on them is allowed when it is not unique (it can
+  only make reads faster); an extra unique index is refused, and so is
+  any invalid index (`indisvalid` false: an interrupted `CREATE INDEX
+  CONCURRENTLY`).
+- **`users`**: `workshop_role` is `text`, nullable, no default, with v1's
+  check `users_workshop_role_known` exactly. v1's one-owner index
+  `users_one_workshop_owner` may be there (then it must be v1's, and
+  valid) or already dropped (v2 drops it anyway). Nothing else on `users`
+  is looked at: its other columns, indexes and constraints are the host's.
+- **No later table yet**: none of the tables v3, v5, v7 and v8 make
+  (`workshop_tags`, ..., `workshop_pins`) exists, since their
+  `create_if_not_exists` would take a foreign table as made.
+- **Nothing outside ties itself to them.** Refused, by table: a foreign
+  key from any other table (any schema) into a v1 table, since a delete
+  of the library's could then reach the host's rows (`ON DELETE CASCADE`)
+  or be refused by them; a trigger that is not Postgres's own
+  (`tgisinternal`), since the library's writes would run the host's code;
+  a rule; row level security enabled, or any policy, since either could
+  hide rows from the library or refuse its writes.
+- **Views are allowed.** A view or materialized view that reads the v1
+  tables only reads, and Postgres refuses to drop a table or column a
+  view depends on, so a later `down` fails instead of cascading. Each is
+  named: in a `Logger.warning` when `adopt/1` succeeds, and in its error
+  when it refuses.
+
+Definitions are compared as Postgres renders them (`format_type`,
+`pg_get_expr`, `pg_get_constraintdef`, `pg_get_indexdef`); NOT NULL is
+read from the columns, not from Postgres 18's NOT NULL constraints.
+**Deliberately not checked**: collations (a column's or the database's;
+they change sort order, never what can be stored), column order,
+storage, statistics and fill-factor settings, tablespaces, ownership and
+grants, comments (but the version), and the sequences behind the `id`
+columns beyond their defaults.
+
+**Timestamp precision is checked.** The library's timestamps are
+`timestamp` with microseconds (Ecto's `:utc_datetime_usec`); a host whose
+own migrations used `:utc_datetime` or `:naive_datetime` made
+`timestamp(0)` columns, and `adopt/1` refuses them ("expected ...
+timestamp without time zone ..., found ... timestamp(0) without time
+zone"). That is deliberate: the library writes and compares microseconds
+(a card's spending, a read mark's `reactions_seen_at`, the order of a
+thread's lines), and a column that rounds them to the second would make
+those comparisons wrong without an error. Such a host widens the columns
+in a migration of its own before adopting (`ALTER TABLE workshop_messages
+ALTER COLUMN inserted_at TYPE timestamp`, and so on for each one; raising
+a timestamp's precision does not rewrite the table), then adopts.
+
+When everything matches, `adopt/1` sets the lock timeout and issues one
+statement, `COMMENT ON TABLE public.workshop_threads IS '1'`, at once, so
+an `up/1` after it in the same migration sees version 1. When anything
+differs, it raises `Workshop.Migration.ShapeError` and changes nothing:
+
+```
+Workshop.Migration.adopt/1 refused: the tables here are not the Workshop's version 1, or something outside them is tied to them, so nothing was changed.
+  workshop_threads:
+    column title: expected title text not null, found title character varying(200) not null
+    foreign key host_orders_thread_id_fkey on public.host_orders references it (FOREIGN KEY (thread_id) REFERENCES workshop_threads(id) ON DELETE CASCADE): a delete here could reach that table's rows
+  workshop_messages:
+    missing column withdrawn_at timestamp without time zone null
+    trigger host_on_message: not the library's; its writes would run it
+Views that read these tables (allowed; they only read): public.host_thread_titles
+Bring them to v1's shape, and remove what ties other tables to them, with a migration of the host's own, then adopt again (docs/host.md, "Adopting tables you already have").
+```
+
+A database already at a version is left alone (`adopt/1` returns `:ok`);
+one with no `workshop_threads` at all is refused ("there is no
+workshop_threads table to adopt"): such a host runs `up/1`.
+
+**The order rule.** Within one call, every statement that needs ACCESS
+EXCLUSIVE on `users` runs before any statement that takes a weaker lock
+on it. A transaction that holds a weaker lock on `users` (the foreign
+keys' SHARE ROW EXCLUSIVE, say) and then asks for ACCESS EXCLUSIVE must
+wait for every other session's lock on `users`, while those sessions may
+be waiting for its own: an app transaction that has read `users` (ACCESS
+SHARE) and then writes it (ROW EXCLUSIVE, which conflicts with SHARE ROW
+EXCLUSIVE) waits for the migration, and the migration's ACCESS EXCLUSIVE
+waits for that transaction's ACCESS SHARE. Postgres detects the cycle
+and aborts one of them: a failed deploy, or a person's failed request.
+Taking the strongest lock first leaves no such cycle: the migration only
+ever waits, and with `lock_timeout` it gives up whole and can be retried.
+
+**The exact contact with the host's `users` table**, adopting a v1-shaped
+database and then `up(version: 8)` in one migration, in the order the
+statements run:
+
+| # | statement | lock on `users` | why |
+|---|---|---|---|
+| 1 | `adopt/1`: catalog reads (`pg_class`, `pg_attribute`, `pg_constraint`, `pg_index`, `pg_trigger`, `pg_policy`, `pg_rewrite`, `pg_depend`) | none | the check above |
+| 2 | `SET LOCAL lock_timeout = '5s'`, then the stamp `COMMENT ON TABLE public.workshop_threads IS '1'` | none | adopt |
+| 3 | v2, first: `DROP INDEX IF EXISTS "users_one_workshop_owner"` | ACCESS EXCLUSIVE, no scan (none when the index is already gone): from here to the commit nothing else reads or writes `users` | any number of owners |
+| 4 | v3: `ALTER TABLE workshop_messages ADD COLUMN aside ...` and its check, validated by one pass over `workshop_messages` | (held) | asides |
+| 5 | v3: `CREATE TABLE IF NOT EXISTS "workshop_tags"` (and `"workshop_reactions"`), each with `REFERENCES "users"("id")` | SHARE ROW EXCLUSIVE, no scan of `users` (the new tables are empty); already covered by 3 | a tag's and a reaction's account |
+| 6 | v4: `ALTER TABLE workshop_threads ADD COLUMN named ...` | (held) | thread names |
+| 7 | v5: `CREATE TABLE IF NOT EXISTS "workshop_agents"` (`REFERENCES "users"("id")`), its checks and indexes; `ALTER TABLE` adding `agent_id`, `status_agent_id`, `handover_ref`; the author check replaced and two new checks, validated by passes over `workshop_messages` | (held) | agents |
+| 8 | v6: `ALTER TABLE workshop_reads ADD COLUMN reactions_seen_at ...` | (held) | reaction notes |
+| 9 | v7: `CREATE TABLE IF NOT EXISTS` for `workshop_presence`, `workshop_agent_prefs`, `workshop_agent_requests`, `workshop_agent_events`, `workshop_agent_event_reads` (four of them `REFERENCES "users"("id")`), their checks and indexes; `ALTER TABLE workshop_messages` adding `routed`, `routed_agent_id`, `move_agent_id`; the author check replaced and one new check, validated by passes over `workshop_messages` | (held) | my agent |
+| 10 | v8: `CREATE TABLE IF NOT EXISTS "workshop_pins"` (`REFERENCES "users"("id")`) | (held) | pins |
+| 11 | the stamp `COMMENT ON TABLE public.workshop_threads IS '8'`, then the commit | all released at the commit | the version |
+
+So in one migration, **reads and writes of `users` wait from statement
+3 to the commit**: through the catalog changes on new, empty tables and
+on the Workshop's own (`ALTER TABLE` adding nullable columns or columns
+with constant defaults: no rewrite), and the passes over
+`workshop_messages` that validate v3's, v5's and v7's checks, whose
+length grows with the Workshop's messages, never with `users`.
+`lock_timeout` bounds how long the migration waits for a lock, never how
+long it holds it.
+
+From an empty database `up(version: 8)` runs the same way: first, v1's
+one statement on `users` itself, `ALTER TABLE users ADD COLUMN
+workshop_role text, ADD CONSTRAINT users_workshop_role_known CHECK
+(...)` (ACCESS EXCLUSIVE: no rewrite, one pass over `users` to check the
+new, all-null column), and v2's drop (a no-op there); then v1's three
+tables and the rest.
+
+**A busy `users` table: two migrations, one kind of lock each.** For a
+host that cannot have reads of `users` wait through steps 3 to 11, split
+the upgrade so each transaction holds at most one kind of lock on
+`users`:
+
+```elixir
+defmodule MyApp.Repo.Migrations.AdoptWorkshop do
+  use Ecto.Migration
+
+  # Only the index drop touches users: ACCESS EXCLUSIVE, no scan, held for
+  # an instant (the stamp follows, then the commit).
+  def up do
+    Workshop.Migration.adopt()
+    Workshop.Migration.up(version: 2)
+  end
+
+  def down, do: :ok
+end
+
+defmodule MyApp.Repo.Migrations.WorkshopToV8 do
+  use Ecto.Migration
+
+  # v3..v8: SHARE ROW EXCLUSIVE on users from the first foreign key to the
+  # commit: writes to users wait, reads do not.
+  def up, do: Workshop.Migration.up(version: 8)
+  def down, do: :ok
+end
+```
+
+The first blocks every query on `users` for the drop alone (no scan). The
+second blocks writes to `users`, never reads, from its first foreign key
+to its commit (the steps above from 5 on). Neither asks for a stronger
+lock on `users` than one it holds. If either cannot have its lock within
+`lock_timeout`, it fails whole, changes nothing and can simply be run
+again. A host that wants no ACCESS EXCLUSIVE on `users` at all keeps the
+one-owner index ("Keeping one owner", below). The migration test runs
+exactly these two and holds what each touches.
+
+## Keeping one owner
+
+`up(version: 8, keep_one_owner_index: true)` passes over v2 without
+dropping `users_one_workshop_owner`: the adoption with the least contact
+with `users` (no ACCESS EXCLUSIVE at all; only the later tables' foreign
+keys, SHARE ROW EXCLUSIVE). From an empty database it makes the index
+(SHARE, after the foreign keys). The database is then at the version
+asked with the index still there, and the index's presence is the
+record: v2 is behind the database, so no later `up/1`, kept or not,
+drops it, and re-running the same migration does nothing.
+
+While the index is there the Workshop allows one owner at most. A
+second owner's grant (`mix workshop.grant`, `Workshop.Release.grant/2`,
+`Workshop.Roles.grant/4`) is refused before anything is written, dry run
+or not, with `{:error, :one_owner_index}` and the sentence "This Workshop
+allows one owner at most (it keeps the users_one_workshop_owner index):
+make the owner a member first, or allow several owners with a migration
+calling Workshop.Migration.allow_several_owners()"; two grants racing
+past that check get the same answer from the index, never a raw unique
+violation.
+
+To allow several owners later, a migration of its own:
+
+```elixir
+defmodule MyApp.Repo.Migrations.WorkshopSeveralOwners do
+  use Ecto.Migration
+  # The drop alone: ACCESS EXCLUSIVE on users for an instant, no scan.
+  def up, do: Workshop.Migration.allow_several_owners()
+  def down, do: :ok
+end
+```
+
+It is idempotent (with the index gone it issues nothing), and at version
+1 it is exactly v2 (the drop and the stamp). Prefer this to
+`stamp(version: 2)` by hand: a stamp records a version without its
+statements, and a stamp re-run in the wrong place moves the version
+under the library.
+
+## What the migrations touch outside workshop_*
+
+Everything assumes the `public` schema and a `users` table there. The
+version and `adopt/1`'s checks name `public.` explicitly; the migrations'
+own statements (`ALTER TABLE users`, `CREATE TABLE ... REFERENCES
+"users"`, the `DO` blocks' `ALTER TABLE workshop_...`) are unqualified
+and so follow the connection's `search_path`, and every catalog lookup
+before them uses `to_regclass('<table>')`, which resolves through the
+same `search_path`: what is checked is what is altered, and another
+schema's same-named objects are never mistaken for the Workshop's. Run
+the migrations with `public` first on the `search_path` (Postgres's
+default).
+
+Only that `users` table, and only:
+
+- **Its role column and check** (v1, first in its call): the catalog is
+  read first, and a statement is issued only for what is missing. When
+  both are missing, `ALTER TABLE users ADD COLUMN workshop_role text, ADD
+  CONSTRAINT users_workshop_role_known CHECK (...)`: one statement,
+  ACCESS EXCLUSIVE, which adds a nullable column with no default (no
+  rewrite) and checks the new, all-null column (one pass over `users`).
+  When the column is there and the check is not, `ALTER TABLE users ADD
+  CONSTRAINT ...` alone (the same lock and pass). When both are there,
+  nothing.
+- **The one-owner index**: v1 makes it only when it is to stay (a call
+  that stops at v1, or `keep_one_owner_index: true`), last in its call
+  (`CREATE UNIQUE INDEX`: SHARE, writes wait, one pass); v2 drops it with
+  `DROP INDEX IF EXISTS`, first in its call (ACCESS EXCLUSIVE, no pass),
+  as does `allow_several_owners/1`.
+- **Foreign keys to `users(id)`** from the Workshop's own new tables (v1:
+  three tables; v3, v5, v7, v8: eight more): SHARE ROW EXCLUSIVE, no scan
+  of `users`.
+- **Reads**: the catalog; `down/1`'s count (`SELECT count(*) FROM users
+  WHERE workshop_role IS NOT NULL`, after `LOCK TABLE users IN SHARE
+  MODE`); v2's down counts owners.
+- **`down/1` with data dropped**: `down(version: 1, drop_data: true)`
+  alone drops anything of `users`: `DROP INDEX IF EXISTS
+  "users_one_workshop_owner"`, `ALTER TABLE users DROP CONSTRAINT IF
+  EXISTS users_workshop_role_known`, `ALTER TABLE "users" DROP COLUMN IF
+  EXISTS "workshop_role"` (ACCESS EXCLUSIVE).
+
+Every lock is held until the host migration commits.
+
+Never: an INSERT, UPDATE, DELETE, TRUNCATE, MERGE or COPY into any table
+but the Workshop's own (v5's and v7's downs delete handovers and moves
+from `workshop_messages`, and only with `drop_data: true` when there are
+any), nor any statement naming another host table, nor any `EXECUTE` of
+text built at run time. The operator tasks (`mix workshop.grant`,
+`revoke`), not the migrations, write `users.workshop_role`.
+
+## Upgrading
+
+A host on version N adopts a later library with a migration of its own;
+each keeps `def down, do: :ok` (see "Reversing an empty install" above
+for the one exception). An app that ran v1 adopts v2:
 
 ```elixir
 defmodule MyApp.Repo.Migrations.WorkshopSeveralOwners do
@@ -209,7 +549,7 @@ defmodule MyApp.Repo.Migrations.WorkshopSeveralOwners do
   # Drops a uniqueness rule: a relaxation, so code still running v1's
   # library (during a rolling deploy) works on the new schema.
   def up, do: Workshop.Migration.up(version: 2)
-  def down, do: Workshop.Migration.down(version: 2)
+  def down, do: :ok
 end
 ```
 
@@ -224,7 +564,7 @@ defmodule MyApp.Repo.Migrations.WorkshopPeopleChat do
   # A column with a constant default (no row rewritten) and two new
   # tables: expand-only.
   def up, do: Workshop.Migration.up(version: 3)
-  def down, do: Workshop.Migration.down(version: 3)
+  def down, do: :ok
 end
 ```
 
@@ -235,8 +575,8 @@ deploy's; an app that runs more than one machine and cares should let the
 deploy finish before people write asides (a single machine has no such
 window).
 
-An app on v3 adopts v4 the same way (`up(version: 4)`, `down(version:
-4)`): one column with a constant default, expand-only. During a rolling
+An app on v3 adopts v4 the same way (`up(version: 4)`, `def down, do:
+:ok`): one column with a constant default, expand-only. During a rolling
 deploy a person's rename through a machine on v3's library leaves the flag
 unset, so the agent could still rename that thread once; nothing else
 differs.
@@ -248,13 +588,15 @@ defmodule MyApp.Repo.Migrations.WorkshopAgents do
   use Ecto.Migration
   # A new table, three nullable columns and a check relaxed: expand-only.
   def up, do: Workshop.Migration.up(version: 5)
-  def down, do: Workshop.Migration.down(version: 5)
+  def down, do: :ok
 end
 ```
 
 v5 adds its two new checks validated at once: one scan of
-`workshop_messages` under its lock as the migration runs, a moment at a
-Workshop's size.
+`workshop_messages` under its lock as the migration runs, its length
+growing with the Workshop's messages (and, in a run that reaches v5, with
+writes to `users` waiting meanwhile: "The exact contact with the host's
+`users` table" above).
 
 Nothing changes until an operator mints a builder: every thread and every
 agent message before v5 is the deployer's, and with no builder the agent
@@ -366,8 +708,9 @@ routes, same page, same socket.
 
 v7's two new checks (the author rule relaxed, and `move_agent_id` kept to
 a move) are validated as they are added: a full scan of
-`workshop_messages` under its lock. That is a moment at a Workshop's
-usual size; a host with a very large messages table can add them `NOT
+`workshop_messages` under its lock, while writes to `users` wait (the
+foreign keys before it hold SHARE ROW EXCLUSIVE on it to the commit); its
+length grows with the Workshop's messages. A host with a very large messages table can add them `NOT
 VALID` and `VALIDATE CONSTRAINT` after, in its own migration. A thread
 moved to a builder may show that builder, from a low cursor, the thread's
 lines from before v7 (they were not routed when written, so they follow

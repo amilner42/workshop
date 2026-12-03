@@ -25,7 +25,11 @@ defmodule Workshop.BinWorkshopTest do
       {"WORKSHOP_CONFIG_DIR", dir()},
       {"WORKSHOP_TEST_VERDICT", nil},
       {"WORKSHOP_ENV_PREFIX", nil},
-      {"WORKSHOP_API_PATH", nil}
+      {"WORKSHOP_API_PATH", nil},
+      {"WORKSHOP_DEFAULT_URL", nil},
+      {"APP_WORKSHOP_DEFAULT_URL", nil},
+      {"APP_WORKSHOP_URL", nil},
+      {"APP_WORKSHOP_TOKEN", nil}
     ]
     |> Enum.reject(fn {k, _} -> List.keymember?(extra, k, 0) end)
     |> Kernel.++(extra)
@@ -317,6 +321,89 @@ defmodule Workshop.BinWorkshopTest do
     # The environment's URL beats the file's.
     assert {out, 2} = run(["threads"], [{"WORKSHOP_URL", "http://env.example"} | env])
     assert out =~ "env.example"
+
+    # Under a prefix the plain names count nowhere: the prefix's token in
+    # the environment and only a plain URL in the file stop at "no URL",
+    # and nothing is sent to that URL.
+    File.write!(file, "WORKSHOP_URL=http://plain.example\nWORKSHOP_TOKEN=plain\n")
+
+    mixed = [
+      {"WORKSHOP_ENV_PREFIX", "APP_"},
+      {"APP_WORKSHOP_TOKEN", "t"},
+      {"WORKSHOP_URL", "http://env-plain.example"} | env
+    ]
+
+    assert {out, 2} = run(["threads"], mixed)
+    assert out =~ "no URL: set APP_WORKSHOP_URL"
+    refute out =~ "plain.example"
+
+    # ... and a plain token, in either place, is no token for the prefix.
+    File.write!(file, "APP_WORKSHOP_URL=http://127.0.0.1:9\nWORKSHOP_TOKEN=plain\n")
+
+    assert {out, 3} =
+             run(["threads"], [{"WORKSHOP_ENV_PREFIX", "APP_"}, {"WORKSHOP_TOKEN", "plain"} | env])
+
+    assert out =~ "no token: set APP_WORKSHOP_TOKEN"
+  end
+
+  test "WORKSHOP_DEFAULT_URL only when neither the environment nor the env file names a URL" do
+    default = [{"WORKSHOP_DEFAULT_URL", "http://default.example"}]
+
+    # Nothing names a URL: the default is used, said on stderr with its
+    # origin, and checked as any URL is (refused here: no request is made).
+    assert {out, 2} = run(["threads"], default)
+    assert out =~ "workshop: no URL set; using the default, http://default.example\n"
+
+    # The environment's URL wins.
+    assert {out, 2} = run(["threads"], [{"WORKSHOP_URL", "http://env.example"} | default])
+    assert out =~ "env.example"
+    refute out =~ "default"
+
+    # The env file's URL wins, whether the token comes from the file ...
+    d = dir()
+    file = Path.join(d, "workshop.env")
+    File.write!(file, "WORKSHOP_TOKEN=t\nWORKSHOP_URL=http://file.example\n")
+    File.chmod!(file, 0o600)
+    env = [{"WORKSHOP_TOKEN", nil}, {"WORKSHOP_CONFIG_DIR", d} | default]
+    assert {out, 2} = run(["threads"], env)
+    assert out =~ "file.example"
+    refute out =~ "default"
+
+    # ... or from the environment: a URL in the file is never passed over.
+    from_env = [{"WORKSHOP_TOKEN", "t"}, {"WORKSHOP_CONFIG_DIR", d} | default]
+    assert {out, 2} = run(["threads"], from_env)
+    assert out =~ "file.example"
+    refute out =~ "default"
+
+    # A file without a URL: the default.
+    File.write!(file, "WORKSHOP_TOKEN=t\n")
+    assert {out, 2} = run(["threads"], env)
+    assert out =~ "using the default, http://default.example"
+
+    # Under a prefix only the prefixed default counts: one app's token never
+    # goes to another's default.
+    prefixed = [
+      {"WORKSHOP_ENV_PREFIX", "APP_"},
+      {"APP_WORKSHOP_DEFAULT_URL", "http://prefixed-default.example:8443/x"} | default
+    ]
+
+    assert {out, 2} =
+             run(["threads"], [{"WORKSHOP_TOKEN", nil}, {"APP_WORKSHOP_TOKEN", "t"} | prefixed])
+
+    assert out =~ "using the default, http://prefixed-default.example:8443\n"
+
+    assert {out, 2} =
+             run(["threads"], [
+               {"WORKSHOP_ENV_PREFIX", "APP_"},
+               {"APP_WORKSHOP_TOKEN", "t"} | default
+             ])
+
+    assert out =~ "no URL"
+    refute out =~ "default.example"
+
+    # Unset: no URL, as before.
+    assert {out, 2} = run(["threads"])
+    assert out =~ "no URL"
   end
 
   describe "against the test endpoint" do
@@ -339,6 +426,23 @@ defmodule Workshop.BinWorkshopTest do
           ]),
         stderr_to_stdout: true
       )
+    end
+
+    test "a WORKSHOP_DEFAULT_URL that names the app is where the request goes", c do
+      {out, 0} =
+        System.cmd(@workshop, ["whoami"],
+          env:
+            clean_env([
+              {"WORKSHOP_DEFAULT_URL", c.url},
+              {"WORKSHOP_TOKEN", token()},
+              {"WORKSHOP_CONFIG_DIR", c.config}
+            ]),
+          stderr_to_stdout: true
+        )
+
+      [said, json] = String.split(out, "\n", trim: true)
+      assert said == "workshop: no URL set; using the default, #{c.url}"
+      assert Jason.decode!(json)["agent"]["kind"] == "deployer"
     end
 
     test "an aside is never the agent's: wait, thread, threads and file pass over it", c do
@@ -537,15 +641,25 @@ defmodule Workshop.BinWorkshopTest do
       {out, 0} = live(c, ["thread", "#{thread}"])
       assert length(Jason.decode!(out)["messages"]) >= 4
 
-      # A wrong token is 4; the prefix's token is read first.
+      # A wrong token is 4; under a prefix only the prefix's names are read.
       assert {_, 4} = live(c, ["threads"], [{"WORKSHOP_TOKEN", "wrong-" <> token()}])
 
       assert {_, 0} =
                live(c, ["threads"], [
                  {"WORKSHOP_TOKEN", "wrong"},
                  {"WORKSHOP_ENV_PREFIX", "APP_"},
+                 {"APP_WORKSHOP_TOKEN", token()},
+                 {"APP_WORKSHOP_URL", c.url}
+               ])
+
+      # The plain URL is not the prefix's: nothing is sent to it.
+      assert {out, 2} =
+               live(c, ["threads"], [
+                 {"WORKSHOP_ENV_PREFIX", "APP_"},
                  {"APP_WORKSHOP_TOKEN", token()}
                ])
+
+      assert out =~ "no URL: set APP_WORKSHOP_URL"
 
       # Another mount path names nothing here.
       assert {_, 4} = live(c, ["threads"], [{"WORKSHOP_API_PATH", "/api/other"}])
