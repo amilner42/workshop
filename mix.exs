@@ -13,7 +13,10 @@ defmodule Workshop.MixProject do
       deps: deps(),
       description:
         "A private chat inside a Phoenix app where role-holders talk to a development agent.",
-      package: [licenses: ["MIT"], files: ~w(lib bin docs mix.exs README.md CHANGELOG.md LICENSE)],
+      package: [
+        licenses: ["MIT"],
+        files: ~w(lib bin docs skills mix.exs README.md CHANGELOG.md LICENSE)
+      ],
       docs: [main: "readme", extras: ["README.md", "CHANGELOG.md"]]
     ]
   end

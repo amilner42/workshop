@@ -1,0 +1,345 @@
+defmodule Workshop.Skills do
+  @moduledoc """
+  The library's skills (`skills/<name>/` in this repo) copied into a host
+  as managed files (docs/host.md, "Skills"; skills/README.md).
+
+  Each library skill `skills/<name>/` becomes `<dir>/workshop-<name>/` in
+  the host (`dir` defaults to `.claude/skills`, relative to the current
+  directory):
+
+    * every file is copied byte for byte, except that a Markdown file
+      carries `notice/0` on a line of its own (in a `SKILL.md`, the first
+      line after the frontmatter, so the frontmatter still parses), and a
+      `SKILL.md`'s frontmatter `name` becomes `workshop-<name>`, its folder's
+      name, so an agent loads it under that name;
+    * `<dir>/.workshop-skills.lock` (JSON) records the library's version,
+      its commit when the library's checkout is a git checkout, and the
+      sha256 of every managed file as written. A file is managed exactly
+      when the lock names it: a licence file, which carries no notice, too.
+
+  A managed file whose bytes differ from the lock's hash was edited in the
+  host: never overwritten or removed without `force: true`. A file in the
+  lock whose library skill (or file) is gone is removed. Nothing outside
+  `workshop-*` folders, and nothing the lock does not name, is ever
+  touched (a file already at a library path that is not in the lock and
+  differs from the library's is treated as a host edit).
+
+  `diff/1` and `check!/1` compare the files (and the lock's hashes) with
+  what the library would write now; the lock's version and commit are a
+  record, rewritten by the next write.
+  """
+
+  @lock_name ".workshop-skills.lock"
+  @prefix "workshop-"
+  @root Path.expand("../..", __DIR__)
+
+  defmodule OutOfDate do
+    @moduledoc "Raised by `Workshop.Skills.check!/1`: the message lists every difference."
+    defexception [:message, :diff]
+  end
+
+  @doc "The line every copied Markdown file carries."
+  def notice do
+    "<!-- Managed by the workshop library: edit it there, not here. " <>
+      "`mix workshop.skills --write` replaces this file. -->"
+  end
+
+  @doc "The lock's file name, inside the destination directory."
+  def lock_name, do: @lock_name
+
+  @doc "The library checkout these skills come from (holds `skills/`)."
+  def library_root, do: @root
+
+  @doc """
+  What a write would do, without writing: `%{dir, version, commit,
+  entries, lock}`. Each entry is `%{path, action}` (`path` relative to
+  `dir`), `action` one of `:create`, `:update`, `:unchanged`,
+  `:host_edited` (would overwrite only with force), `:remove`,
+  `:remove_edited` (gone from the library and edited in the host: removed
+  only with force) or `:forget` (gone from the library and from the disk:
+  the lock alone drops it). Removals come first, then the rest by path.
+  `lock` is `:create`, `:update` or `:unchanged`.
+
+  Options: `dir:` (default `.claude/skills`), `library:` (default
+  `library_root/0`).
+  """
+  def plan(opts \\ []) do
+    dir = Path.expand(Keyword.get(opts, :dir, ".claude/skills"))
+    library = Keyword.get(opts, :library, @root)
+    wanted = library_files(library)
+    {lock_state, locked} = read_lock(dir)
+
+    present =
+      Enum.map(wanted, fn {path, content} ->
+        %{
+          path: path,
+          action: action(dir, path, sha(content), Map.get(locked, path)),
+          content: content
+        }
+      end)
+
+    gone =
+      locked
+      |> Map.keys()
+      |> Enum.reject(&Map.has_key?(wanted, &1))
+      |> Enum.map(fn path -> %{path: path, action: gone_action(dir, path, locked[path])} end)
+
+    version = Workshop.version()
+    commit = commit(library)
+    files = Map.new(wanted, fn {path, content} -> {path, sha(content)} end)
+    lock_json = encode_lock(version, commit, files)
+
+    lock =
+      cond do
+        lock_state == :missing -> :create
+        File.read!(Path.join(dir, @lock_name)) == lock_json -> :unchanged
+        true -> :update
+      end
+
+    %{
+      dir: dir,
+      version: version,
+      commit: commit,
+      entries: Enum.sort_by(gone, & &1.path) ++ Enum.sort_by(present, & &1.path),
+      lock: lock,
+      lock_files: files,
+      lock_json: lock_json,
+      locked: locked
+    }
+  end
+
+  @doc """
+  Writes the plan: creates and updates, removes what left the library,
+  then the lock (only when it changed, so a second write touches nothing).
+  Without `force: true` a host edit refuses the whole write, which then
+  changes nothing: `{:error, {:host_edited, paths}}`. Otherwise `{:ok,
+  plan}` (the plan as it was before the write).
+  """
+  def write(opts \\ []) do
+    plan = plan(opts)
+    force = Keyword.get(opts, :force, false)
+    edited = for e <- plan.entries, e.action in [:host_edited, :remove_edited], do: e.path
+
+    if edited != [] and not force do
+      {:error, {:host_edited, edited}}
+    else
+      Enum.each(plan.entries, &apply_entry(plan.dir, &1))
+      if plan.lock != :unchanged, do: put(Path.join(plan.dir, @lock_name), plan.lock_json)
+      {:ok, plan}
+    end
+  end
+
+  @doc """
+  Every difference between the host's managed copy and the library, `[]`
+  when they match: `{:missing, path}`, `{:stale, path}` (an older copy of
+  the library's), `{:edited, path}` (changed in the host, or a host file
+  where a library file goes), `{:removed, path}` (its skill left the
+  library; still on disk) and `{:lock, name}` (the lock is missing or its
+  hashes are not the library's).
+  """
+  def diff(opts \\ []) do
+    plan = plan(opts)
+
+    files =
+      Enum.flat_map(plan.entries, fn
+        %{action: :create, path: p} -> [{:missing, p}]
+        %{action: :update, path: p} -> [{:stale, p}]
+        %{action: a, path: p} when a in [:host_edited, :remove_edited] -> [{:edited, p}]
+        %{action: :remove, path: p} -> [{:removed, p}]
+        _ -> []
+      end)
+
+    # The lock is named only when the files match: any file difference
+    # already says why its hashes differ.
+    if files == [] and (plan.lock == :create or plan.locked != plan.lock_files),
+      do: [{:lock, @lock_name}],
+      else: files
+  end
+
+  @doc """
+  `:ok` when every managed file matches the library, else raises
+  `Workshop.Skills.OutOfDate` listing the differences (the same list as
+  `mix workshop.skills --check`). A host's test, in one line:
+
+      test "skills match the library", do: assert Workshop.Skills.check!() == :ok
+  """
+  def check!(opts \\ []) do
+    case diff(opts) do
+      [] -> :ok
+      diff -> raise OutOfDate, message: format_diff(diff, opts), diff: diff
+    end
+  end
+
+  @doc "The text `check!/1` and `--check` give for a non-empty diff."
+  def format_diff(diff, opts \\ []) do
+    dir = Keyword.get(opts, :dir, ".claude/skills")
+
+    head =
+      "The workshop skills in #{dir} differ from the workshop library #{Workshop.version()}. " <>
+        "Run `mix workshop.skills --write` (it refuses to overwrite a host edit without --force; " <>
+        "a change belongs in the library):"
+
+    lines =
+      Enum.map(diff, fn {kind, path} ->
+        "  " <> String.pad_trailing(Atom.to_string(kind), 10) <> " " <> path <> why(kind)
+      end)
+
+    Enum.join([head | lines], "\n")
+  end
+
+  defp why(:missing), do: ""
+  defp why(:stale), do: " (an older copy of the library's)"
+  defp why(:edited), do: " (edited in the host)"
+  defp why(:removed), do: " (its skill is no longer in the library)"
+  defp why(:lock), do: " (missing, or its hashes are not the library's)"
+
+  # ---- the library ----
+
+  defp library_files(library) do
+    skills = Path.join(library, "skills")
+
+    skills
+    |> File.ls!()
+    |> Enum.sort()
+    |> Enum.filter(&File.dir?(Path.join(skills, &1)))
+    |> Enum.reject(&String.starts_with?(&1, "."))
+    |> Enum.flat_map(fn name ->
+      folder = Path.join(skills, name)
+
+      Path.wildcard(Path.join(folder, "**"))
+      |> Enum.filter(&File.regular?/1)
+      |> Enum.map(fn file ->
+        rel = Path.relative_to(file, folder)
+        {@prefix <> name <> "/" <> rel, copy(name, rel, File.read!(file), file)}
+      end)
+    end)
+    |> Map.new()
+  end
+
+  defp copy(name, "SKILL.md", text, file) do
+    case Regex.run(~r/\A---\n(.*?\n)---\n(.*)\z/s, text) do
+      [_, front, body] ->
+        unless front =~ ~r/^name: #{Regex.escape(name)}\n/m do
+          raise ArgumentError,
+                "#{Path.relative_to(file, @root)}: the frontmatter's name must be #{name}"
+        end
+
+        front =
+          String.replace(front, ~r/^name: .*\n/m, "name: #{@prefix}#{name}\n", global: false)
+
+        "---\n" <> front <> "---\n" <> notice() <> "\n" <> body
+
+      nil ->
+        raise ArgumentError, "#{Path.relative_to(file, @root)}: no frontmatter"
+    end
+  end
+
+  defp copy(_name, rel, text, _file) do
+    if Path.extname(rel) == ".md", do: notice() <> "\n\n" <> text, else: text
+  end
+
+  defp commit(library) do
+    if File.exists?(Path.join(library, ".git")) do
+      try do
+        case System.cmd("git", ["-C", library, "rev-parse", "HEAD"], stderr_to_stdout: true) do
+          {sha, 0} -> String.trim(sha)
+          _ -> nil
+        end
+      rescue
+        ErlangError -> nil
+      end
+    end
+  end
+
+  # ---- the host ----
+
+  defp action(dir, path, want, locked) do
+    case File.read(Path.join(dir, path)) do
+      {:error, _} -> :create
+      {:ok, bytes} -> existing_action(sha(bytes), want, locked)
+    end
+  end
+
+  defp existing_action(have, have, _locked), do: :unchanged
+  defp existing_action(have, _want, have), do: :update
+  defp existing_action(_have, _want, _locked), do: :host_edited
+
+  defp gone_action(dir, path, locked) do
+    case File.read(Path.join(dir, path)) do
+      {:error, _} -> :forget
+      {:ok, bytes} -> if sha(bytes) == locked, do: :remove, else: :remove_edited
+    end
+  end
+
+  defp apply_entry(dir, %{action: a, path: path, content: content})
+       when a in [:create, :update, :host_edited],
+       do: put(Path.join(dir, path), content)
+
+  defp apply_entry(dir, %{action: a, path: path}) when a in [:remove, :remove_edited] do
+    file = Path.join(dir, path)
+    File.rm!(file)
+    prune(Path.dirname(file), dir)
+  end
+
+  defp apply_entry(_dir, _entry), do: :ok
+
+  # Empty folders left by a removal, up to (never including) the dir.
+  defp prune(folder, dir) do
+    if folder != dir and String.starts_with?(folder, dir <> "/") and File.ls!(folder) == [] do
+      File.rmdir!(folder)
+      prune(Path.dirname(folder), dir)
+    end
+  end
+
+  defp put(path, content) do
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, content)
+  end
+
+  # The lock: {:missing | :present, %{path => sha}}. Only entries the
+  # library could have written count (a `workshop-*` folder, no `..`, no
+  # absolute path): any other is ignored, so the lock can never point a
+  # removal outside the managed folders.
+  defp read_lock(dir) do
+    with {:ok, text} <- File.read(Path.join(dir, @lock_name)),
+         {:ok, %{"files" => files}} when is_map(files) <- Jason.decode(text) do
+      {:present,
+       for({path, sha} <- files, managed_path?(path), is_binary(sha), into: %{}, do: {path, sha})}
+    else
+      {:error, :enoent} -> {:missing, %{}}
+      _ -> {:present, %{}}
+    end
+  end
+
+  defp managed_path?(path) do
+    parts = Path.split(path)
+
+    String.starts_with?(path, @prefix) and Path.type(path) == :relative and
+      ".." not in parts and "." not in parts and length(parts) >= 2
+  end
+
+  defp encode_lock(version, commit, files) do
+    entries =
+      files
+      |> Enum.sort()
+      |> Enum.map(fn {path, sha} ->
+        "    " <> Jason.encode!(path) <> ": " <> Jason.encode!(sha)
+      end)
+
+    Enum.join(
+      [
+        "{",
+        "  \"library\": \"workshop\",",
+        "  \"version\": " <> Jason.encode!(version) <> ",",
+        "  \"commit\": " <> Jason.encode!(commit) <> ",",
+        "  \"files\": {",
+        Enum.join(entries, ",\n"),
+        "  }",
+        "}"
+      ],
+      "\n"
+    ) <> "\n"
+  end
+
+  defp sha(bytes), do: :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
+end
