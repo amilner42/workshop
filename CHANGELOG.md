@@ -74,6 +74,28 @@ overlay or CSS.
 - **The page** draws `truth` and `dispute` lines as quiet lines; the
   knowledge page is a later release.
 
+## 0.3.2
+
+Follow-ups to the skills. No migration (the migration version stays 9).
+
+What a host must do: `mix workshop.skills --write` and commit the result
+(one skill's text changed).
+
+- **A file the disk refuses while writing** (a folder not writable, a
+  read-only file system, a temporary name already taken) is one line,
+  `Workshop.Skills.Error`, like every other refusal; a temporary name
+  someone else holds is left as it is.
+- **Strays**: a temporary file a killed run left in a `workshop-*` folder
+  the lock or the library names (`.<name>.workshop-tmp-<n>`) is listed by
+  the dry run as `stray`, fails `--check`, and is removed by `--write`.
+  Such names are safe to delete. A host's own folders are never looked in.
+  A write that fails after making its temporary file (a full disk) removes
+  it first; an unreadable folder or file is one line too.
+- **`postgres-migrations`**: the NOT NULL recipe's precondition made exact
+  (a default covers only writes that omit the column; also confirm no
+  running release writes NULL explicitly), and the non-transactional
+  recipe belongs in `up/0` and `down/0`, never `change/0`.
+
 ## 0.3.1
 
 Skills, and the command that copies them into a host. No migration

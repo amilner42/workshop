@@ -77,8 +77,11 @@ defmodule Workshop.Skills do
   `:unchanged`, `:host_edited` (would overwrite only with force),
   `:remove`, `:remove_edited` (gone from the library and edited in the
   host: removed only with force) or `:forget` (gone from the library and
-  from the disk: the lock alone drops it). Removals come first, then the
-  rest by path. `lock` is `:create`, `:update` or `:unchanged`.
+  from the disk: the lock alone drops it) or `:stray` (a temporary file,
+  `.<name>.workshop-tmp-<n>`, that a killed run left in a `workshop-*`
+  folder the lock or the library names, never a host's own: removed by the
+  next write). Removals and strays come first, then
+  the rest by path. `lock` is `:create`, `:update` or `:unchanged`.
   `gitattributes_hint` is a sentence while the host's `.gitattributes` (in
   `root`) has no `<dir>/workshop-*/** -text` line, else nil.
 
@@ -110,6 +113,10 @@ defmodule Workshop.Skills do
       |> Enum.reject(&Map.has_key?(wanted, &1))
       |> Enum.map(fn path -> %{path: path, action: gone_action(dir, path, locked[path])} end)
 
+    strays =
+      for path <- strays(dir, Map.keys(wanted) ++ Map.keys(locked)),
+          do: %{path: path, action: :stray}
+
     version = Workshop.version()
     commit = commit(library)
     files = Map.new(wanted, fn {path, content} -> {path, sha(content)} end)
@@ -126,7 +133,7 @@ defmodule Workshop.Skills do
       dir: dir,
       version: version,
       commit: commit,
-      entries: Enum.sort_by(gone, & &1.path) ++ Enum.sort_by(present, & &1.path),
+      entries: Enum.sort_by(gone ++ strays, & &1.path) ++ Enum.sort_by(present, & &1.path),
       lock: lock,
       lock_files: files,
       lock_json: lock_json,
@@ -146,8 +153,9 @@ defmodule Workshop.Skills do
     plan = plan(opts)
     force = Keyword.get(opts, :force, false)
     edited = for e <- plan.entries, e.action in [:host_edited, :remove_edited], do: e.path
-    # Test hooks: a crash between files, a look at a file before its rename.
-    hooks = Keyword.take(opts, [:before_rename, :after_put])
+    # Test hooks: a crash between files, a look at (or a race for) a
+    # temporary file.
+    hooks = Keyword.take(opts, [:before_write, :write_file, :before_rename, :after_put])
 
     if edited != [] and not force do
       {:error, {:host_edited, edited}}
@@ -159,14 +167,38 @@ defmodule Workshop.Skills do
 
       {:ok, plan}
     end
+  rescue
+    # What the disk refuses after planning (a folder not writable, a
+    # read-only file system, a temporary name taken) is one line too.
+    e in [File.Error, File.RenameError] ->
+      message =
+        "could not #{e.action} #{shown_file_error(e, opts)}: #{reason(e)}; " <>
+          "stopped there, and the next --write picks up from what is on disk"
+
+      reraise Error, [message: message], __STACKTRACE__
   end
+
+  defp shown_file_error(e, opts) do
+    dir = Path.expand(Keyword.get(opts, :dir, ".claude/skills"))
+    path = if is_struct(e, File.RenameError), do: e.destination, else: e.path
+    shown = path |> to_string() |> Path.relative_to(dir)
+
+    # Writing a temporary file is writing the file it becomes; removing a
+    # stray names the stray itself.
+    if String.starts_with?(e.action, "remove"),
+      do: shown,
+      else: String.replace(shown, ~r/(^|\/)\.([^\/]+)\.workshop-tmp-\d+$/, "\\1\\2")
+  end
+
+  defp reason(e), do: :file.format_error(e.reason) |> to_string()
 
   @doc """
   Every difference between the host's managed copy and the library, `[]`
   when they match: `{:missing, path}`, `{:stale, path}` (an older copy of
   the library's), `{:edited, path}` (changed in the host, or a host file
   where a library file goes), `{:removed, path}` (its skill left the
-  library; still on disk) and `{:lock, name}` (the lock is missing or its
+  library; still on disk), `{:stray, path}` (a killed run's temporary
+  file) and `{:lock, name}` (the lock is missing or its
   hashes are not the library's).
   """
   def diff(opts \\ []) do
@@ -178,6 +210,7 @@ defmodule Workshop.Skills do
         %{action: :update, path: p} -> [{:stale, p}]
         %{action: a, path: p} when a in [:host_edited, :remove_edited] -> [{:edited, p}]
         %{action: :remove, path: p} -> [{:removed, p}]
+        %{action: :stray, path: p} -> [{:stray, p}]
         _ -> []
       end)
 
@@ -227,6 +260,7 @@ defmodule Workshop.Skills do
   defp why(:edited), do: " (edited in the host)"
   defp why(:removed), do: " (its skill is no longer in the library)"
   defp why(:lock), do: " (missing, or its hashes are not the library's)"
+  defp why(:stray), do: " (a temporary file an interrupted run left; --write removes it)"
 
   # ---- the library ----
 
@@ -373,7 +407,8 @@ defmodule Workshop.Skills do
 
   defp action(dir, path, want, locked) do
     case File.read(Path.join(dir, path)) do
-      {:error, _} -> :create
+      {:error, :enoent} -> :create
+      {:error, reason} -> unreadable!(path, reason)
       {:ok, bytes} -> existing_action(sha(bytes), want, locked)
     end
   end
@@ -384,14 +419,21 @@ defmodule Workshop.Skills do
 
   defp gone_action(dir, path, locked) do
     case File.read(Path.join(dir, path)) do
-      {:error, _} -> :forget
+      {:error, :enoent} -> :forget
+      {:error, reason} -> unreadable!(path, reason)
       {:ok, bytes} -> if sha(bytes) == locked, do: :remove, else: :remove_edited
     end
   end
 
+  defp unreadable!(path, reason),
+    do: fail!("#{path} cannot be read (#{:file.format_error(reason)})")
+
   defp apply_entry(dir, %{action: a, path: path, content: content}, hooks)
        when a in [:create, :update, :host_edited],
        do: put(Path.join(dir, path), content, hooks)
+
+  defp apply_entry(dir, %{action: :stray, path: path}, _hooks),
+    do: File.rm!(Path.join(dir, path))
 
   defp apply_entry(dir, %{action: a, path: path}, _hooks)
        when a in [:remove, :remove_edited] do
@@ -417,9 +459,25 @@ defmodule Workshop.Skills do
     File.mkdir_p!(folder)
     unique = System.unique_integer([:positive])
     tmp = Path.join(folder, ".#{Path.basename(path)}.workshop-tmp-#{unique}")
+    if f = hooks[:before_write], do: f.(tmp)
+    write_file = hooks[:write_file] || (&File.write/3)
+
+    # Exclusive: a name already there (EEXIST) is someone else's, kept. Any
+    # other failure (a full disk) may leave our half-written file: removed
+    # before the error goes up.
+    case write_file.(tmp, content, [:exclusive]) do
+      :ok ->
+        :ok
+
+      {:error, :eexist} ->
+        raise File.Error, reason: :eexist, action: "write to file", path: tmp
+
+      {:error, reason} ->
+        File.rm(tmp)
+        raise File.Error, reason: reason, action: "write to file", path: tmp
+    end
 
     try do
-      File.write!(tmp, content, [:exclusive])
       if f = hooks[:before_rename], do: f.(tmp, path)
       File.rename!(tmp, path)
     after
@@ -427,6 +485,42 @@ defmodule Workshop.Skills do
     end
 
     if f = hooks[:after_put], do: f.(path)
+  end
+
+  # A temporary file a killed run left: `.<name>.workshop-tmp-<n>`.
+  @stray ~r/\A\..+\.workshop-tmp-\d+\z/
+
+  # Every such file under the folders this tool manages (the top-level
+  # `workshop-*` folders the lock or the library names; never a host's own),
+  # relative to the dir. Walked with lstat: a symlink is neither entered nor
+  # reported.
+  defp strays(dir, managed) do
+    managed
+    |> Enum.map(&hd(Path.split(&1)))
+    |> Enum.uniq()
+    |> Enum.flat_map(&stray_walk(dir, &1))
+    |> Enum.sort()
+  end
+
+  defp stray_walk(dir, rel) do
+    path = Path.join(dir, rel)
+
+    case File.lstat(path) do
+      {:ok, %File.Stat{type: :directory}} ->
+        case File.ls(path) do
+          {:ok, entries} ->
+            Enum.flat_map(entries, &stray_walk(dir, rel <> "/" <> &1))
+
+          {:error, reason} ->
+            fail!("#{rel} cannot be read (#{:file.format_error(reason)})")
+        end
+
+      {:ok, %File.Stat{type: :regular}} ->
+        if Path.basename(rel) =~ @stray and String.contains?(rel, "/"), do: [rel], else: []
+
+      _ ->
+        []
+    end
   end
 
   # From the dir down, every component of every path: one symlink refuses

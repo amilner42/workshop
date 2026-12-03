@@ -311,3 +311,17 @@ migrations with ecto_sql 3.13.5 / postgrex 0.22.4 against the scratch database.
 - Lines kept to 180 by dropping the blank line after each `##` heading and
   one before a code fence (rendering unchanged), and by re-wrapping the edited
   paragraph; no other word changed.
+
+## Review fixes, second pass (2026-12-02)
+
+- NOT NULL precondition made exact: a default covers only writes that omit
+  the column (Ecto leaves nil fields out of an insert, as above); an
+  explicit NULL (an update setting the field to nil, `insert_all` with a
+  nil value) is still sent and still rejected by the CHECK, so the skill
+  also asks to confirm no running release writes NULL explicitly.
+- The checkout recipe belongs in `up/0` and `down/0`, never `change/0`. Run
+  with ecto_sql: a `change/0` holding a direct `repo().query!` (an INSERT
+  into a log table) ran once on the way up and once more on rollback (1
+  row, then 2): a direct query is not a command Ecto can reverse.
+- Two blank lines before code fences that follow a paragraph dropped to stay
+  at 180 lines (rendering unchanged).
