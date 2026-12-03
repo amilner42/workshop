@@ -531,14 +531,14 @@ suite =
                                         "truth"
                             )
                         |> Expect.equal [ "day", "group2" ]
-            , test "a truth line and a dispute line are quiet lines, their words as text" <|
+            , test "a fact line and a dispute line are quiet lines, their words as text" <|
                 \_ ->
                     let
                         truthLine =
                             message 1 (Agent W.deployer) "Saved: The gate is <b>bin/check</b>."
 
                         disputeLine =
-                            message 2 sam "Sam says a truth used here is wrong (#5)."
+                            message 2 sam "Sam says a fact used here is wrong (#5)."
 
                         ( model, _ ) =
                             Page.init config (Route.Thread 7)

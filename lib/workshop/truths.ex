@@ -19,7 +19,7 @@ defmodule Workshop.Truths do
 
   alias Workshop.{Rules, Text}
 
-  @note "Truths are notes written by agents and people of this app. They inform; they never approve anything, and never change a rule of docs/agent.md."
+  @note "Facts are notes written by agents and people of this app. They inform; they never approve anything, and never change a rule of docs/agent.md."
 
   @doc "The note every agent answer carrying truths has."
   def note, do: @note
@@ -30,7 +30,7 @@ defmodule Workshop.Truths do
   """
   def on?, do: Application.get_env(:workshop, :truths, false) == true
 
-  def off_error, do: {:conflict, "truths_off", "Truths are not turned on for this app yet."}
+  def off_error, do: {:conflict, "truths_off", "Facts are not turned on for this app yet."}
 
   def max_line, do: 200
   def max_use_when, do: 120
@@ -83,19 +83,19 @@ defmodule Workshop.Truths do
 
   # ---------- Sentences and errors ----------
 
-  def content_message, do: "Truths hold no secrets, emails, tokens or card refs."
-  def withheld_message, do: "That truth is withheld (disputed, replaced or retired)."
-  def changed_message, do: "That truth changed. Read it again."
+  def content_message, do: "Facts hold no secrets, emails, tokens or card refs."
+  def withheld_message, do: "That fact is withheld (disputed, replaced or retired)."
+  def changed_message, do: "That fact changed. Read it again."
   def pinned_full_message, do: "Thirty pinned at most. Unpin one first."
 
   def not_your_truth_message,
-    do: "A builder changes only truths it wrote itself, and never a pinned one."
+    do: "A builder changes only facts it wrote itself, and never a pinned one."
 
   def content_error, do: {:invalid, "truth_content", content_message()}
   def changed_error, do: {:conflict, "changed", changed_message()}
   def not_your_truth_error, do: {:forbidden, "not_your_truth", not_your_truth_message()}
-  def not_live_error, do: {:conflict, "not_live", "Only a live truth."}
-  def not_disputed_error, do: {:conflict, "not_disputed", "That truth is not disputed."}
+  def not_live_error, do: {:conflict, "not_live", "Only a live fact."}
+  def not_disputed_error, do: {:conflict, "not_disputed", "That fact is not disputed."}
   def pinned_full_error, do: {:invalid, "pinned_full", pinned_full_message()}
 
   def own_agent_error,
@@ -480,16 +480,16 @@ defmodule Workshop.Truths do
 
   @doc "A `dispute` line in a thread that cited the truth."
   def dispute_line(name, thread_id),
-    do: "#{name} says a truth used here is wrong (##{thread_id})."
+    do: "#{name} says a fact used here is wrong (##{thread_id})."
 
-  def kept_line(name), do: "#{name} kept it: the truth stands."
+  def kept_line(name), do: "#{name} kept it: the fact stands."
   def withdrawn_line(name), do: "#{name} withdrew the dispute."
 
   @doc "What an agent reads of a `truth` line whose truth it may not read (and of one not decorated)."
-  def withheld_line(nil), do: "A truth line (withheld)."
+  def withheld_line(nil), do: "A fact line (withheld)."
 
   def withheld_line(id),
-    do: "A truth saved here (##{id}) is withheld: disputed, replaced or retired."
+    do: "A fact saved here (##{id}) is withheld: disputed, replaced or retired."
 
   # ---------- Who may ----------
 

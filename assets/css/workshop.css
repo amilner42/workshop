@@ -1359,11 +1359,19 @@ a.ws-kn-step-line { text-decoration: line-through; }
 /* Three tabs (the version then rides on the Releases pane only), the gear
    and the plus on one line at 320px, inside the 340px column from 1024px,
    the Inbox keeping its left padding. */
-@media (max-width: 360px) {
+/* Four sections, the version and the gear on one line on a phone: the
+   pills tighten; under 360px with all four the version leaves the bar
+   (the Releases column's head says what is live). Never a second row,
+   never a bar that scrolls. */
+@media (max-width: 419.98px) {
   .ws-sections { padding-left: 4px; gap: 0; }
-  .ws-sections .ws-tab { padding: 0 9px; gap: 5px; }
+  .ws-sections .ws-tab { padding: 0 8px; gap: 5px; }
   .ws-sections .ws-icon-btn { width: 40px; }
+}
+@media (max-width: 360px) {
+  .ws-sections .ws-tab { padding: 0 6px; }
   .ws-sections .ws-ver { max-width: 52px; }
+  .ws-sections:has(#ws-tab-knowledge):has(#ws-tab-skills) .ws-ver { display: none; }
 }
 .ws-kn-standing .ws-truth-state { white-space: nowrap; }
 
@@ -1373,14 +1381,7 @@ a.ws-kn-step-line { text-decoration: line-through; }
    is for clamped to two lines); a skill's text is drawn by
    Workshop.Markdown as text, code in the mono face, long lines scrolling
    inside their block. ---- */
-.ws-reads-switch { flex: none; display: flex; gap: 4px; height: 36px; align-items: center; padding: 3px; border-radius: var(--round-pill); background: var(--ws-field); }
-.ws-reads-link {
-  display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: var(--round-pill);
-  font-size: var(--fs-sm); font-weight: 700; color: var(--fg-muted); text-decoration: none; border: 1px solid transparent;
-}
-.ws-reads-link:hover { color: var(--fg); }
-.ws-reads-link.is-on { color: var(--fg-strong); background: var(--ws-panel); box-shadow: var(--elev-raised); }
-.ws-reads-link:focus-visible, .ws-sk-row:focus-visible, .ws-sk-sources-toggle:focus-visible {
+.ws-sk-row:focus-visible, .ws-sk-sources-toggle:focus-visible {
   outline: 2px solid var(--focus-ring); outline-offset: 2px;
 }
 .ws-sk-rows { display: flex; flex-direction: column; min-width: 0; }

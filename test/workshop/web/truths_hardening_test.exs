@@ -87,7 +87,7 @@ defmodule Workshop.Web.TruthsHardeningTest do
     end
   end
 
-  describe "a builder's unreviewed truths, for agents" do
+  describe "a builder's unreviewed facts, for agents" do
     setup do
       owner = account("owner")
       bo = mint(account("member"), "Bo")
@@ -153,7 +153,7 @@ defmodule Workshop.Web.TruthsHardeningTest do
     end
   end
 
-  describe "the bell's truth mark" do
+  describe "the bell's fact mark" do
     setup do
       on_exit(fn -> Application.put_env(:workshop, :truths, true) end)
       :ok
@@ -208,7 +208,7 @@ defmodule Workshop.Web.TruthsHardeningTest do
       :ok
     end
 
-    test "the deployer's only, truths on or off; a builder gets neither" do
+    test "the deployer's only, facts on or off; a builder gets neither" do
       bo = mint(account("member"), "Bo")
 
       for on? <- [true, false] do

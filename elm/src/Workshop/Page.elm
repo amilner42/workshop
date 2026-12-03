@@ -827,20 +827,23 @@ onSkills model =
     model.skills /= Nothing && model.selected == Nothing && not model.composing
 
 
-{-| The third tab, the home of what agents read: "Knowledge" while truths
-are on (truths, and skills behind a switch), "Skills" while they are off
-and the server shows skills, else none.
+{-| The sections after Inbox and Releases, each its own list and item:
+Knowledge while truths are on, Skills while the server shows skills.
 -}
-thirdTab : Model -> Maybe ( String, String, Route.Route )
-thirdTab model =
-    if model.truthsOn then
-        Just ( "knowledge", "Knowledge", Route.Knowledge )
+readTabs : Model -> List ( String, String, Route.Route )
+readTabs model =
+    (if model.truthsOn then
+        [ ( "knowledge", "Knowledge", Route.Knowledge ) ]
 
-    else if model.skillsCount > 0 then
-        Just ( "skills", "Skills", Route.Skills )
+     else
+        []
+    )
+        ++ (if model.skillsCount > 0 then
+                [ ( "skills", "Skills", Route.Skills ) ]
 
-    else
-        Nothing
+            else
+                []
+           )
 
 
 
@@ -3513,15 +3516,22 @@ tabsView model =
                     []
             )
          ]
-            -- What agents read: Knowledge while truths are on, else Skills
-            -- while the server shows skills, else no third tab.
-            ++ (case thirdTab model of
-                    Just ( key, label, route ) ->
-                        [ tab key (pathTo model route) knowledge label [] ]
+            -- Knowledge while truths are on; Skills while the server shows
+            -- skills: each a section of its own.
+            ++ List.map
+                (\( key, label, route ) ->
+                    tab key
+                        (pathTo model route)
+                        (if key == "skills" then
+                            onSkills model
 
-                    Nothing ->
+                         else
+                            onKnowledge model
+                        )
+                        label
                         []
-               )
+                )
+                (readTabs model)
         )
 
 
@@ -3530,13 +3540,7 @@ tabsView model =
 tabList : Model -> List ( String, Route.Route )
 tabList model =
     [ ( "inbox", Route.Inbox ), ( "releases", Route.Releases ) ]
-        ++ (case thirdTab model of
-                Just ( key, _, route ) ->
-                    [ ( key, route ) ]
-
-                Nothing ->
-                    []
-           )
+        ++ List.map (\( key, _, route ) -> ( key, route )) (readTabs model)
 
 
 currentTab : Model -> String
@@ -3544,8 +3548,11 @@ currentTab model =
     if onReleases model then
         "releases"
 
-    else if onKnowledge model || onSkills model then
-        thirdTab model |> Maybe.map (\( key, _, _ ) -> key) |> Maybe.withDefault "knowledge"
+    else if onKnowledge model then
+        "knowledge"
+
+    else if onSkills model then
+        "skills"
 
     else
         "inbox"
@@ -3634,25 +3641,21 @@ listView model =
         )
 
 
-{-| The head of the Knowledge column: the Truths | Skills switch while
-both are there, else the one there is, named.
+{-| The head of the Knowledge or the Skills column: what the list is, in
+one quiet line (the same height as every column's head).
 -}
 readsHead : Model -> Bool -> Html Msg
-readsHead model skills =
+readsHead _ skills =
     Html.div [ class "ws-col-head ws-reads-head" ]
-        [ if model.truthsOn && model.skillsCount > 0 then
-            readsSwitch model skills
+        [ Html.span [ class "ws-col-meta" ]
+            [ Html.text
+                (if skills then
+                    "How the agents work, as the library writes it"
 
-          else
-            Html.span [ class "ws-col-title" ]
-                [ Html.text
-                    (if skills then
-                        "Skills"
-
-                     else
-                        "Truths"
-                    )
-                ]
+                 else
+                    "What the agents read, and how it holds up"
+                )
+            ]
         ]
 
 
@@ -4165,32 +4168,6 @@ stateWord state =
 
         other ->
             other
-
-
-{-| Truths | Skills, over the Knowledge tab's pane while truths are on
-(two links, the current one marked); its row is the same on either side,
-so nothing moves. With truths off the tab is Skills alone: no switch.
--}
-readsSwitch : Model -> Bool -> Html Msg
-readsSwitch model skills =
-    Html.nav [ class "ws-reads-switch", id "ws-reads-switch", A.attribute "aria-label" "What the agents read" ]
-        [ switchLink "ws-reads-truths" (pathTo model Route.Knowledge) (not skills) "Truths"
-        , switchLink "ws-reads-skills" (pathTo model Route.Skills) skills "Skills"
-        ]
-
-
-switchLink : String -> String -> Bool -> String -> Html Msg
-switchLink key href on label =
-    Html.a
-        ([ A.href href, class "ws-reads-link", classList [ ( "is-on", on ) ], id key ]
-            ++ (if on then
-                    [ A.attribute "aria-current" "page" ]
-
-                else
-                    []
-               )
-        )
-        [ Html.text label ]
 
 
 paneView : Model -> Html Msg

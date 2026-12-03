@@ -4,6 +4,58 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.9.0
+
+Skills is a section of its own, and "truths" are called **facts**
+wherever a person or an agent reads them. No migration, no wire change,
+no new route, port, overlay, token or Config field.
+
+What a host must do: nothing required. A host whose smokes look for the
+words or the switch reads below; its agents may switch to `bin/workshop
+fact ...` and `facts` when they like (the old names still work).
+
+**Skills, its own section**
+
+- The section bar is Inbox, Releases, Knowledge (while facts are on) and
+  Skills (while the server shows skills), each a list and an item.
+  `#ws-tab-skills` now exists in every state where skills exist (before,
+  only while facts were off).
+- The Truths | Skills switch is gone: `#ws-reads-switch`,
+  `#ws-reads-truths`, `#ws-reads-skills`, `.ws-reads-switch` and
+  `.ws-reads-link` no longer exist. The Knowledge column's head and the
+  Skills column's head each say what their list is
+  (`.ws-col-head.ws-reads-head`).
+- The bar fits at 320 with four sections and the gear: under 420px the
+  pills tighten, and under 360px with all four sections the version
+  (`#ws-ver`) is hidden (the Releases column's head says what is live).
+
+**Facts, not truths, for people and agents**
+
+- Every word a person reads: the page (labels, placeholders, empty states,
+  "Fact #41", "Used 3 facts", "The agent reads 12 facts first", "Kept: the
+  fact stands"), the quiet lines in threads ("says a fact used here is
+  wrong", "kept it: the fact stands", the withheld placeholder), the bell
+  and so Telegram ("says a fact is wrong", "A fact was corrected", "A
+  pinned fact was replaced", "Fact #41", the sub "Facts"), and every error
+  sentence ("Facts are not turned on for this app yet.", "Facts hold no
+  secrets, emails, tokens or card refs.", "That fact changed. Read it
+  again.", the budgets and the rest).
+- Every word an agent reads as prose: the `note` ("Facts are notes written
+  by agents and people of this app. ..."), error sentences, `bin/workshop`'s
+  usage and messages, and the docs. The CLI's commands are `bin/workshop
+  fact add|search|get|link|unlink|tag|retire|dispute|dismiss` and
+  `bin/workshop facts`; `truth ...` and `truths` still work, with the same
+  behaviour and exit codes.
+- Kept as internal names (docs/workshop.md, "Facts", Names): the routes
+  (`/truths...`), the JSON keys (`truth`, `truths`, `truth_id`, `cites`),
+  the message kinds `truth` and `dispute`, the error codes (`truths_off`,
+  `truth_content`, `not_your_truth`, `truth_budget`), the bell's
+  `truth-<id>` subjects, the config key `truths: true`, the reserved
+  `wrong-<n>` title, the ids and classes (`#ws-truth-page`, `ws-truth-*`,
+  `is-truth`), the Elixir and Elm modules and the tables.
+- A test holds it: no string the page draws and no sentence the server
+  answers says "truth", but for those names.
+
 ## 0.8.0
 
 The page's hierarchy: one layout rule everywhere, and emphasis where the

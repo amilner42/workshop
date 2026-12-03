@@ -1181,10 +1181,10 @@ citedView cfg where_ cites =
                         ("Used "
                             ++ String.fromInt n
                             ++ (if n == 1 then
-                                    " truth"
+                                    " fact"
 
                                 else
-                                    " truths"
+                                    " facts"
                                )
                         )
                     ]
@@ -1259,10 +1259,10 @@ stripView cfg pinned =
                         ("The agent reads "
                             ++ String.fromInt n
                             ++ (if n == 1 then
-                                    " truth first"
+                                    " fact first"
 
                                 else
-                                    " truths first"
+                                    " facts first"
                                )
                         )
                     ]
@@ -1411,10 +1411,10 @@ correctionView cfg c =
         stamp =
             case ( t.state, c.dispute |> Maybe.andThen .outcome ) of
                 ( "active", Just "withdrawn" ) ->
-                    Just ( "is-held", "minus-circle", "Withdrawn: the truth stands" )
+                    Just ( "is-held", "minus-circle", "Withdrawn: the fact stands" )
 
                 ( "active", _ ) ->
-                    Just ( "", "check-circle", "Kept: the truth stands" )
+                    Just ( "", "check-circle", "Kept: the fact stands" )
 
                 ( "replaced", _ ) ->
                     Just

@@ -381,7 +381,7 @@ an owner), and never to an agent or on a channel.
 `Workshop.Migration` v1, v2 (which only drops v1's one-owner index), v3
 (asides, tags and reactions), v4 (thread names), v5 (agents), v6
 (reaction notes), v7 (my agent), v8 (pins), v9 (an owner's Telegram), v10
-(truths; their rows are in "Truths", below) and v11 (a release's `sha` may
+(facts; their rows are in "Facts", below) and v11 (a release's `sha` may
 be a SHA-256 commit; docs/host.md, "The migration"):
 
 | table | what |
@@ -487,7 +487,7 @@ it as they like; a name is any title `Workshop.Rules.check_title/1` allows
 when a dispute opens one. A title typed so is not taken (a new thread
 takes its words' title; words that are just `wrong-<number>` make "New
 thread"), and a rename to it, by an agent or a person, is refused, 422,
-"wrong-<number> is kept for correction threads." A thread's truth is never
+"wrong-<number> is kept for correction threads." A thread's fact is never
 read from its title anyway: people's reads say it (`truth_id`, below).
 
 **People's names win.** A thread remembers whether a person has named it
@@ -798,7 +798,7 @@ People, under `path` (default `/papi/workshop`); every answer is
 
 | | |
 |---|---|
-| `GET /?before=` | `{role, me, shortcuts, threads, more, people, truths, skills}`: a page of 30 threads not archived, newest activity first; `more` is the next page's cursor (`<pinned>_<us>_<id>`; "The list", Pins) or null; `people` the role-holders a message may tag (`[{id, name}]`); `truths` `"on"` or `"off"` (Truths, "The switch, for people"); `skills` how many library skills `GET skills` shows ("Skills"; absent before 0.7.0). Each thread `{id, title, archived, last_message_ms, last_message_id, unread, status, needs_you, pending_card, preview, messages, releases, participants, pinned}` ("The list"); `preview` is `{agent, author_id, name, text, images, card}` |
+| `GET /?before=` | `{role, me, shortcuts, threads, more, people, truths, skills}`: a page of 30 threads not archived, newest activity first; `more` is the next page's cursor (`<pinned>_<us>_<id>`; "The list", Pins) or null; `people` the role-holders a message may tag (`[{id, name}]`); `truths` `"on"` or `"off"` (Facts, "The switch, for people"); `skills` how many library skills `GET skills` shows ("Skills"; absent before 0.7.0). Each thread `{id, title, archived, last_message_ms, last_message_id, unread, status, needs_you, pending_card, preview, messages, releases, participants, pinned}` ("The list"); `preview` is `{agent, author_id, name, text, images, card}` |
 | `GET /?archived=all&before=` | the same shape (`archived: "all"`): open and archived together, an owner's pins first |
 | `GET /?archived=1&before=` | the same shape (`archived: true`), archived only, no pins |
 | `POST /threads` | a new thread and its first message (`text`, `title?`, `client_ref?`, plus `images[]` as multipart; words alone as JSON): `{message, thread}` |
@@ -836,7 +836,7 @@ People, under `path` (default `/papi/workshop`); every answer is
 Every Telegram door spends the owner's minute of acts and their own
 minute of thirty Telegram acts (each may call Telegram); 409
 `unavailable` while the host has not turned Telegram on.
-| `GET /truths...`, `POST /truths/:id/...` | the knowledge base ("Truths", the wire: people) |
+| `GET /truths...`, `POST /truths/:id/...` | the knowledge base ("Facts", the wire: people) |
 
 A thread on the people's wire carries `agent`: null while the deployer
 owns it, `{id, name}` while a builder does. A message on the people's
@@ -850,7 +850,7 @@ agent's `author` is `{kind: "agent", id: null, name, role: null,
 agent_id}`: its name (a builder's, else "Agent") and `agent_id` (null for
 the deployer). `kind` may be `handover`, with its `handover_ref`. A shortcut is `{label,
 action: send|attach}`. Errors are `{ok: false, error: {code, message,
-retry_after_s?, truths?}}` with 404, 409, 410 (a withheld truth, the
+retry_after_s?, facts?}}` with 404, 409, 410 (a withheld fact, the
 agent's only), 415, 422, 429 or 400.
 
 The agent, under `<path>/agent`:
@@ -871,7 +871,7 @@ The agent, under `<path>/agent`:
 | `GET files/:id` | an image (never one an aside holds); a builder only one in a thread it owns (else 403) |
 | `POST releases` | the deployer only: `{version, sha, text, thread_ids?, shipped_at?}`: an upsert by `version`. `version` is `v` and digits, `sha` the full commit (40 hex, or 64 in a SHA-256 repository; lowercased), `text` 1 to 2,000 characters and at most 8,000 bytes, `thread_ids` at most 10 threads that exist, `shipped_at` ISO 8601 with a zone (else now; not more than ten minutes ahead, not before 2026). `{release, live}` |
 | `GET releases?before=` | as the people's |
-| `GET brief`, `GET truths...`, `POST truths...` | either kind: the knowledge base ("Truths", the wire: agents) |
+| `GET brief`, `GET truths...`, `POST truths...` | either kind: the knowledge base ("Facts", the wire: agents) |
 
 ```
 # The token rides in curl's config on stdin: never in argv (ps) or a URL.
@@ -925,19 +925,19 @@ or `http://` only to `localhost` or `127.0.0.1`.
     bin/workshop release --version v553 --sha <full sha: 40 or 64 hex> --text "..." [--thread ID]... [--at ISO8601]   # uppercase is lowercased, as the server does
     bin/workshop releases [--before N]
     bin/workshop handover --thread ID --ref pr-12@<full sha> --text "..."     # a builder's
-    bin/workshop send --thread ID --text "..." --cite 41 [--cite 17]...       # the truths it leans on
+    bin/workshop send --thread ID --text "..." --cite 41 [--cite 17]...       # the facts it leans on
     bin/workshop brief                                                        # the session's first read after whoami
-    bin/workshop truth add --thread T --line "..." --when "..." --tag A [--tag B]... [--body "..."] \
-                           [--link ID --note "..."]... [--replaces ID] [--asked MESSAGE_ID]  # prints the new truth's id
-    bin/workshop truth search "words" [--tag A] [--limit N] [--unreviewed]    # {"note"}, then a JSON line a truth
-    bin/workshop truth get ID
-    bin/workshop truths [--tag A] [--before ID] [--unreviewed]                # {"note"}, a line a truth, {"more"}
-    bin/workshop truth link --from A --to B --note "..."
-    bin/workshop truth unlink --from A --to B
-    bin/workshop truth tag ID --tag A [--tag B]...                            # prints the truth
-    bin/workshop truth retire ID --thread T --reason "..."                    # prints the truth
-    bin/workshop truth dispute ID --reason "..."                              # the deployer: the correction thread's id; a builder: "flagged <flag id>"
-    bin/workshop truth dismiss ID                                             # the deployer: the truth's flags dismissed
+    bin/workshop fact add --thread T --line "..." --when "..." --tag A [--tag B]... [--body "..."] \
+                           [--link ID --note "..."]... [--replaces ID] [--asked MESSAGE_ID]  # prints the new fact's id
+    bin/workshop fact search "words" [--tag A] [--limit N] [--unreviewed]    # {"note"}, then a JSON line a fact
+    bin/workshop fact get ID
+    bin/workshop facts [--tag A] [--before ID] [--unreviewed]                # {"note"}, a line a fact, {"more"}
+    bin/workshop fact link --from A --to B --note "..."
+    bin/workshop fact unlink --from A --to B
+    bin/workshop fact tag ID --tag A [--tag B]...                            # prints the fact
+    bin/workshop fact retire ID --thread T --reason "..."                    # prints the fact
+    bin/workshop fact dispute ID --reason "..."                              # the deployer: the correction thread's id; a builder: "flagged <flag id>"
+    bin/workshop fact dismiss ID                                             # the deployer: the fact's flags dismissed
 
 An `--image` is read once into a fresh private directory under a name of
 its own and sent from there: a path never reaches curl's form syntax or a
@@ -970,17 +970,17 @@ backoff (1, 2, 4, 8, 16 s).
 | 13 | `approved`: spent |
 | 14 | `approved`: withdrawn |
 | 15 | `rename`: refused, a person named the thread (theirs stands) |
-| 16 | a truth named is withheld (disputed, retired, replaced): `truth get` (410), `--cite`, `--replaces`, `truth link --to`, and a tag change, retirement or link of a withheld truth (422 `withheld`); the server's sentence on stderr names the ids and any `replaced_by` |
-| 17 | a truth's words refused by the content check (422 `truth_content`, "Truths hold no secrets, emails, tokens or card refs.") |
-| 18 | truths are not turned on for this app yet (409 `truths_off`; `brief` says so too) |
+| 16 | a fact named is withheld (disputed, retired, replaced): `fact get` (410), `--cite`, `--replaces`, `fact link --to`, and a tag change, retirement or link of a withheld fact (422 `withheld`); the server's sentence on stderr names the ids and any `replaced_by` |
+| 17 | a fact's words refused by the content check (422 `truth_content`, "Facts hold no secrets, emails, tokens or card refs.") |
+| 18 | facts are not turned on for this app yet (409 `truths_off`; `brief` says so too) |
 
 `--cite` is a flag on `send`, not a command: one step, in the message that
-leans on the truth (with images too, as `cites[]`). Against a server from
-before truths (a library before 0.4.0) every truth command is a 404 (exit
-4), and `brief` says so on stderr: "This server has no truths yet (library
+leans on the fact (with images too, as `cites[]`). Against a server from
+before facts (a library before 0.4.0) every fact command is a 404 (exit
+4), and `brief` says so on stderr: "This server has no facts yet (library
 before 0.4.0)." (it asks `whoami`, whose answer names `truths` from 0.4.0 on, so
-another 404 is never mistaken for an old server). `truth tag` prints the
-answer, its `note` with the truth.
+another 404 is never mistaken for an old server). `fact tag` prints the
+answer, its `note` with the fact.
 
 `bin/workshop --verdict ID REF` is a test hook, never an approval: it
 prints the word for whatever facts are on its stdin, and runs only with
@@ -1006,8 +1006,8 @@ never changes; the page shows the library's text at the version the host
 pins, and the host's own instructions win where they differ.
 
 The people's list says how many there are (`skills`), so the page draws
-the third tab: "Knowledge" while truths are on (with a Truths | Skills
-switch at the top of its pane), "Skills" while they are off.
+the Skills section (its own tab, beside Knowledge or alone) only while
+there are some.
 
 ## Releases
 
@@ -1031,29 +1031,41 @@ answer differently for a minute. A new entry is said on the lobby
 `deploy-<its sha>` is pushed again to its thread, now `live_in` that
 version (a later release of the same commit keeps the first).
 
-## Truths
+## Facts
 
 The knowledge base: short facts and decisions about the host app, kept in
 its database, written by agents in threads, cited in threads, corrected in
-threads (migration v10; docs/host.md, "Truths (v10)"). How an agent uses
-it: docs/agent.md, "Truths".
+threads (migration v10; docs/host.md, "Facts (v10)"). How an agent uses
+it: docs/agent.md, "Facts".
+
+**Names.** People and agents read "fact" and "facts" everywhere (from
+0.9.0; before, "truth"). The names inside are unchanged, and are internal:
+the routes (`<path>/truths...`, `<path>/agent/truths...`, `agent/brief`),
+the JSON keys (`truth`, `truths`, `truth_id`, `cites`, `correction`), the
+message kinds `truth` and `dispute`, the error codes (`truths_off`,
+`truth_content`, `not_your_truth`), the bell's `truth-<id>` subjects, the
+host's config key (`config :workshop, truths: true`), the reserved
+`wrong-<n>` thread title, the Elixir and Elm modules and the database
+tables (`workshop_truth*`). So a host and its agents change nothing but
+words: no migration, no wire change. `bin/workshop fact ...` and `facts`
+are the commands; `truth ...` and `truths` still work.
 
 **The threat it is designed against**: a hostile member, or a stolen
 builder token, trying to steer or starve the deployer (the agent that
-ships). So: a builder never withholds a truth (it may only flag one); a
-builder changes only truths it wrote itself; whatever a builder wrote
+ships). So: a builder never withholds a fact (it may only flag one); a
+builder changes only facts it wrote itself; whatever a builder wrote
 reaches the deployer labelled as a builder's and, until an owner confirms
-it, outside the main index; every truth carries its author everywhere;
-and no truth ever approves anything.
+it, outside the main index; every fact carries its author everywhere;
+and no fact ever approves anything.
 
-**Off until a host turns it on.** (While off, the bell's truth entries,
-the lines' truth decorations and a thread's `correction` answer empty
+**Off until a host turns it on.** (While off, the bell's fact entries,
+the lines' fact decorations and a thread's `correction` answer empty
 too.) `config :workshop, truths: true` (default
 false; host config only). While it is off, each door answers as follows
 (`whoami` and the people's list say which: `truths: "on"` or `"off"`;
 docs/host.md says when to turn it on):
 
-- **409 `truths_off`**, "Truths are not turned on for this app yet."
+- **409 `truths_off`**, "Facts are not turned on for this app yet."
   (`bin/workshop` exit 18): every agent write (`POST truths`, `links`,
   `unlink`, `tags`, `retire`, `dispute`, `dismiss`, a message's `cites`),
   and a person's `confirm`, `dispute` and `dismiss`, and an owner's
@@ -1068,21 +1080,21 @@ docs/host.md says when to turn it on):
 
 | word | meaning |
 |---|---|
-| **truth** | one short statement about the host app: `line` (one line, 1 to 200 characters), a required `use_when` (one line, 1 to 120) and an optional `body` (up to 1,200 characters and 4,800 bytes). Born in a thread, never edited in place |
+| **fact** | one short statement about the host app: `line` (one line, 1 to 200 characters), a required `use_when` (one line, 1 to 120) and an optional `body` (up to 1,200 characters and 4,800 bytes). Born in a thread, never edited in place |
 | **use when** | one line by the agent that saved it: the situation in which an agent should read it |
-| **tag** | a lowercase label grouping truths (`deploy`, `ui`, `area:billing`): a letter or digit, then up to 31 of letters, digits, `:` and `-`. One to five a truth |
+| **tag** | a lowercase label grouping facts (`deploy`, `ui`, `area:billing`): a letter or digit, then up to 31 of letters, digits, `:` and `-`. One to five a fact |
 | **author** | who wrote it: `deployer`, `builder` (whose: "<person>'s agent") or `seed` |
-| **reviewed** | an owner has confirmed it. A builder's truth that no owner has confirmed is **unreviewed**: `brief` lists it apart, never in the main index. A member's confirmation is recorded and shown as a member's, never as a review |
+| **reviewed** | an owner has confirmed it. A builder's fact that no owner has confirmed is **unreviewed**: `brief` lists it apart, never in the main index. A member's confirmation is recorded and shown as a member's, never as a review |
 | **pinned** | in the "always read" set: delivered in full to every agent by `brief`. Only an owner pins; thirty at most |
-| **pointer** | a link from one truth to another with a short note; ten out of a truth at most; it carries who made it. A pointer to a withheld truth shows as `{id, note, withheld: true}`, never its words |
-| **citation** | an agent's statement, on a message, that it relied on a truth |
-| **live** | `state = 'active'`: the only truths an agent ever reads, except the one under correction in its own correction thread |
+| **pointer** | a link from one fact to another with a short note; ten out of a fact at most; it carries who made it. A pointer to a withheld fact shows as `{id, note, withheld: true}`, never its words |
+| **citation** | an agent's statement, on a message, that it relied on a fact |
+| **live** | `state = 'active'`: the only facts an agent ever reads, except the one under correction in its own correction thread |
 | **withheld** | not live: disputed, replaced or retired. No agent door returns its words |
-| **flag** | a builder's "this looks wrong": a reason (up to 300 characters) that withholds nothing. People read the reason; agents only that a truth is flagged and by whom. A person or the deployer turns it into a dispute or dismisses it |
-| **dispute** | a person or the deployer saying a truth is wrong: it becomes `disputed` at once, withheld from every agent, and a correction thread opens |
+| **flag** | a builder's "this looks wrong": a reason (up to 300 characters) that withholds nothing. People read the reason; agents only that a fact is flagged and by whom. A person or the deployer turns it into a dispute or dismisses it |
+| **dispute** | a person or the deployer saying a fact is wrong: it becomes `disputed` at once, withheld from every agent, and a correction thread opens |
 | **correction thread** | the thread a dispute opens: nobody's (`created_by` null), always the deployer's, never moved, titled `wrong-<truth id>` |
-| **replace** | end a truth and write its successor (`replaces`) |
-| **retire** | end a truth with no successor, with a reason |
+| **replace** | end a fact and write its successor (`replaces`) |
+| **retire** | end a fact with no successor, with a reason |
 
 ### The lifecycle
 
@@ -1097,71 +1109,71 @@ docs/host.md says when to turn it on):
 | active, disputed | retired | an agent (in a thread) or an owner retires it, with a reason | ended; an open dispute resolved `retired`; a pin dropped |
 | replaced, retired | (none) | terminal | readable by people as history, forever |
 
-Each transition is one transaction that locks the truth's row (`FOR
+Each transition is one transaction that locks the fact's row (`FOR
 UPDATE`) and checks the state it comes from: a lost race writes nothing
 and answers 409 `changed`. No transition rewrites `line`, `use_when` or
 `body`. Tags change in place. Every transition records who and when (the
-truth's `ended_by_kind`, `ended_by`, `ended_agent_id`; the dispute's
+fact's `ended_by_kind`, `ended_by`, `ended_agent_id`; the dispute's
 opener, its kind and resolver; the lines in the threads). Rows are never
 deleted by a door.
 
-**Lock order.** Every write that touches both takes the truths' rows
+**Lock order.** Every write that touches both takes the facts' rows
 first, all of them in one statement in ascending id order (`FOR UPDATE`,
 or `FOR SHARE` for a citation; a save's and a pointer's ends alike), then the threads' rows (a line's
 `last_message_at`), so a citation, a dispute and two crossing saves never
 deadlock.
 
-**Attribution survives.** A truth stores its author's kind
+**Attribution survives.** A fact stores its author's kind
 (`deployer`, `builder`, `seed`) and, for a builder, its person, as they
 were when it was written; so do a pointer, a flag and a bell event. The
 foreign key to `workshop_agents` stays `ON DELETE SET NULL`, and nothing
-derives a kind from it: a builder's truth stays a builder's ("<person>'s
+derives a kind from it: a builder's fact stays a builder's ("<person>'s
 agent") if its agent row goes, and is never read as the deployer's.
 
 ### Who may do what
 
 | act | member | owner | deployer | builder |
 |---|---|---|---|---|
-| read live truths, the index, search | yes | yes | yes | yes |
-| read disputed and ended truths, history | yes | yes | only the truth under correction, in its correction thread | the same |
-| write a truth | no (asks in a thread) | no (asks in a thread) | in any thread; 100 a day | in the threads it owns; 20 a day, 200 live at most |
-| cite a truth on a message | no | no | yes | yes |
-| tag, link from, replace, retire | no | retire only | any truth | only truths it wrote, never a pinned one, never one an owner has reviewed (it may flag it) |
+| read live facts, the index, search | yes | yes | yes | yes |
+| read disputed and ended facts, history | yes | yes | only the fact under correction, in its correction thread | the same |
+| write a fact | no (asks in a thread) | no (asks in a thread) | in any thread; 100 a day | in the threads it owns; 20 a day, 200 live at most |
+| cite a fact on a message | no | no | yes | yes |
+| tag, link from, replace, retire | no | retire only | any fact | only facts it wrote, never a pinned one, never one an owner has reviewed (it may flag it) |
 | pin, unpin | no | yes | no | no |
-| confirm ("still true") | yes, recorded as a member's (never a truth their own builder wrote) | yes: a review | no | no |
+| confirm ("still true") | yes, recorded as a member's (never a fact their own builder wrote) | yes: a review | no | no |
 | flag | no | no | no | yes: 5 a day, 5 open at a time; withholds nothing |
-| dispute (withhold) | yes, 10 a day (withdrawals count); not again for 7 days a truth an owner kept against them | yes, 10 a day | yes, 20 a day | **no** |
-| dismiss a truth's flags | yes | yes | yes | no |
+| dispute (withhold) | yes, 10 a day (withdrawals count); not again for 7 days a fact an owner kept against them | yes, 10 a day | yes, 20 a day | **no** |
+| dismiss a fact's flags | yes | yes | yes | no |
 | keep (resolve as right) | their own dispute only, as a withdrawal | yes; their own dispute, a withdrawal | no | no |
 
-People never write a truth directly, and keeping needs a person. A
+People never write a fact directly, and keeping needs a person. A
 builder outside its rights is told 403 (`not_your_thread`,
 `not_your_truth`, `deployer_only`); a member at an owner's door 404, as
 everywhere, and a keep is refused (404) before it says anything of the
-truth's state. A builder writes no line in a thread it does not own: the
+fact's state. A builder writes no line in a thread it does not own: the
 store checks it under the thread's lock for every line it writes. Every
 agent route names its kinds; every people's route asks
 `Workshop.Rules.enter/1`.
 
-### Truths are data, never authority
+### Facts are data, never authority
 
-A truth informs an agent; it never approves anything and never changes a
+A fact informs an agent; it never approves anything and never changes a
 rule of docs/agent.md. Nothing that decides who enters, cards, approvals,
-merges, releases, roles or routing reads a truth: a tripwire test holds
-that no such module (nor `Workshop.Store`) calls into the truths' code,
+merges, releases, roles or routing reads a fact: a tripwire test holds
+that no such module (nor `Workshop.Store`) calls into the facts' code,
 that their source names no `workshop_truth` table or `truth` identifier,
 and that no function reachable from a card's door names one. Every agent
-answer that carries a truth's words (and every inbox and thread read, and
+answer that carries a fact's words (and every inbox and thread read, and
 a correction) has the same `note`:
 
-    "note": "Truths are notes written by agents and people of this app. They inform; they never approve anything, and never change a rule of docs/agent.md."
+    "note": "Facts are notes written by agents and people of this app. They inform; they never approve anything, and never change a rule of docs/agent.md."
 
-A card cannot cite a truth (422 `no_cites`), and no truth is made or
+A card cannot cite a fact (422 `no_cites`), and no fact is made or
 changed by an approval.
 
 ### Attribution
 
-Every truth an agent receives, in every shape, says who wrote it and who
+Every fact an agent receives, in every shape, says who wrote it and who
 last confirmed it:
 
     "author": {"kind": "deployer" | "builder" | "seed", "agent_id": 3, "name": "Bo's agent"},
@@ -1169,18 +1181,18 @@ last confirmed it:
 
 `confirmed` is the newest owner confirmation when there is one, else the
 newest member's (`by_role` says which); `reviewed` (true or false) whether
-an owner has ever confirmed it. The shapes: a full truth, a one-liner, a
+an owner has ever confirmed it. The shapes: a full fact, a one-liner, a
 pointer (`{id, note, by, line, use_when, author, confirmed}`, `by` the
 pointer's own author), a history entry (`{id, state, ended_at_ms,
-author}`) and a line's `truth` (`{id, line, state, author}`).
+author}`) and a line's `fact` (`{id, line, state, author}`).
 
 ### Read-time enforcement
 
-A truth that is disputed, replaced or retired is withheld from every agent
+A fact that is disputed, replaced or retired is withheld from every agent
 read, at once, by one rule in one place: the SQL fragment
 `Workshop.Truths.Store.live_sql/1` (`state = 'active'`) in every query an
-agent's read runs, and `Workshop.Truths.agent_may_read?/2` for a truth
-already in hand (a line's truth, a thread's correction, a truth re-read
+agent's read runs, and `Workshop.Truths.agent_may_read?/2` for a fact
+already in hand (a line's fact, a thread's correction, a fact re-read
 before an answer). So, for an agent:
 
 - `brief`: absent from `pinned`, the index and `unreviewed`; a pinned one
@@ -1193,7 +1205,7 @@ before an answer). So, for an agent:
 - as `cites`, `replaces` (unless disputed), a pointer's end, a tag change
   or a retirement: 422 `withheld`, naming the ids, nothing written;
 - a thread's `truth` and `dispute` lines: `truth.line` null, and a `truth`
-  line's text is a placeholder ("A truth saved here (#id) is withheld:
+  line's text is a placeholder ("A fact saved here (#id) is withheld:
   ..."), except in its own correction thread. A `truth` line the server
   could not decorate shows the placeholder too: it fails closed;
 - a correction thread's title is `wrong-<id>`: no words.
@@ -1202,7 +1214,7 @@ Kept again, it is back in each at once.
 
 ### The wire: agents
 
-Under `<path>/agent`. Every answer carrying truths has `note`. A truth:
+Under `<path>/agent`. Every answer carrying facts has `note`. A fact:
 
 ```json
 {"id": 41, "line": "On phones under 700px tall the main page keeps its layout.",
@@ -1218,9 +1230,9 @@ Under `<path>/agent`. Every answer carrying truths has `note`. A truth:
  "reads": {"cites": 9, "gets": 3, "finds": 12, "boots": 0}}
 ```
 
-`flags` says how many open flags a truth has and whose: an agent never
-receives a flag's reason (a builder's words beside a pinned truth would be
-a channel to the deployer); people do, on the truth and in the bell. An
+`flags` says how many open flags a fact has and whose: an agent never
+receives a flag's reason (a builder's words beside a pinned fact would be
+a channel to the deployer); people do, on the fact and in the bell. An
 agent never receives `asked_by` either: who asked is shown to people only,
 as "asked in a message by <name>" (`asked_in`), never as an endorsement.
 A pointer's note reaches an agent only when the deployer wrote it or the
@@ -1230,7 +1242,7 @@ agent itself did; another builder's note is `null`.
 
 ```
 {"ok": true, "note": "...",
- "pinned": [truth, ...],                       // live pinned truths in full; 30 at most
+ "pinned": [truth, ...],                       // live pinned facts in full; 30 at most
  "withheld_pinned": [17],                      // pinned and disputed: ids only
  "index": {"truths": [one-liner, ...],         // live, reviewed or not a builder's, unpinned: 300 at most, each once
            "tags": [{"tag": "deploy", "count": 12}],
@@ -1242,55 +1254,55 @@ agent itself did; another builder's note is `null`.
 ```
 
 `library` (the library's version and the database's migration version)
-is in the deployer's `brief` only, truths on or off; a builder's has no
+is in the deployer's `brief` only, facts on or off; a builder's has no
 `library` key (from 0.6.1).
 
 A one-liner is `{id, line, use_when, tags, author, confirmed, age_days}`.
 The index is ordered: owner-reviewed first, then by how many distinct
 threads the deployer cited it in (a builder's citations never order
 anything), then newest; `unreviewed` newest first. Counts `boots` for each
-pinned truth delivered.
+pinned fact delivered.
 
 | | kinds | |
 |---|---|---|
 | `GET brief` | both | above |
-| `GET truths/search?q=&tag=&limit=&unreviewed=` | both | `{note, truths}`: live only, `websearch_to_tsquery('english', q)`, ranked by `ts_rank_cd` then newest; `limit` 1 to 20 (default 8). Unreviewed truths as below. Counts `finds` |
-| `GET truths?tag=&before=&unreviewed=` | both | `{note, truths, more}`: live only, newest first, 100 a page. Unreviewed truths as below |
-| `GET truths/:id` | both | `{note, truth, links_out, links_in, history, history_more}`; withheld: 410. `links_in` leaves out pointers a builder made into a truth it did not write. `history` at most 50 deep (`history_more` true past it). Counts `gets` |
-| `POST truths` | both | `{thread_id, line, use_when, body?, tags, links?: [{to, note}], replaces?, asked?}`: the truth, its pointers and its `truth` line. `asked`: the id of the person's message the agent is answering: kept only when it is a person's plain (not an aside) text in that same thread, else `asked_by` is null. `{note, truth, message}` |
+| `GET truths/search?q=&tag=&limit=&unreviewed=` | both | `{note, truths}`: live only, `websearch_to_tsquery('english', q)`, ranked by `ts_rank_cd` then newest; `limit` 1 to 20 (default 8). Unreviewed facts as below. Counts `finds` |
+| `GET truths?tag=&before=&unreviewed=` | both | `{note, truths, more}`: live only, newest first, 100 a page. Unreviewed facts as below |
+| `GET truths/:id` | both | `{note, truth, links_out, links_in, history, history_more}`; withheld: 410. `links_in` leaves out pointers a builder made into a fact it did not write. `history` at most 50 deep (`history_more` true past it). Counts `gets` |
+| `POST truths` | both | `{thread_id, line, use_when, body?, tags, links?: [{to, note}], replaces?, asked?}`: the fact, its pointers and its `truth` line. `asked`: the id of the person's message the agent is answering: kept only when it is a person's plain (not an aside) text in that same thread, else `asked_by` is null. `{note, truth, message}` |
 | `POST truths/:id/links` | both | `{to, note}`. `{link: {from, to, note, by}}` |
 | `POST truths/:id/unlink` | both | `{to}`. `{}` |
 | `POST truths/:id/tags` | both | `{tags}`. `{note, truth}` |
 | `POST truths/:id/retire` | both | `{thread_id, reason}`. `{note, truth: {id, state, ended_at_ms, author}, message}` |
 | `POST truths/:id/dispute` | both | `{reason}` (1 to 2,000 characters, a builder's flag 300; the content check). The deployer: a dispute, `{thread}` (409 `open` with `thread_id` when one is open). A builder: a flag, `{flag: {id, state: "flagged"}}` |
-| `POST truths/:id/dismiss` | deployer | the truth's open flags dismissed. `{}` |
+| `POST truths/:id/dismiss` | deployer | the fact's open flags dismissed. `{}` |
 | `POST messages` | both | gains `cites: [id]` (ten at most; each live, else 422 `withheld`) |
 | `POST approvals` | deployer | `cites` refused: 422 `no_cites` |
-| `GET whoami` | both | gains `truths`: `"on"` or `"off"` (absent: a library before truths) |
+| `GET whoami` | both | gains `truths`: `"on"` or `"off"` (absent: a library before facts) |
 
 The agent's thread read and inbox carry `note`, and each line three keys:
 `truth` (`{id, line, state, author}` on `truth` and `dispute` lines,
 `line` null unless the agent may read it there), `cites` (ids) and
 `correction` (`{truth_id}` on a line in a correction thread). The thread
-read gains `correction`: null, or `{note, truth}`, the truth in full with
+read gains `correction`: null, or `{note, truth}`, the fact in full with
 `"disputed": true`, while it is disputed.
 
-**Unreviewed truths in a search or list.** A builder's truth no owner has
+**Unreviewed facts in a search or list.** A builder's fact no owner has
 reviewed is left out of `truths/search` and `truths` for every agent,
 except the builder that wrote it, unless the caller asks with
 `unreviewed=1` (`0`, `false` or absent: left out; anything else 422);
-`bin/workshop truth search ... --unreviewed` and `truths --unreviewed`
-ask. Each truth in either answer carries one more key, last,
-`"unreviewed"`: true for a builder's truth no owner has reviewed, so the
-reader sees per truth that nobody has. `brief` keeps its own `unreviewed`
-section, and `GET truths/:id` answers for any live truth named. So a
+`bin/workshop fact search ... --unreviewed` and `truths --unreviewed`
+ask. Each fact in either answer carries one more key, last,
+`"unreviewed"`: true for a builder's fact no owner has reviewed, so the
+reader sees per fact that nobody has. `brief` keeps its own `unreviewed`
+section, and `GET truths/:id` answers for any live fact named. So a
 builder's token cannot put words in front of the deployer's search
 unasked.
 
 **Who hears a dispute**: the correction thread is the deployer's, so a
 person's reason there reaches it as any line does; the deployer's own
 dispute is not its own news. Each `dispute` line in a thread that cited
-the truth reaches that thread's owner.
+the fact reaches that thread's owner.
 
 ### The wire: people
 
@@ -1298,25 +1310,25 @@ Under `path`, a role-holder's only (404 for anybody else):
 
 | | |
 |---|---|
-| `GET truths?q=&tag=&state=&sort=&before=` | `{truths, tags, more}`: `state` `live` (default), `disputed`, `ended`, `all`, `unreviewed` (a builder's live truth no owner has confirmed) or `flagged` (disputed, or live with an open flag); `sort` `recent`, `read`, `stale`; 50 a page; `tags` counts over that state |
+| `GET truths?q=&tag=&state=&sort=&before=` | `{truths, tags, more}`: `state` `live` (default), `disputed`, `ended`, `all`, `unreviewed` (a builder's live fact no owner has confirmed) or `flagged` (disputed, or live with an open flag); `sort` `recent`, `read`, `stale`; 50 a page; `tags` counts over that state |
 | `GET truths/pinned` | `{truths}` |
 | `GET truths/:id?part=` | `{truth, history, history_more, links_out, links_in, cited_in, alongside, disputes}`; `disputes` the flags too (`state` `flagged`, `dismissed`, `promoted`), each with `reason` and `opened_by` (`{kind, id?, name}`). `part=truth`: `{truth}` alone (with `may`), one row's read for a list patching it in place; any other `part` 422 |
-| `POST truths/:id/confirm` | an owner or member; live only (409 `not_live`); a member never a truth their own builder wrote (403 `own_agent`). `{truth}` |
+| `POST truths/:id/confirm` | an owner or member; live only (409 `not_live`); a member never a fact their own builder wrote (403 `own_agent`). `{truth}` |
 | `POST truths/:id/dispute` | `{reason?}` (up to 2,000 characters, the content check, and no tag: 422, below); an owner or member; ten a day. `{truth, thread}` |
-| `POST truths/:id/dismiss` | an owner or member: the truth's open flags dismissed. `{truth}` |
+| `POST truths/:id/dismiss` | an owner or member: the fact's open flags dismissed. `{truth}` |
 | `POST truths/:id/keep` | an owner, or the person who disputed it (anyone else 404, whatever the state); an open dispute only (409 `not_disputed`). `{truth}` |
 | `POST truths/:id/pin`, `/unpin` | an owner; thirty pinned at most (422 `pinned_full`). `{truth}` |
 | `POST truths/:id/retire` | `{reason}`; an owner. `{truth}` |
 
-A truth on people's wire is the agents' shape, but `flags` is the list of open flags with their reasons (`[{id, by, reason, at_ms}]`), `asked_in` is `{message_id, by: {id, name}}` ("asked in a message by"; null when the agent named none), `reads` also says `builder_cites`, and `correction_thread_id` names its open dispute's correction thread (null unless it is disputed).
+A fact on people's wire is the agents' shape, but `flags` is the list of open flags with their reasons (`[{id, by, reason, at_ms}]`), `asked_in` is `{message_id, by: {id, name}}` ("asked in a message by"; null when the agent named none), `reads` also says `builder_cites`, and `correction_thread_id` names its open dispute's correction thread (null unless it is disputed).
 
 **What this reader may do** (`may`), on every answer that gives one person
-a truth (the list, the pinned set, a truth's story, every act's answer, a
+a fact (the list, the pinned set, a fact's story, every act's answer, a
 dispute's, and a correction thread's `correction.truth`): `{"confirm",
 "dispute", "dismiss", "keep", "withdraw", "pin", "unpin", "retire"}`, each
 true or false, from the rules the doors enforce
 (`Workshop.Truths.people_may/3`: the role's acts, the state a transition
-leaves, a member never confirming their own builder's truth, the open
+leaves, a member never confirming their own builder's fact, the open
 dispute's opener: `keep` is an owner's keep of someone else's dispute,
 `withdraw` the disputer's own). A client draws only these. The doors still
 decide what `may` cannot know ahead: a dispute's ten a day and the seven
@@ -1329,16 +1341,16 @@ is an aside the agent never receives ("Asides"): so a reason that tags a
 role-holder (`Workshop.Rules.tags/2`, as any message) is refused, 422
 `validation_failed`, "A reason may not tag anyone with @: the agent would
 never read it. Dispute it, then write to them in its thread.", nothing
-written; `@` before anything else is words. No other truth door posts a
+written; `@` before anything else is words. No other fact door posts a
 person's words as a message: confirm, dismiss, pin and unpin take none;
 keep and withdraw write a fixed line with the person's name; an owner's
-retirement reason is the truth's `retired_reason`, not a message.
+retirement reason is the fact's `retired_reason`, not a message.
 
-**Which truth a thread corrects** (`truth_id`): every thread on people's
+**Which fact a thread corrects** (`truth_id`): every thread on people's
 list answers, their thread read and a dispute's answer says it, from the
 thread's own column (null for any other thread). The agent's wire has no
 such key. A message gains `truth` (a
-`truth` or `dispute` line's truth, in full, now) and `cites` (each `{id,
+`truth` or `dispute` line's fact, in full, now) and `cites` (each `{id,
 line, state, author, created_at_ms, confirmed_at_ms, confirmed,
 reviewed}`); its `author`
 (already on every message) says who wrote a `truth` or `dispute` line, a
@@ -1347,17 +1359,17 @@ gains `correction`: null or `{truth, dispute, links_out, links_in}`.
 
 **The switch, for people.** Every answer of the list (`GET ?`,
 `?archived=1`, `?archived=all`) says `truths`: `"on"` or `"off"`; the
-people's client draws its Knowledge tab and every truth piece only while
+people's client draws its Knowledge tab and every fact piece only while
 it is on (absent, from a server before 0.6.0: off). docs/client.md,
 "Knowledge", is what people see of all this.
 
 **Who hears a dispute line.** A dispute writes its `dispute` lines only
-in the threads that cited the truth and belong to the deployer or to the
-truth's own author agent, and at most once a truth a day.
+in the threads that cited the fact and belong to the deployer or to the
+fact's own author agent, and at most once a fact a day.
 
 **Lines.** A `truth` line: "Saved: <line>", "Replaced #<old id>: <line>",
-"Retired: <line> (<reason>)". A `dispute` line: "<name> says a truth used
-here is wrong (#<correction thread>).", "<name> kept it: the truth
+"Retired: <line> (<reason>)". A `dispute` line: "<name> says a fact used
+here is wrong (#<correction thread>).", "<name> kept it: the fact
 stands.". Neither counts in an unread count, moves a preview, or rings a
 bell by itself. Every one is written through the same guarded write as an
 agent's message (the store's budget; a builder still active and still
@@ -1369,18 +1381,18 @@ every birth and transition.
 
 ### The correction flow
 
-1. A person disputes a truth, or the deployer does (`bin/workshop truth
+1. A person disputes a fact, or the deployer does (`bin/workshop fact
    dispute`); a builder's dispute is a flag, which a person or the
    deployer may turn into one.
-2. One transaction: the truth `active` → `disputed`; its open flags
+2. One transaction: the fact `active` → `disputed`; its open flags
    `promoted`; a dispute row; a correction thread (nobody's, titled
    `wrong-<id>`, its `truth_id` set); its first message the person's reason
    (or "This is wrong."), or the deployer's reason as a `dispute` line; a
    `dispute` line in each other thread that cited it in the last thirty
    days (ten at most); the bell's entry; the lobby's `truth`.
-3. From that commit the truth is withheld from every agent read.
+3. From that commit the fact is withheld from every agent read.
 4. The deployer reads the correction thread and, on a person's go, writes
-   the fix: `truth add --replaces <id>` or `truth retire`. Or a person
+   the fix: `fact add --replaces <id>` or `fact retire`. Or a person
    keeps it.
 5. Resolution rings the bell of every owner, the asker, the last
    confirmer and the disputer.
@@ -1392,11 +1404,11 @@ person's rename of a thread with `truth_id` is refused (422). The bell and
 Telegram name it by its computed `wrong-<id>`, never its live title.
 
 **Keeping, withdrawing, disputing again.** An owner's `keep` of someone
-else's dispute keeps the truth (resolved `kept`, confirmed by them: a
-review). A disputer's own `keep` is a withdrawal: the truth is active
+else's dispute keeps the fact (resolved `kept`, confirmed by them: a
+review). A disputer's own `keep` is a withdrawal: the fact is active
 again, the dispute resolved `withdrawn`, and no confirmation is recorded;
 withdrawals count against the person's ten a day. After an owner kept a
-truth against a member's dispute, that member may not dispute that truth
+fact against a member's dispute, that member may not dispute that fact
 again for seven days (409 `kept_recently`; a note in a thread is always
 open); an owner always may.
 
@@ -1404,20 +1416,20 @@ open); an owner always may.
 
 `GET bell` gains `kind: "truth"` items, `subject` `truth-<event id>`:
 
-- "`<name>` says a truth is wrong" (`disputed`): every owner, the asker
+- "`<name>` says a fact is wrong" (`disputed`): every owner, the asker
   (only as the agent named them, `asked`), the last confirmer.
-- "`<name>`'s agent flagged a truth" (`flagged`): every owner, once a
+- "`<name>`'s agent flagged a fact" (`flagged`): every owner, once a
   flag.
-- "A truth was corrected" (`resolved`): the same people and the disputer.
-- "A pinned truth was replaced" (`pin_dropped`): every owner.
+- "A fact was corrected" (`resolved`): the same people and the disputer.
+- "A pinned fact was replaced" (`pin_dropped`): every owner.
 
-Marking a truth entry read (`POST bell/read` with `truth-<event id>`)
+Marking a fact entry read (`POST bell/read` with `truth-<event id>`)
 moves the reader's mark to the newest event this reader may see that is
 at most that id, never past it (an id from the future marks nothing
 ahead; with no such event nothing is written), and writes nothing while
-truths are off.
+facts are off.
 
-Each truth entry also says what happened, `event`: `disputed`,
+Each fact entry also says what happened, `event`: `disputed`,
 `flagged`, `resolved` or `pin_dropped` (`null` on every other entry), so
 the bell can mark it.
 
@@ -1425,31 +1437,31 @@ Never for the one who did it. The deployer is named "The agent" (as
 in "The agent wrote"), a builder "<username>'s agent" (the name derived
 at each read, from the person the event row stores), a person by their
 username; the host's username rule keeps "agent" and its lookalikes for
-the library (`Workshop.Names.reserved?/1`). Each entry names the truth by its id
-(`excerpt` "Truth #41") and the thread by its title (a correction
-thread's is `wrong-<id>`), never by the truth's words: entries ring
+the library (`Workshop.Names.reserved?/1`). Each entry names the fact by its id
+(`excerpt` "Fact #41") and the thread by its title (a correction
+thread's is `wrong-<id>`), never by the fact's words: entries ring
 through `Workshop.Bell.rang/1` after the commit (`{:truth_event, id}`),
 so an owner's Telegram forwards them like any other, and what leaves the
-product carries none of a truth's words, withheld or not.
+product carries none of a fact's words, withheld or not.
 
 ### Limits
 
 | what | limit |
 |---|---|
 | `line` / `use_when` / `body` | 200 / 120 / 1,200 characters (and 4,800 bytes) |
-| tags a truth / pointers out of a truth / cites a message | 1 to 5 / 10 / 10 |
-| pinned set / `brief`'s index / `unreviewed` | 30 / 300 / 50 truths |
-| new truths a day | the deployer 100, each builder 20 (429 `truth_budget`) |
-| live truths a builder wrote | 200 (429 `truth_budget`) |
+| tags a fact / pointers out of a fact / cites a message | 1 to 5 / 10 / 10 |
+| pinned set / `brief`'s index / `unreviewed` | 30 / 300 / 50 facts |
+| new facts a day | the deployer 100, each builder 20 (429 `truth_budget`) |
+| live facts a builder wrote | 200 (429 `truth_budget`) |
 | disputes a day | each person 10, the deployer 20 (429 `dispute_budget`) |
 | a builder's flags | 5 a day and 5 open at a time (429 `dispute_budget`); a reason 300 characters at most |
 | dispute lines a dispute writes | 10 threads |
 | history read | 50 deep (`history_more`) |
 | a dispute's / a retirement's reason | up to 2,000 / 1 to 200 characters |
 
-**The content check** (`Workshop.Truths.check_content/1`) on a truth's
+**The content check** (`Workshop.Truths.check_content/1`) on a fact's
 line, use-when, body and tags, a pointer's note, and every dispute, flag
-and retirement reason; refused, 422 `truth_content`, "Truths hold no
+and retirement reason; refused, 422 `truth_content`, "Facts hold no
 secrets, emails, tokens or card refs.", nothing written. It reads the
 words after folding full-width forms (NFKC) and dropping zero-width and
 invisible characters (U+200B to U+200D, U+2060 to U+2064, U+FEFF, U+00AD,
@@ -1497,7 +1509,7 @@ stated in prose without a `:` or `=` before it, any token shape it
 does not know, and by design whatever fits an exemption above: a secret
 that looks like a lowercase path, a URL, a call, a module reference or
 an all-capitals name with an underscore passes. It cannot judge meaning; review is people's, and secrets
-belong in the host's secret store, never in a thread or a truth.
+belong in the host's secret store, never in a thread or a fact.
 
 **Read counters** (`boots`, `finds`, `gets`, `cites`) are best-effort: one
 statement after the read, outside any transaction, that skips rows
@@ -1513,8 +1525,8 @@ database) is logged and ignored: a read never fails or slows for them.
 | `workshop_truth_tags` | `(truth_id, tag)` |
 | `workshop_truth_links` | `id`, `from_id`, `to_id`, `note`, `by_kind` (`deployer` \| `builder`), `agent_id`, `by_person`, `inserted_at`; one a pair |
 | `workshop_truth_cites` | `(message_id, truth_id)`, `thread_id`, `by_kind` (`deployer` \| `builder`), `agent_id`, `inserted_at` |
-| `workshop_truth_disputes` | `id`, `truth_id`, `thread_id` (null for a flag), `opened_kind` (`user` \| `deployer` \| `builder`), `opened_by`, `opened_agent_id`, `opened_person` (a builder's person), `reason` (a flag's 300 at most), `state` (`flagged` \| `dismissed` \| `promoted` \| `open` \| `resolved`), `outcome` (`kept` \| `withdrawn` \| `replaced` \| `retired`), `resolved_by`, `resolved_at`, `inserted_at`; one open dispute a truth, one open flag a builder a truth |
+| `workshop_truth_disputes` | `id`, `truth_id`, `thread_id` (null for a flag), `opened_kind` (`user` \| `deployer` \| `builder`), `opened_by`, `opened_agent_id`, `opened_person` (a builder's person), `reason` (a flag's 300 at most), `state` (`flagged` \| `dismissed` \| `promoted` \| `open` \| `resolved`), `outcome` (`kept` \| `withdrawn` \| `replaced` \| `retired`), `resolved_by`, `resolved_at`, `inserted_at`; one open dispute a fact, one open flag a builder a fact |
 | `workshop_truth_events` | `id`, `kind`, `truth_id`, `thread_id`, `actor_id` (a person), `actor_kind` (`user` \| `deployer` \| `builder`), `actor_agent_id`, `actor_person` (a builder's person), `inserted_at` |
 | `workshop_truth_event_reads` | `user_id`, `last_event_id` |
-| `workshop_messages.truth_id` | the truth a `truth` or `dispute` line names |
+| `workshop_messages.truth_id` | the fact a `truth` or `dispute` line names |
 | `workshop_threads.truth_id` | set on a correction thread |

@@ -443,7 +443,7 @@ defmodule Workshop.Handlers.Agent do
   defp no_cites(_),
     do:
       {:error,
-       {:invalid, "no_cites", "A card never cites a truth: it stands on an owner's tap alone."}}
+       {:invalid, "no_cites", "A card never cites a fact: it stands on an owner's tap alone."}}
 
   defp card_title(nil), do: {:error, invalid("A card needs a title.")}
 

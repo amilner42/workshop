@@ -264,7 +264,7 @@ suite =
 wire : Test
 wire =
     describe "the wire, read as it is"
-        [ test "a truth: its words, author, confirmation, review, asker, flags' reasons and reads" <|
+        [ test "a fact: its words, author, confirmation, review, asker, flags' reasons and reads" <|
             \_ ->
                 case D.decodeValue T.truthDecoder (truthJson []) of
                     Ok t ->
@@ -287,7 +287,7 @@ wire =
                 D.decodeValue T.truthDecoder (truthJson [ ( "flags", E.object [ ( "count", E.int 1 ), ( "by", E.list identity [] ) ] ) ])
                     |> Result.map .flags
                     |> Expect.equal (Ok [])
-        , test "a message carries its truth and the truths it cites" <|
+        , test "a message carries its fact and the facts it cites" <|
             \_ ->
                 D.decodeValue W.messageDecoder
                     (messageJson
@@ -297,7 +297,7 @@ wire =
                     )
                     |> Result.map (\m -> ( Maybe.map .id m.truth, List.map .state m.cites ))
                     |> Expect.equal (Ok ( Just 41, [ "disputed" ] ))
-        , test "a server before truths (no truth, no cites) and one with them off (null, none) both read as nothing" <|
+        , test "a server before facts (no fact, no cites) and one with them off (null, none) both read as nothing" <|
             \_ ->
                 [ D.decodeValue W.messageDecoder (messageJson [])
                 , D.decodeValue W.messageDecoder (messageJson [ ( "truth", E.null ), ( "cites", E.list identity [] ) ])
@@ -309,7 +309,7 @@ wire =
                 D.decodeValue T.citeDecoder (E.object [ ( "id", E.int 1 ), ( "line", E.string "L" ), ( "state", E.string "active" ), ( "author", E.object [ ( "kind", E.string "deployer" ), ( "name", E.string "Agent" ) ] ), ( "created_at_ms", E.int 1 ), ( "confirmed_at_ms", E.null ) ])
                     |> Result.map (\c -> ( c.confirmed, c.reviewed ))
                     |> Expect.equal (Ok ( Nothing, False ))
-        , test "a correction: its truth, dispute (who opened it) and pointers" <|
+        , test "a correction: its fact, dispute (who opened it) and pointers" <|
             \_ ->
                 D.decodeValue T.correctionDecoder
                     (E.object
@@ -332,11 +332,11 @@ wire =
                 in
                 [ read [ ( "truths", E.string "on" ) ], read [ ( "truths", E.string "off" ) ], read [] ]
                     |> Expect.equal [ Ok True, Ok False, Ok False ]
-        , test "the bell reads a truth's event, and none from an older server" <|
+        , test "the bell reads a fact's event, and none from an older server" <|
             \_ ->
                 let
                     item extra =
-                        E.object ([ ( "kind", E.string "truth" ), ( "subject", E.string "truth-1" ), ( "line", E.string "Bo says a truth is wrong" ), ( "sub", E.string "wrong-4" ), ( "path", E.string "/workshop/t/9" ), ( "latest_ms", E.int 1 ), ( "unread", E.bool True ) ] ++ extra)
+                        E.object ([ ( "kind", E.string "truth" ), ( "subject", E.string "truth-1" ), ( "line", E.string "Bo says a fact is wrong" ), ( "sub", E.string "wrong-4" ), ( "path", E.string "/workshop/t/9" ), ( "latest_ms", E.int 1 ), ( "unread", E.bool True ) ] ++ extra)
                 in
                 [ D.decodeValue Bell.itemDecoder (item [ ( "event", E.string "disputed" ) ]), D.decodeValue Bell.itemDecoder (item []) ]
                     |> List.map (Result.map .event)
@@ -356,7 +356,7 @@ bornLines =
                 |> html
                 |> Query.find [ id "ws-truth-5" ]
     in
-    describe "a truth born in a thread"
+    describe "a fact born in a thread"
         [ test "a line with a small mark, a link to its page, who wrote it, its tags, its age, unconfirmed, and Wrong?" <|
             \_ ->
                 lineOf (truth 41 "Short phones keep the main layout.")
@@ -390,7 +390,7 @@ bornLines =
                         , Query.find [ class "ws-wrong" ] >> Query.has [ class "is-room", tag "span" ]
                         , Query.find [ class "ws-truth-state" ] >> Query.has [ text "being corrected", attribute (Html.Attributes.href "/workshop/t/305") ]
                         ]
-        , test "disputed with no correction thread the page knows: being corrected links to the truth's page" <|
+        , test "disputed with no correction thread the page knows: being corrected links to the fact's page" <|
             \_ ->
                 lineOf (truth 99 "L" |> in_ "disputed")
                     |> Query.find [ class "ws-truth-state" ]
@@ -406,7 +406,7 @@ bornLines =
             \_ ->
                 lineOf (truth 41 "L" |> in_ "retired")
                     |> Expect.all [ Query.has [ class "is-struck" ], Query.find [ class "ws-truth-state" ] >> Query.has [ text "retired" ] ]
-        , test "its words are text: a tag and a thread reference in a truth are words, never chips" <|
+        , test "its words are text: a tag and a thread reference in a fact are words, never chips" <|
             \_ ->
                 lineOf (truth 41 "Ask @Bo about #7 <b>now</b>")
                     |> Expect.all
@@ -428,7 +428,7 @@ bornLines =
                                     Nothing
                         )
                     |> Expect.equal [ ( 5, 41 ), ( 6, 42 ) ]
-        , test "a truth line the server did not decorate (truths off, an older server) is its words, quietly" <|
+        , test "a fact line the server did not decorate (facts off, an older server) is its words, quietly" <|
             \_ ->
                 let
                     m =
@@ -466,12 +466,12 @@ cited =
         model =
             opened "owner" ann.id (thread 8 "Short-phone layout") [ used ] Nothing
     in
-    describe "the truths an agent message used"
-        [ test "collapsed: Used 3 truths · 1 being corrected, nothing listed" <|
+    describe "the facts an agent message used"
+        [ test "collapsed: Used 3 facts · 1 being corrected, nothing listed" <|
             \_ ->
                 html model
                     |> Expect.all
-                        [ Query.find [ id "ws-cited-toggle-4" ] >> Query.has [ text "Used 3 truths", text " · 1 being corrected", attribute (Html.Attributes.attribute "aria-expanded" "false") ]
+                        [ Query.find [ id "ws-cited-toggle-4" ] >> Query.has [ text "Used 3 facts", text " · 1 being corrected", attribute (Html.Attributes.attribute "aria-expanded" "false") ]
                         , Query.findAll [ id "ws-cited-4" ] >> Query.count (Expect.equal 0)
                         ]
         , test "a press opens it: a line each, age and state, Wrong? on the live ones, the disputed one struck" <|
@@ -491,7 +491,7 @@ cited =
                         , Query.find [ id "ws-cited-4" ] >> Query.has [ text "unconfirmed", text "confirmed 9 d", text "being corrected" ]
                         , Query.find [ id "ws-cited-4" ] >> Query.findAll [ class "is-struck" ] >> Query.count (Expect.equal 1)
                         ]
-        , test "one truth says truth" <|
+        , test "one fact says fact" <|
             \_ ->
                 let
                     m =
@@ -500,7 +500,7 @@ cited =
                 opened "owner" ann.id (thread 8 "S") [ { m | cites = [ cite (truth 42 "A") ] } ] Nothing
                     |> html
                     |> Query.find [ id "ws-cited-toggle-4" ]
-                    |> Query.has [ text "Used 1 truth" ]
+                    |> Query.has [ text "Used 1 fact" ]
         ]
 
 
@@ -520,12 +520,12 @@ strip =
                 |> step NewThread
     in
     describe "the always-read strip over a new thread"
-        [ test "collapsed: the agent reads N truths first" <|
+        [ test "collapsed: the agent reads N facts first" <|
             \_ ->
                 composing "owner" True
                     |> html
                     |> Expect.all
-                        [ Query.find [ id "ws-strip-toggle" ] >> Query.has [ text "The agent reads 2 truths first", attribute (Html.Attributes.attribute "aria-expanded" "false") ]
+                        [ Query.find [ id "ws-strip-toggle" ] >> Query.has [ text "The agent reads 2 facts first", attribute (Html.Attributes.attribute "aria-expanded" "false") ]
                         , Query.findAll [ id "ws-strip-list" ] >> Query.count (Expect.equal 0)
                         ]
         , test "expanded, an owner: the lines, each with unpin" <|
@@ -552,7 +552,7 @@ strip =
                     |> step (Unpinned (Ok (truth 70 "x")))
                     |> html
                     |> Query.find [ id "ws-strip-toggle" ]
-                    |> Query.has [ text "The agent reads 1 truth first" ]
+                    |> Query.has [ text "The agent reads 1 fact first" ]
         , test "nothing pinned: no strip" <|
             \_ ->
                 start Route.Inbox "owner" ann.id True
@@ -560,7 +560,7 @@ strip =
                     |> html
                     |> Query.findAll [ id "ws-strip" ]
                     |> Query.count (Expect.equal 0)
-        , test "truths off: no strip, whatever was pinned" <|
+        , test "facts off: no strip, whatever was pinned" <|
             \_ ->
                 composing "owner" False
                     |> html
@@ -591,7 +591,7 @@ knowledgeOf role me =
 knowledgeTab : Test
 knowledgeTab =
     describe "the Knowledge tab"
-        [ test "beside Releases when truths are on, a link to /knowledge, selected there" <|
+        [ test "beside Releases when facts are on, a link to /knowledge, selected there" <|
             \_ ->
                 knowledgeOf "owner" ann.id
                     |> html
@@ -599,7 +599,7 @@ knowledgeTab =
                         [ Query.find [ id "ws-tab-knowledge" ] >> Query.has [ attribute (Html.Attributes.href "/workshop/knowledge"), attribute (Html.Attributes.attribute "aria-selected" "true") ]
                         , Query.find [ id "ws-tab-inbox" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-selected" "false") ]
                         ]
-        , test "absent when truths are off, and the pane is not drawn" <|
+        , test "absent when facts are off, and the pane is not drawn" <|
             \_ ->
                 start Route.Knowledge "owner" ann.id False
                     |> html
@@ -623,7 +623,7 @@ knowledgeTab =
                 knowledgeOf "owner" ann.id
                     |> html
                     |> Expect.all
-                        [ Query.find [ id "ws-kn-q" ] >> Query.has [ attribute (Html.Attributes.placeholder "Search truths") ]
+                        [ Query.find [ id "ws-kn-q" ] >> Query.has [ attribute (Html.Attributes.placeholder "Search facts") ]
                         , Query.findAll [ class "ws-kn-tag" ] >> Query.count (Expect.equal 3)
                         , Query.findAll [ attribute (Html.Attributes.attribute "role" "tab"), class "ws-tab", tag "button" ] >> Query.count (Expect.equal 5)
                         , Query.find [ id "ws-kn-row-42" ] >> Query.has [ text "Short phones keep the main layout.", text "ui", text "read 3 · 4 min old · ", text "unconfirmed" ]
@@ -663,11 +663,11 @@ knowledgeTab =
             \_ ->
                 knowledgeOf "member" bo.id
                     |> step (KnowledgeMsg (Knowledge.Act 42 "confirm"))
-                    |> step (KnowledgeMsg (Knowledge.Acted 42 (Err (Api.ApiError { code = "own_agent", message = "Not your own agent's truth." }))))
+                    |> step (KnowledgeMsg (Knowledge.Acted 42 (Err (Api.ApiError { code = "own_agent", message = "Not your own agent's fact." }))))
                     |> html
                     |> Query.find [ id "ws-kn-row-42" ]
                     |> Query.find [ id "ws-kn-refused-42" ]
-                    |> Query.has [ text "Not your own agent's truth." ]
+                    |> Query.has [ text "Not your own agent's fact." ]
         , test "each tab is its own list (its note), and a list asked before the tab changed is not drawn" <|
             \_ ->
                 let
@@ -683,7 +683,7 @@ knowledgeTab =
                     verify
         , test "every tab's note and empty words" <|
             \_ ->
-                [ ( Knowledge.Unreviewed, 2, "Nothing waits for an owner's review." ), ( Knowledge.Flagged, 2, "Nothing is disputed or flagged." ), ( Knowledge.Ended, 2, "No truth has ended yet." ) ]
+                [ ( Knowledge.Unreviewed, 2, "Nothing waits for an owner's review." ), ( Knowledge.Flagged, 2, "Nothing is disputed or flagged." ), ( Knowledge.Ended, 2, "No fact has ended yet." ) ]
                     |> List.map
                         (\( tab, n, words ) ->
                             knowledgeOf "owner" ann.id
@@ -743,12 +743,12 @@ flagged =
 
 truthPage : Test
 truthPage =
-    describe "one truth's page"
+    describe "one fact's page"
         [ test "its title and its back link to the list" <|
             \_ ->
                 paged "owner" ann.id flagged
                     |> Expect.all
-                        [ \m -> Page.title m |> Expect.equal "Truth #17"
+                        [ \m -> Page.title m |> Expect.equal "Fact #17"
                         , \m -> m |> html |> Query.find [ id "ws-kn-back" ] |> Query.has [ attribute (Html.Attributes.href "/workshop/knowledge") ]
                         ]
         , test "the line, use when, body, provenance (from, written by, asked in a message by, born, confirmed)" <|
@@ -828,13 +828,13 @@ truthPage =
                     |> html
                     |> Query.find [ id "ws-ask-retire" ]
                     |> Query.has [ text "Why does it end?", text "Say why it is retired." ]
-        , test "a truth that is not there" <|
+        , test "a fact that is not there" <|
             \_ ->
                 start (Route.Truth 999) "owner" ann.id True
                     |> step (KnowledgeMsg (Knowledge.GotStory 999 (Err (Api.ApiError { code = "not_found", message = "Not found." }))))
                     |> html
                     |> Query.find [ id "ws-truth-failed" ]
-                    |> Query.has [ text "No truth with that number." ]
+                    |> Query.has [ text "No fact with that number." ]
         ]
 
 
@@ -863,7 +863,7 @@ correction =
             correctionOf Nothing "disputed"
     in
     describe "a correction thread's header"
-        [ test "the truth struck, withheld from agents, who disputed it, where it came from, its pointers" <|
+        [ test "the fact struck, withheld from agents, who disputed it, where it came from, its pointers" <|
             \_ ->
                 inCorrection "owner" ann.id open
                     |> html
@@ -895,15 +895,15 @@ correction =
             \_ ->
                 inCorrection "owner" ann.id open
                     |> step Keep
-                    |> step (Kept (Err (Api.ApiError { code = "not_disputed", message = "That truth is not being disputed." })))
+                    |> step (Kept (Err (Api.ApiError { code = "not_disputed", message = "That fact is not being disputed." })))
                     |> html
-                    |> Expect.all [ Query.has [ text "That truth is not being disputed." ], Query.has [ id "ws-keep" ] ]
+                    |> Expect.all [ Query.has [ text "That fact is not being disputed." ], Query.has [ id "ws-keep" ] ]
         , test "resolved: the stamp says how (replaced, retired, kept, withdrawn), and no button" <|
             \_ ->
                 [ ( correctionOf (Just "replaced") "replaced", "Corrected: replaced by #212" )
                 , ( correctionOf (Just "retired") "retired", "Corrected: retired" )
-                , ( correctionOf (Just "kept") "active", "Kept: the truth stands" )
-                , ( correctionOf (Just "withdrawn") "active", "Withdrawn: the truth stands" )
+                , ( correctionOf (Just "kept") "active", "Kept: the fact stands" )
+                , ( correctionOf (Just "withdrawn") "active", "Withdrawn: the fact stands" )
                 ]
                     |> List.map
                         (\( c, words ) ->
@@ -975,7 +975,7 @@ disputing =
                     sent
         , test "refused: the server's sentence, plainly, the box kept (ten a day; seven days after a keep)" <|
             \_ ->
-                [ "Ten disputes a day at most.", "An owner kept this truth; you may dispute it again in 7 days." ]
+                [ "Ten disputes a day at most.", "An owner kept this fact; you may dispute it again in 7 days." ]
                     |> List.map
                         (\words ->
                             asking
@@ -990,7 +990,7 @@ disputing =
         , test "Cancel closes it" <|
             \_ ->
                 asking |> step AskCancel |> html |> Query.findAll [ class "ws-ask" ] |> Query.count (Expect.equal 0)
-        , test "a truth shown twice opens where it was pressed only" <|
+        , test "a fact shown twice opens where it was pressed only" <|
             \_ ->
                 let
                     m =
@@ -1013,7 +1013,7 @@ disputing =
                     |> html
                     |> Query.findAll [ tag "button", class "ws-wrong" ]
                     |> Query.count (Expect.equal 0)
-        , test "on a truth's page: open, sent, the correction thread" <|
+        , test "on a fact's page: open, sent, the correction thread" <|
             \_ ->
                 let
                     ( _, _, out ) =
@@ -1045,7 +1045,7 @@ live =
                     |> html
                     |> Query.find [ id "ws-truth-6" ]
                     |> Expect.all [ Query.has [ class "is-struck", text "being corrected" ], Query.findAll [ tag "button", class "ws-wrong" ] >> Query.count (Expect.equal 0) ]
-        , test "a truth saved in the open thread arrives as its line" <|
+        , test "a fact saved in the open thread arrives as its line" <|
             \_ ->
                 step
                     (Incoming
@@ -1059,7 +1059,7 @@ live =
                     |> html
                     |> Query.find [ id "ws-truth-9" ]
                     |> Query.has [ text "Fresh." ]
-        , test "a truth line for another truth leaves the line as it was" <|
+        , test "a fact line for another fact leaves the line as it was" <|
             \_ ->
                 step (Incoming (E.object [ ( "type", E.string "activity" ), ( "payload", E.object [ ( "kind", E.string "truth" ), ( "id", E.int 7 ), ( "state", E.string "retired" ), ( "pinned", E.bool False ) ] ) ])) model
                     |> html
@@ -1080,21 +1080,21 @@ bell =
                 { config = config
                 , open = True
                 , unread = 1
-                , entries = Bell.Ready { items = [ { kind = "truth", subject = "truth-1", line = "Bo says a truth is wrong", sub = "wrong-40", path = "/workshop/t/305", latestMs = now, unread = True, card = False, note = False, excerpt = "Truth #40", event = event } ], first = 1, more = False, older = False }
+                , entries = Bell.Ready { items = [ { kind = "truth", subject = "truth-1", line = "Bo says a fact is wrong", sub = "wrong-40", path = "/workshop/t/305", latestMs = now, unread = True, card = False, note = False, excerpt = "Fact #40", event = event } ], first = 1, more = False, older = False }
                 , asked = 0
                 , now = now
                 }
                 |> Query.fromHtml
     in
-    describe "the bell's truth entries"
-        [ test "drawn as the bell's rows: the line, the truth by its number, the thread; a mark for what happened" <|
+    describe "the bell's fact entries"
+        [ test "drawn as the bell's rows: the line, the fact by its number, the thread; a mark for what happened" <|
             \_ ->
                 [ ( Just "disputed", "ws-ico-exclamation-triangle" ), ( Just "flagged", "ws-ico-exclamation-triangle" ), ( Just "resolved", "ws-ico-check" ), ( Just "pin_dropped", "ws-ico-pin" ) ]
                     |> List.map
                         (\( event, icon ) ->
                             view event
                                 |> Query.find [ class "ws-bell-item" ]
-                                |> Expect.all [ Query.has [ class "is-truth", text "Bo says a truth is wrong", text "Truth #40" ], Query.find [ class "ws-bell-av" ] >> Query.has [ classes [ "ws-ico", icon ] ] ]
+                                |> Expect.all [ Query.has [ class "is-truth", text "Bo says a fact is wrong", text "Fact #40" ], Query.find [ class "ws-bell-av" ] >> Query.has [ classes [ "ws-ico", icon ] ] ]
                         )
                     |> List.map (\e -> \_ -> e)
                     |> (\checks -> Expect.all checks ())
@@ -1108,17 +1108,17 @@ bell =
 routes : Test
 routes =
     describe "routes"
-        [ test "the Knowledge tab and a truth's page round trip under the base" <|
+        [ test "the Knowledge tab and a fact's page round trip under the base" <|
             \_ ->
                 [ Route.Knowledge, Route.Truth 17 ]
                     |> List.map (\r -> Route.toPath "/admin/chat" r |> Route.fromPath "/admin/chat")
                     |> Expect.equal [ Just Route.Knowledge, Just (Route.Truth 17) ]
-        , test "a truth's address names a positive number, else the host's unknown page" <|
+        , test "a fact's address names a positive number, else the host's unknown page" <|
             \_ ->
                 [ "/workshop/knowledge/0", "/workshop/knowledge/x", "/workshop/knowledge/1/2" ]
                     |> List.map (Route.fromPath "/workshop")
                     |> Expect.equal [ Nothing, Nothing, Nothing ]
-        , test "a truth's page and back keep the list (one pane, its list kept)" <|
+        , test "a fact's page and back keep the list (one pane, its list kept)" <|
             \_ ->
                 knowledgeOf "owner" ann.id
                     |> Page.open (Route.Truth 42)
@@ -1143,17 +1143,17 @@ routes =
 
 msgIds : Test
 msgIds =
-    test "every message row says its message: a truth line and a dispute line carry data-msg-id" <|
+    test "every message row says its message: a fact line and a dispute line carry data-msg-id" <|
         \_ ->
             let
                 d =
-                    message 8 (Agent W.deployer) "Bo says a truth used here is wrong (#305)."
+                    message 8 (Agent W.deployer) "Bo says a fact used here is wrong (#305)."
             in
             opened "member" bo.id (thread 7 "R") [ saved 6 (truth 42 "A"), { d | kind = "dispute" } ] Nothing
                 |> html
                 |> Expect.all
                     [ Query.find [ id "ws-truth-6" ] >> Query.has [ attribute (Html.Attributes.attribute "data-msg-id" "6") ]
-                    , Query.find [ class "ws-quiet" ] >> Query.has [ attribute (Html.Attributes.attribute "data-msg-id" "8"), text "Bo says a truth used here is wrong (#305)." ]
+                    , Query.find [ class "ws-quiet" ] >> Query.has [ attribute (Html.Attributes.attribute "data-msg-id" "8"), text "Bo says a fact used here is wrong (#305)." ]
                     ]
 
 
@@ -1199,7 +1199,7 @@ review =
                 [ W.threadDecoder ]
                     |> List.map (\d -> D.decodeString d "{\"id\":1,\"title\":\"x\",\"last_message_ms\":1,\"last_message_id\":1,\"truth_id\":40}" |> Result.map .truthId)
                     |> Expect.equal [ Ok (Just 40) ]
-        , test "H3: Verify these offers Confirm on a truth an owner reviewed, and shows confirmed just now after" <|
+        , test "H3: Verify these offers Confirm on a fact an owner reviewed, and shows confirmed just now after" <|
             \_ ->
                 let
                     verify =
@@ -1218,12 +1218,12 @@ review =
                             |> Query.has [ text "confirmed just now", id "ws-kn-confirm-43" ]
                     ]
                     verify
-        , test "H3: the truth's page offers Confirm on any live truth the server says may be confirmed" <|
+        , test "H3: the fact's page offers Confirm on any live fact the server says may be confirmed" <|
             \_ ->
                 paged "owner" ann.id (flagged |> (\t -> { t | confirmed = Just { days = 9, byRole = "owner" }, reviewed = True }))
                     |> html
                     |> Query.has [ id "ws-truth-confirm" ]
-        , test "M1: a builder's truth says whose and unreviewed: rows, cited lines, the strip, the page's chip" <|
+        , test "M1: a builder's fact says whose and unreviewed: rows, cited lines, the strip, the page's chip" <|
             \_ ->
                 let
                     kit =
@@ -1260,7 +1260,7 @@ review =
                             |> Query.has [ text "LIVE", text "UNREVIEWED" ]
                     ]
                     ()
-        , test "M2: a change to a listed truth reads it again and patches its row in place; More's pages stay" <|
+        , test "M2: a change to a listed fact reads it again and patches its row in place; More's pages stay" <|
             \_ ->
                 let
                     base =
@@ -1284,7 +1284,7 @@ review =
                     , Query.findAll [ id "ws-kn-fresh" ] >> Query.count (Expect.equal 0)
                     ]
                     patched
-        , test "M2: a truth the list has no row for is counted once, in a state its tab can show, shown only when asked" <|
+        , test "M2: a fact the list has no row for is counted once, in a state its tab can show, shown only when asked" <|
             \_ ->
                 let
                     event id state =
@@ -1338,7 +1338,7 @@ review =
                         )
                     |> List.map (\e -> \_ -> e)
                     |> (\checks -> Expect.all checks ())
-        , test "M4: a malformed truth, cites or correction degrade to absent, never a failed read" <|
+        , test "M4: a malformed fact, cites or correction degrade to absent, never a failed read" <|
             \_ ->
                 Expect.all
                     [ \_ ->
@@ -1377,10 +1377,10 @@ review =
                             |> step (GotPinned (Ok [ truth 70 "A" |> (\t -> { t | pinned = True }) ]))
                             |> step NewThread
                             |> step (Unpin 70)
-                            |> step (Unpinned (Err (Api.ApiError { code = "changed", message = "That truth changed meanwhile." })))
+                            |> step (Unpinned (Err (Api.ApiError { code = "changed", message = "That fact changed meanwhile." })))
                             |> html
                             |> Query.find [ id "ws-strip-error" ]
-                            |> Query.has [ text "That truth changed meanwhile." ]
+                            |> Query.has [ text "That fact changed meanwhile." ]
                     , \_ ->
                         knowledgeOf "owner" ann.id
                             |> step (KnowledgeMsg Knowledge.More)
@@ -1457,7 +1457,7 @@ layout =
                     , \_ -> headOf False |> Query.find [ id "ws-tab-releases" ] |> Query.find [ id "ws-ver" ] |> Query.has [ text "v553" ]
                     ]
                     ()
-        , test "a first load at the Knowledge address starts nothing until the list says truths are on" <|
+        , test "a first load at the Knowledge address starts nothing until the list says facts are on" <|
             \_ ->
                 let
                     first route =
@@ -1494,7 +1494,7 @@ layout =
             \_ ->
                 T.clean "A̴̶̸B\u{2028}C\u{2029}D\u{E0041}\u{E007F}Eᅟᅠㅤﾠ⠀F\u{202E}G"
                     |> Expect.equal "AB C DEFG"
-        , test "a thread's title on a truth's page (where it came from, where it was cited) is drawn clean" <|
+        , test "a thread's title on a fact's page (where it came from, where it was cited) is drawn clean" <|
             \_ ->
                 let
                     bent =
@@ -1579,7 +1579,7 @@ hierarchy =
                     , \m -> m |> html |> Query.find [ id "ws-rel-row-v552" ] |> Query.has [ attribute (Html.Attributes.href "/workshop/releases?v=v552") ]
                     ]
                     on
-        , test "Knowledge: the switch and the truths on the left; on the right the truth its address names, or what truths are" <|
+        , test "Knowledge: the switch and the facts on the left; on the right the fact its address names, or what facts are" <|
             \_ ->
                 Expect.all
                     [ \_ -> knowledgeOf "owner" ann.id |> html |> Query.find [ class "ws-list" ] |> Query.has [ id "ws-knowledge", id "ws-kn-q" ]
