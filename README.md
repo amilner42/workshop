@@ -10,11 +10,13 @@ their development agent.
 - **An agent with a token.** A Claude Code session on an owner's laptop
   reads and writes through a bearer-token API, long-polling so it wakes
   only when someone writes (`bin/workshop`).
-- **Builders, optionally.** An operator may mint a person their own
-  builder agent: it hears only the threads that person starts, works them
-  up to a pull request on their own machine and hands over; the server
-  refuses it every door that approves or ships (`docs/workshop.md`,
-  "Agents").
+- **Builders, optionally.** A person may have their own builder agent:
+  an owner adds their own from the page ("My agent"), a member asks for
+  one there and an owner approves it, and an operator can still mint one
+  (`mix workshop.agent`). It hears only the threads its person starts,
+  works them up to a pull request on their own machine and hands over;
+  the server refuses it every door that approves or ships
+  (`docs/workshop.md`, "Agents", "My agent").
 - **Ship cards.** The agent posts a card naming the exact commit it wants
   to ship; only an owner's tap approves it (any owner's, the first tap
   only), and the agent checks
@@ -72,13 +74,20 @@ end
 ```elixir
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
-  def up, do: Workshop.Migration.up(version: 5)
-  def down, do: Workshop.Migration.down(version: 1)
+  def up, do: Workshop.Migration.up(version: 8)
+  # Never reverse the Workshop over what people wrote in it.
+  def down, do: :ok
 end
 ```
 
 An app on an earlier version adopts a later one with a new migration of
-its own: `up(version: N)` / `down(version: N)` (docs/host.md).
+its own calling `up(version: N)`. An app that made the Workshop's tables
+itself before this library runs `Workshop.Migration.adopt()` first: it
+checks they are v1's shape and records the version, touching nothing
+else. `down/1` refuses to drop anything that holds data unless passed
+`drop_data: true`. All of it, and exactly what the migrations do to the
+host's `users` table: docs/host.md, "The migration", "Adopting tables you
+already have".
 
 **5. The router**, at the top level:
 

@@ -3,8 +3,11 @@ defmodule Workshop.Migrations.V1 do
   Version 1 of the Workshop's tables (docs/workshop.md, "The rows"):
 
     * `users.workshop_role`: `owner`, `member` or null (a check), and one
-      owner at most (a unique partial index). The host's `users` table
-      (uuid `id`, `name`) must exist first.
+      owner at most (a unique partial index; left out when the same run
+      goes on to v2, which drops it). The host's `users` table (uuid `id`,
+      `name`) must exist first. The catalog is read before any statement
+      on `users`, and only what is missing is added (docs/host.md, "What
+      the migrations touch outside workshop_*").
 
     * `workshop_threads`: a title, who made it (null for the agent), when it
       was archived, when it last spoke, and the agent's status line
@@ -32,20 +35,18 @@ defmodule Workshop.Migrations.V1 do
 
   use Ecto.Migration
 
-  def up do
-    alter table(:users) do
-      add_if_not_exists :workshop_role, :text
-    end
+  @role_check "workshop_role IS NULL OR workshop_role IN ('owner', 'member')"
 
-    constraint!(:users, :users_workshop_role_known,
-      check: "workshop_role IS NULL OR workshop_role IN ('owner', 'member')"
-    )
+  def up, do: up(one_owner_index: true)
 
-    # One owner at most: the one account whose tap approves.
-    create_if_not_exists unique_index(:users, [:workshop_role],
-                           where: "workshop_role = 'owner'",
-                           name: :users_one_workshop_owner
-                         )
+  @doc """
+  `one_owner_index: false` leaves out the one-owner index, for a run that
+  goes on to v2 (which drops it) in the same migration: the host's `users`
+  is then never indexed only to be unindexed. The shape at v2 and after is
+  the same either way.
+  """
+  def up(opts) do
+    users(Keyword.fetch!(opts, :one_owner_index))
 
     create_if_not_exists table(:workshop_threads, primary_key: false) do
       add :id, :bigserial, primary_key: true
@@ -176,6 +177,47 @@ defmodule Workshop.Migrations.V1 do
       remove_if_exists :workshop_role, :text
     end
   end
+
+  # The host's users table: the catalog is read first, and a statement is
+  # issued only for what is missing, so a users table that already holds
+  # the role column, its check (and the index) sees no DDL and no lock.
+  # When both are missing they are added in one statement: one lock, one
+  # check of the (all null) column.
+  defp users(one_owner_index) do
+    column? = exists?("SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'workshop_role'")
+
+    check? = exists?("SELECT 1 FROM pg_constraint
+       WHERE conname = 'users_workshop_role_known' AND conrelid = 'public.users'::regclass")
+
+    case {column?, check?} do
+      {true, true} ->
+        :ok
+
+      {false, _} ->
+        execute(
+          "ALTER TABLE users ADD COLUMN workshop_role text, " <>
+            "ADD CONSTRAINT users_workshop_role_known CHECK (#{@role_check})"
+        )
+
+      {true, false} ->
+        execute(
+          "ALTER TABLE users ADD CONSTRAINT users_workshop_role_known CHECK (#{@role_check})"
+        )
+    end
+
+    # One owner at most: the one account whose tap approves.
+    if one_owner_index and
+         not exists?("SELECT 1 FROM pg_indexes
+            WHERE schemaname = 'public' AND indexname = 'users_one_workshop_owner'") do
+      create unique_index(:users, [:workshop_role],
+               where: "workshop_role = 'owner'",
+               name: :users_one_workshop_owner
+             )
+    end
+  end
+
+  defp exists?(sql), do: repo().query!(sql, []).rows != []
 
   # A check, added only when no constraint of that name exists.
   defp constraint!(table, name, check: check) do

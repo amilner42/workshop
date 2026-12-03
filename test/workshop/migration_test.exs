@@ -3,10 +3,11 @@ defmodule Workshop.MigrationTest do
   `Workshop.Migration` on databases of its own: a fresh one gets v1 and
   `down` takes it all away again; v1 is exactly the shape the original
   app's five migrations made (columns, defaults, indexes, checks, foreign
-  keys), and runs over such a database as a no-op that only records the
-  version. v2 is v1 without the one-owner index, over a fresh database or
-  over v1; its down makes the index again while at most one owner exists,
-  and refuses with a sentence when there are more.
+  keys), and `adopt/1` over such a database only records the version. v2
+  is v1 without the one-owner index, over a fresh database or over v1; its
+  down makes the index again while at most one owner exists, and refuses
+  with a sentence when there are more. A down over data is refused unless
+  `drop_data: true` (more in migration_safety_test.exs).
   """
   use ExUnit.Case, async: false
 
@@ -120,7 +121,7 @@ defmodule Workshop.MigrationTest do
     assert version(pid) == [["1"]]
   end
 
-  test "v1 is exactly the original app's shape, and a no-op over it" do
+  test "v1 is exactly the original app's shape, and adopting it records the version alone" do
     ref = fresh("workshop_test_migration_ref")
     run(ref, [{0, Workshop.UsersMigration} | Workshop.ReferenceMigrations.all()], :up)
     reference = shape(ref)
@@ -133,10 +134,16 @@ defmodule Workshop.MigrationTest do
     assert library.indexes == reference.indexes
     assert library.constraints == reference.constraints
 
-    # Over the original app's tables: nothing made, nothing changed, the
-    # version recorded.
+    # Over the original app's tables: up refuses them unchecked; adopt
+    # checks them, makes nothing, changes nothing, and records the version.
     assert version(ref) == [[nil]]
-    run(ref, [{6, Workshop.LibraryMigration}], :up)
+
+    assert_raise Workshop.Migration.ShapeError, fn ->
+      run(ref, [{6, Workshop.LibraryMigration}], :up)
+    end
+
+    assert version(ref) == [[nil]]
+    run(ref, [{6, Workshop.AdoptMigration}], :up)
     assert version(ref) == [["1"]]
     assert shape(ref) == reference
   end
@@ -196,11 +203,23 @@ defmodule Workshop.MigrationTest do
     assert version(ref) == [["1"]]
     assert shape(ref) == v1
 
-    # And everything down from v2 with two owners: v1's down takes the
-    # column, so there is nothing to refuse.
+    # Everything down from v2 with two owners: their roles would go, so it
+    # is refused unless the caller says drop_data: true; then v1's down
+    # takes the column, and there is no one-owner index to refuse.
     user(fresh2, "owner")
     user(fresh2, "owner")
-    run(fresh2, [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigration}], :down, to: 1)
+
+    error =
+      assert_raise Workshop.Migration.DataError, fn ->
+        run(fresh2, [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigration}], :down, to: 1)
+      end
+
+    assert error.message =~ "users.workshop_role: 2 rows would lose a value"
+    assert version(fresh2) == [["2"]]
+
+    run(fresh2, [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigrationDropData}], :down,
+      to: 1
+    )
 
     assert q(
              fresh2,
@@ -360,9 +379,16 @@ defmodule Workshop.MigrationTest do
     assert_raise Postgrex.Error, fn -> msg.("handover", "#{agent_id}, NULL") end
     assert_raise Postgrex.Error, fn -> msg.("text", "NULL, 'pr-1'") end
 
-    # Running it again is nothing; down to v4 is v4 exactly.
+    # Running it again is nothing. Down over a builder and its messages is
+    # refused; with drop_data: true, down to v4 is v4 exactly.
     run(db, [{4, Workshop.LibraryMigrationV5}], :up)
-    run(db, [{4, Workshop.LibraryMigrationV5}], :down, to: 4)
+
+    assert_raise Workshop.Migration.DataError, fn ->
+      run(db, [{4, Workshop.LibraryMigrationV5}], :down, to: 4)
+    end
+
+    assert version(db) == [["5"]]
+    run(db, [{4, Workshop.LibraryMigrationV5DropData}], :down, to: 4)
     assert version(db) == [["4"]]
     assert shape(db) == v4
 
@@ -461,7 +487,13 @@ defmodule Workshop.MigrationTest do
     end
 
     run(db, [{2, Workshop.LibraryMigrationV7}], :up)
-    run(db, [{2, Workshop.LibraryMigrationV7}], :down, to: 2)
+
+    assert_raise Workshop.Migration.DataError, fn ->
+      run(db, [{2, Workshop.LibraryMigrationV7}], :down, to: 2)
+    end
+
+    assert version(db) == [["7"]]
+    run(db, [{2, Workshop.LibraryMigrationV7DropData}], :down, to: 2)
     assert version(db) == [["6"]]
     assert shape(db) == v6
     assert q(db, "SELECT count(*) FROM workshop_messages") == [[1]]
