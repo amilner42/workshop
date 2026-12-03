@@ -210,17 +210,17 @@ defmodule Workshop.Bell do
 
   @doc """
   A truth event as a bell entry (docs/workshop.md, "Truths", the bell):
-  "<name> says a truth is wrong", "A truth was corrected", "A pinned truth
+  "<name> says a fact is wrong", "A fact was corrected", "A pinned fact
   was replaced"; the truth's line as the excerpt, the thread's title
   under it, the path the thread. `kind` "truth", subject `truth-<id>`.
   """
   def truth_note(event) do
     line =
       case event.kind do
-        "disputed" -> (event.actor || "Someone") <> " says a truth is wrong"
-        "flagged" -> (event.actor || "An agent") <> " flagged a truth"
-        "resolved" -> "A truth was corrected"
-        "pin_dropped" -> "A pinned truth was replaced"
+        "disputed" -> (event.actor || "Someone") <> " says a fact is wrong"
+        "flagged" -> (event.actor || "An agent") <> " flagged a fact"
+        "resolved" -> "A fact was corrected"
+        "pin_dropped" -> "A pinned fact was replaced"
       end
 
     path =
@@ -237,12 +237,12 @@ defmodule Workshop.Bell do
       line: line,
       # The truth by its id, never its words: a bell entry may leave the
       # product (Telegram), and the truth may be withheld.
-      excerpt: "Truth #" <> Integer.to_string(event.truth_id),
+      excerpt: "Fact #" <> Integer.to_string(event.truth_id),
       # A correction thread's computed name, never its live title.
       sub:
         if(event.kind in ["disputed", "resolved"],
           do: Workshop.Truths.correction_title(event.truth_id),
-          else: event.title || "Truths"
+          else: event.title || "Facts"
         ),
       path: path,
       latest_ms: event.latest_ms,

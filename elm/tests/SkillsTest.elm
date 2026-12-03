@@ -121,14 +121,48 @@ addresses =
 tab : Test
 tab =
     describe "the third tab"
-        [ test "truths on: Knowledge; truths off with skills: Skills; neither: none" <|
+        [ test "four sections in every combination: Knowledge while facts are on, Skills while skills exist, in that order" <|
             \_ ->
+                let
+                    labels truths skills =
+                        start Route.Inbox truths skills
+                            |> html
+                            |> Query.find [ class "ws-sections" ]
+                            |> Query.findAll [ class "ws-tab" ]
+                            |> Query.count
+                                (Expect.equal
+                                    (2
+                                        + (if truths then
+                                            1
+
+                                           else
+                                            0
+                                          )
+                                        + (if skills > 0 then
+                                            1
+
+                                           else
+                                            0
+                                          )
+                                    )
+                                )
+
+                    has truths skills key expectation =
+                        Query.count expectation (start Route.Inbox truths skills |> html |> Query.findAll [ id ("ws-tab-" ++ key) ])
+                in
                 Expect.all
-                    [ \_ -> start Route.Inbox True 3 |> html |> Query.find [ id "ws-tab-knowledge" ] |> Query.has [ text "Knowledge" ]
-                    , \_ -> start Route.Inbox True 3 |> html |> Query.findAll [ id "ws-tab-skills" ] |> Query.count (Expect.equal 0)
-                    , \_ -> start Route.Inbox False 3 |> html |> Query.find [ id "ws-tab-skills" ] |> Query.has [ text "Skills", attribute (Html.Attributes.href "/workshop/skills") ]
-                    , \_ -> start Route.Inbox False 3 |> html |> Query.findAll [ id "ws-tab-knowledge" ] |> Query.count (Expect.equal 0)
-                    , \_ -> start Route.Inbox False 0 |> html |> Query.findAll [ class "ws-tab" ] |> Query.count (Expect.equal 2)
+                    [ \_ -> labels True 3
+                    , \_ -> labels True 0
+                    , \_ -> labels False 3
+                    , \_ -> labels False 0
+                    , \_ -> has True 3 "knowledge" (Expect.equal 1)
+                    , \_ -> has True 3 "skills" (Expect.equal 1)
+                    , \_ -> has True 0 "skills" (Expect.equal 0)
+                    , \_ -> has False 3 "knowledge" (Expect.equal 0)
+                    , \_ -> has False 3 "skills" (Expect.equal 1)
+                    , \_ -> start Route.Inbox True 3 |> html |> Query.find [ id "ws-tab-skills" ] |> Query.has [ text "Skills", attribute (Html.Attributes.href "/workshop/skills") ]
+                    , \_ -> start Route.Inbox True 3 |> html |> Query.find [ id "ws-tab-knowledge" ] |> Query.has [ text "Knowledge", attribute (Html.Attributes.href "/workshop/knowledge") ]
+                    , \_ -> start Route.Inbox True 3 |> html |> Query.findAll [ class "ws-tab" ] |> Query.index 3 |> Query.has [ id "ws-tab-skills" ]
                     ]
                     ()
         , test "the live version rides in the Releases tab with the Skills tab too" <|
@@ -145,11 +179,23 @@ tab =
                     , \_ -> withVersion 0 |> Query.find [ id "ws-ver" ] |> Query.has [ text "v553" ]
                     ]
                     ()
-        , test "the tab is selected on the skills addresses" <|
+        , test "each section is selected on its own addresses, never both" <|
             \_ ->
+                let
+                    sel model key =
+                        model |> html |> Query.find [ id ("ws-tab-" ++ key) ] |> Query.has [ attribute (Html.Attributes.attribute "aria-selected" "true") ]
+
+                    notSel model key =
+                        model |> html |> Query.find [ id ("ws-tab-" ++ key) ] |> Query.has [ attribute (Html.Attributes.attribute "aria-selected" "false") ]
+                in
                 Expect.all
-                    [ \_ -> listed False |> html |> Query.find [ id "ws-tab-skills" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-selected" "true") ]
-                    , \_ -> listed True |> html |> Query.find [ id "ws-tab-knowledge" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-selected" "true") ]
+                    [ \_ -> sel (listed False) "skills"
+                    , \_ -> sel (listed True) "skills"
+                    , \_ -> notSel (listed True) "knowledge"
+                    , \_ -> sel paged "skills"
+                    , \_ -> sel (start Route.Knowledge True 3) "knowledge"
+                    , \_ -> notSel (start Route.Knowledge True 3) "skills"
+                    , \_ -> notSel (start Route.Knowledge True 3) "inbox"
                     ]
                     ()
         , test "nothing starts before the list says skills are shown; none shown, no pane" <|
@@ -167,17 +213,14 @@ tab =
 pane : Test
 pane =
     describe "the pane"
-        [ test "truths on: a Truths | Skills switch over both sides, the current one marked; off: no switch" <|
+        [ test "no Facts | Skills switch: each column heads its own list" <|
             \_ ->
-                let
-                    switchOn model key =
-                        model |> html |> Query.find [ id "ws-reads-switch" ] |> Query.find [ id key ] |> Query.has [ class "is-on", attribute (Html.Attributes.attribute "aria-current" "page") ]
-                in
                 Expect.all
-                    [ \_ -> switchOn (listed True) "ws-reads-skills"
-                    , \_ -> switchOn (start Route.Knowledge True 3) "ws-reads-truths"
-                    , \_ -> listed True |> html |> Query.find [ id "ws-reads-truths" ] |> Query.has [ attribute (Html.Attributes.href "/workshop/knowledge") ]
-                    , \_ -> listed False |> html |> Query.findAll [ id "ws-reads-switch" ] |> Query.count (Expect.equal 0)
+                    [ \_ -> listed True |> html |> Query.findAll [ id "ws-reads-switch" ] |> Query.count (Expect.equal 0)
+                    , \_ -> start Route.Knowledge True 3 |> html |> Query.findAll [ id "ws-reads-switch" ] |> Query.count (Expect.equal 0)
+                    , \_ -> listed True |> html |> Query.find [ class "ws-list" ] |> Query.has [ id "ws-skills", id "ws-sk-q" ]
+                    , \_ -> listed True |> html |> Query.find [ class "ws-list" ] |> Query.findAll [ id "ws-knowledge" ] |> Query.count (Expect.equal 0)
+                    , \_ -> start Route.Knowledge True 3 |> html |> Query.find [ class "ws-list" ] |> Query.findAll [ id "ws-skills" ] |> Query.count (Expect.equal 0)
                     ]
                     ()
         , test "the list: a row each, a link to its page, its name and what it is for; the note says whose copy agents load" <|

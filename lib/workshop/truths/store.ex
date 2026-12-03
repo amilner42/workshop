@@ -216,7 +216,7 @@ defmodule Workshop.Truths.Store do
       rescue
         e ->
           Logger.warning(
-            "workshop truths: a read counter was not bumped (#{Exception.message(e)})"
+            "workshop facts: a read counter was not bumped (#{Exception.message(e)})"
           )
       end
     end
@@ -522,7 +522,7 @@ defmodule Workshop.Truths.Store do
           repo().rollback(
             Truths.budget_error(
               "truth_budget",
-              "#{day_cap} new truths a day. Try again tomorrow."
+              "#{day_cap} new facts a day. Try again tomorrow."
             )
           )
 
@@ -531,7 +531,7 @@ defmodule Workshop.Truths.Store do
           repo().rollback(
             Truths.budget_error(
               "truth_budget",
-              "#{live_cap} live truths a builder at most. Retire one first."
+              "#{live_cap} live facts a builder at most. Retire one first."
             )
           )
 
@@ -829,7 +829,7 @@ defmodule Workshop.Truths.Store do
 
       if n >= Truths.max_links(),
         do:
-          repo().rollback({:invalid, "validation_failed", "Ten pointers out of a truth at most."})
+          repo().rollback({:invalid, "validation_failed", "Ten pointers out of a fact at most."})
 
       insert_link(from, to, note, agent_id)
 
@@ -910,7 +910,7 @@ defmodule Workshop.Truths.Store do
                [id, agent_id, reason]
              ).rows do
           [[f]] -> f
-          _ -> repo().rollback({:conflict, "flagged", "This agent flagged that truth already."})
+          _ -> repo().rollback({:conflict, "flagged", "This agent flagged that fact already."})
         end
 
       %{flag_id: flag_id, events: [event!("flagged", id, nil, {:builder, agent_id})]}
@@ -964,7 +964,7 @@ defmodule Workshop.Truths.Store do
               do:
                 repo().rollback(
                   {:conflict, "kept_recently",
-                   "An owner kept this truth against your dispute this week. Say it in a thread instead."}
+                   "An owner kept this fact against your dispute this week. Say it in a thread instead."}
                 )
 
             {u, "user"}
@@ -1019,7 +1019,7 @@ defmodule Workshop.Truths.Store do
             guarded!(draft(thread.id, nil, "text", u, nil, reason || "This is wrong."))
 
           :deployer ->
-            dispute_line!(thread.id, id, :deployer, "#{name} says a truth is wrong: #{reason}")
+            dispute_line!(thread.id, id, :deployer, "#{name} says a fact is wrong: #{reason}")
         end
 
       # Once a truth a day, and only where the deployer or the truth's own

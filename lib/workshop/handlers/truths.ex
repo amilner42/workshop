@@ -314,7 +314,7 @@ defmodule Workshop.Handlers.Truths do
 
   defp links_field(%{"links" => links}) when is_list(links) do
     if length(links) > Truths.max_links() do
-      {:error, invalid("Ten pointers out of a truth at most.")}
+      {:error, invalid("Ten pointers out of a fact at most.")}
     else
       links
       |> Enum.reduce_while({:ok, []}, fn
@@ -586,7 +586,7 @@ defmodule Workshop.Handlers.Truths do
 
       {:error, {:open, thread_id}} ->
         {:error,
-         {:conflict, "open", "That truth is already being corrected.", [{"thread_id", thread_id}]}}
+         {:conflict, "open", "That fact is already being corrected.", [{"thread_id", thread_id}]}}
 
       {:error, :not_live} ->
         {:error, Truths.not_live_error()}

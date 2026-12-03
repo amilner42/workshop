@@ -1,7 +1,7 @@
 defmodule Workshop.TruthsAreDataTest do
   @moduledoc """
   A tripwire, not a proof: truths are data, never authority
-  (docs/workshop.md, "Truths are data, never authority"). It catches the
+  (docs/workshop.md, "Facts are data, never authority"). It catches the
   obvious ways a change could make a deciding module lean on a truth; a
   determined change could still route around it, which is what review is
   for. It holds that:
@@ -55,21 +55,21 @@ defmodule Workshop.TruthsAreDataTest do
 
   defp source(module), do: module.module_info(:compile)[:source] |> to_string() |> File.read!()
 
-  test "no deciding module, nor the store, calls a truth" do
+  test "no deciding module, nor the store, calls a fact" do
     for module <- [Workshop.Store | @deciders] do
       assert calls_into(module, @truth_modules) == [], inspect(module)
     end
   end
 
-  test "no deciding module's source names a truth" do
+  test "no deciding module's source names a fact" do
     for module <- @deciders do
       text = source(module)
       refute text =~ "workshop_truth", inspect(module)
-      refute text =~ ~r/truth/i, "#{inspect(module)} names a truth"
+      refute text =~ ~r/truth/i, "#{inspect(module)} names a fact"
     end
   end
 
-  test "only the truths' doors, their wire and the bell call the truths' store" do
+  test "only the facts' doors, their wire and the bell call the facts' store" do
     {:ok, modules} = :application.get_key(:workshop, :modules)
 
     callers =
@@ -82,7 +82,7 @@ defmodule Workshop.TruthsAreDataTest do
              Enum.sort([Workshop.Handlers.Truths, Workshop.Truths.Wire, Workshop.Bell])
   end
 
-  test "the truths' code never answers, spends or withdraws a card, nor posts one" do
+  test "the facts' code never answers, spends or withdraws a card, nor posts one" do
     card_acts = [
       {Workshop.Store, :answer},
       {Workshop.Store, :spend},
@@ -165,7 +165,7 @@ defmodule Workshop.TruthsAreDataTest do
     end
   end
 
-  test "the agent's card and admission doors reach no truth" do
+  test "the agent's card and admission doors reach no fact" do
     assert_no_truths(
       Path.expand("../../lib/workshop/handlers/agent.ex", __DIR__),
       [
@@ -181,11 +181,11 @@ defmodule Workshop.TruthsAreDataTest do
     )
   end
 
-  test "an owner's answer to a card reaches no truth" do
+  test "an owner's answer to a card reaches no fact" do
     assert_no_truths(Path.expand("../../lib/workshop/handlers/people.ex", __DIR__), [:answer_json])
   end
 
-  test "the walk itself sees a truth where there is one" do
+  test "the walk itself sees a fact where there is one" do
     defs = defs(Path.expand("../../lib/workshop/handlers/agent.ex", __DIR__))
     {_, aliases} = defs |> Map.fetch!(:post_json) |> Enum.map(&refs/1) |> merge()
     assert "TruthDoors" in aliases

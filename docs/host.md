@@ -245,7 +245,7 @@ issues anything.
 | 7 | my agent: `workshop_presence`, `workshop_agent_prefs`, `workshop_agent_requests`, `workshop_agent_events`, `workshop_agent_event_reads`; `workshop_messages.routed` (default false: no row rewritten), `routed_agent_id`, `move_agent_id`; a person's `move` among their kinds (the author check relaxed again) and a check keeping `move_agent_id` to a move, validated as it is added (a scan of `workshop_messages` under its lock). `down(version: 7)` drops them, the moves with them, and puts the author check back |
 | 8 | personal pins: `workshop_pins` (`(user_id, thread_id)`, `pinned_at`; goes with the account and the thread). `down(version: 8)` drops it |
 | 9 | an owner's Telegram: `workshop_telegram` (`user_id` the key, `REFERENCES users(id) ON DELETE CASCADE`; the sealed bot token, the bot's username, the paired chat, the pairing code's keyed digest and expiry, the two switches, a problem; docs/workshop.md, "Telegram"). `down(version: 9)` drops it, and refuses while it holds a row |
-| 10 | truths, the knowledge base: `workshop_truths` (its `search` column generated, GIN-indexed), `workshop_truth_tags`, `workshop_truth_links`, `workshop_truth_cites`, `workshop_truth_disputes`, `workshop_truth_events`, `workshop_truth_event_reads`; `workshop_messages.truth_id` and `workshop_threads.truth_id` (nullable); the author check and v5's builder check relaxed (`truth` an agent's kind, `dispute` either's) and one new check (`truth_id` exactly on those two kinds), validated as it is added (a scan of `workshop_messages` under its lock). `down(version: 10)` deletes the `truth` and `dispute` lines, puts both checks back as v9 had them and drops the rest ("Truths (v10)") |
+| 10 | facts, the knowledge base: `workshop_truths` (its `search` column generated, GIN-indexed), `workshop_truth_tags`, `workshop_truth_links`, `workshop_truth_cites`, `workshop_truth_disputes`, `workshop_truth_events`, `workshop_truth_event_reads`; `workshop_messages.truth_id` and `workshop_threads.truth_id` (nullable); the author check and v5's builder check relaxed (`truth` an agent's kind, `dispute` either's) and one new check (`truth_id` exactly on those two kinds), validated as it is added (a scan of `workshop_messages` under its lock). `down(version: 10)` deletes the `truth` and `dispute` lines, puts both checks back as v9 had them and drops the rest ("Facts (v10)") |
 | 11 | SHA-256 commits: `workshop_releases_sha` relaxed from 40 lowercase hex to 40 or 64 (a check replaced by a wider one, validated as it is added: one scan of `workshop_releases` under its lock), so a host whose git uses SHA-256 can record a release. Nothing else, and nothing outside `workshop_releases`. `down(version: 11)` puts the 40-hex check back; it counts and refuses over any release recorded with a 64-hex commit, and with `drop_data: true` deletes those releases first ("SHA-256 commits (v11)") |
 
 Each `down(version: N)` above first locks, then counts, what it would
@@ -407,7 +407,7 @@ statements run:
 | 9 | v7: `CREATE TABLE IF NOT EXISTS` for `workshop_presence`, `workshop_agent_prefs`, `workshop_agent_requests`, `workshop_agent_events`, `workshop_agent_event_reads` (four of them `REFERENCES "users"("id")`), their checks and indexes; `ALTER TABLE workshop_messages` adding `routed`, `routed_agent_id`, `move_agent_id`; the author check replaced and one new check, validated by passes over `workshop_messages` | (held) | my agent |
 | 10 | v8: `CREATE TABLE IF NOT EXISTS "workshop_pins"` (`REFERENCES "users"("id")`) | (held) | pins |
 | 11 | v9: `CREATE TABLE IF NOT EXISTS "workshop_telegram"` (`REFERENCES "users"("id") ON DELETE CASCADE`; a new, empty table: no scan of `users`) | (held) | an owner's Telegram |
-| 12 | v10: `CREATE TABLE IF NOT EXISTS` for `workshop_truths` (six references to `"users"("id")` in that one statement: `author_person`, `asked_by`, `confirmed_by`, `reviewed_by`, `pinned_by`, `ended_by`), `workshop_truth_tags`, `workshop_truth_links` (`by_person`), `workshop_truth_disputes` (`opened_by`, `opened_person`, `resolved_by`), `workshop_truth_events` (`actor_id`, `actor_person`), `workshop_truth_event_reads` (`user_id`), `workshop_truth_cites`, their checks and indexes; `ALTER TABLE` adding `workshop_messages.truth_id` and `workshop_threads.truth_id`; the author and builder checks replaced and one new check, validated by passes over `workshop_messages` | (held) | truths |
+| 12 | v10: `CREATE TABLE IF NOT EXISTS` for `workshop_truths` (six references to `"users"("id")` in that one statement: `author_person`, `asked_by`, `confirmed_by`, `reviewed_by`, `pinned_by`, `ended_by`), `workshop_truth_tags`, `workshop_truth_links` (`by_person`), `workshop_truth_disputes` (`opened_by`, `opened_person`, `resolved_by`), `workshop_truth_events` (`actor_id`, `actor_person`), `workshop_truth_event_reads` (`user_id`), `workshop_truth_cites`, their checks and indexes; `ALTER TABLE` adding `workshop_messages.truth_id` and `workshop_threads.truth_id`; the author and builder checks replaced and one new check, validated by passes over `workshop_messages` | (held) | facts |
 | 13 | the stamp `COMMENT ON TABLE public.workshop_threads IS '10'`, then the commit | all released at the commit | the version |
 
 So in one migration, **reads and writes of `users` wait from statement
@@ -645,7 +645,7 @@ and it listens on the same socket and lobby as the page.
 **What the client half needs from the host:**
 
 - the app shell at the eight page addresses (the list, a thread, the
-  releases, "My agent", the knowledge base and one truth:
+  releases, "My agent", the knowledge base and one fact:
   `<page_path>/knowledge` and `<page_path>/knowledge/<id>`, from 0.6.0;
   the skills and one skill: `<page_path>/skills` and
   `<page_path>/skills/<name>`, from 0.7.0), for a role-holder only;
@@ -831,7 +831,7 @@ module implementing `Workshop.Telegram.Http` (`call(method, secret,
 params, timeout_ms)`). Only `config/dev.exs` and `config/test.exs` should
 name one.
 
-## Truths (v10)
+## Facts (v10)
 
 Adopt v10 with a migration of its own:
 
@@ -845,23 +845,23 @@ defmodule MyApp.Repo.Migrations.WorkshopTruths do
 end
 ```
 
-**Then turn truths on, in a later deploy.** They are off until the host
+**Then turn facts on, in a later deploy.** They are off until the host
 says so:
 
 ```elixir
 config :workshop, truths: true   # default false
 ```
 
-While off, a truth write is refused with 409 `truths_off`, "Truths are
-not turned on for this app yet." (`bin/workshop` exit 18), a truth list
+While off, a fact write is refused with 409 `truths_off`, "Facts are
+not turned on for this app yet." (`bin/workshop` exit 18), a fact list
 or search answers empty, and `whoami` and the people's list say
 `truths: "off"`; the exact answer of each door while off is in
-docs/workshop.md ("Truths", "Off until a host turns it on"): some are a
+docs/workshop.md ("Facts", "Off until a host turns it on"): some are a
 404, as an unknown address is. Ship the migration first; once that
 deploy has reached every machine, ship the config line ("Rolling
 deploys", below).
 
-The doors are among `workshop_routes/1`'s (docs/workshop.md, "Truths").
+The doors are among `workshop_routes/1`'s (docs/workshop.md, "Facts").
 From 0.6.0 there are two page addresses to serve as the app shell, like
 the other Workshop routes: `<page_path>/knowledge` and
 `<page_path>/knowledge/:id` ("The router"); a host with tokens of its own
@@ -871,16 +871,16 @@ page drew `truth` and `dispute` lines as quiet lines.
 
 ### Rolling deploys
 
-Truths ship off, and the switch goes on in a later deploy than the one
+Facts ship off, and the switch goes on in a later deploy than the one
 carrying v10 (and the library that knows it), never the same one, on a
 host with more than one machine. During a rolling deploy old and new
 machines answer side by side: a machine on a library before 0.4.0 would
-hand an agent a `dispute` line, or a withheld truth's `truth` line, as
+hand an agent a `dispute` line, or a withheld fact's `truth` line, as
 plain words (it knows nothing of withholding), and its page lacks the
 new keys. While the switch is off nothing is ever written that such a
 machine could mishandle; once every machine runs the new library, turning
 it on is safe. A single machine may ship both together. Turning it off
-again later hides every truth from every door at once (nothing is
+again later hides every fact from every door at once (nothing is
 deleted).
 
 **What v10 touches outside `workshop_*`**: five `CREATE TABLE` statements
@@ -910,10 +910,10 @@ A host whose `users` is busy keeps the two-migration pattern above
 ("A busy `users` table"): the first migration's ACCESS EXCLUSIVE on
 `users` is instant, and the second holds only SHARE ROW EXCLUSIVE on it.
 
-`down(version: 10)` counts and refuses over truths, their rows, and any
+`down(version: 10)` counts and refuses over facts, their rows, and any
 `truth` or `dispute` line, unless `drop_data: true`. A new `bin/workshop`
-against an old server: every truth command is a 404 (exit 4); `brief`
-says "This server has no truths yet (library before 0.4.0)." on stderr,
+against an old server: every fact command is a 404 (exit 4); `brief`
+says "This server has no facts yet (library before 0.4.0)." on stderr,
 knowing it from `whoami`, which names `truths` from 0.4.0 on.
 
 ## SHA-256 commits (v11)

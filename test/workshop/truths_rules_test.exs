@@ -10,7 +10,7 @@ defmodule Workshop.TruthsRulesTest do
   alias Workshop.Truths
 
   @refused {:error,
-            {:invalid, "truth_content", "Truths hold no secrets, emails, tokens or card refs."}}
+            {:invalid, "truth_content", "Facts hold no secrets, emails, tokens or card refs."}}
 
   @hex40 "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b"
   @b64 "Zm9vYmFyQmF6UXV4MTIzNDU2Nzg5MGFiY2RlZmdoaWo="
@@ -168,7 +168,7 @@ defmodule Workshop.TruthsRulesTest do
   end
 
   describe "the lifecycle and who may" do
-    test "dispute or flag an active truth; keep a disputed one; replace or retire either" do
+    test "dispute or flag an active fact; keep a disputed one; replace or retire either" do
       assert Truths.may_leave?(:dispute, "active")
       assert Truths.may_leave?(:flag, "active")
       refute Truths.may_leave?(:dispute, "disputed")
@@ -191,7 +191,7 @@ defmodule Workshop.TruthsRulesTest do
       assert Truths.person_may?(:keep, "owner", "o", "x")
     end
 
-    test "agents: the deployer changes any truth; a builder only its own, never a pinned one" do
+    test "agents: the deployer changes any fact; a builder only its own, never a pinned one" do
       deployer = %{kind: "deployer"}
       bo = %{kind: "builder", id: 3}
       refute Truths.agent_may_change?(bo, %{agent_id: 3, pinned: false, reviewed: true})

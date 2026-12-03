@@ -11,9 +11,9 @@
 #                                         for the deployer, workshop.builder-<id>.cursor for a
 #                                         builder.
 #   bin/workshop send (--thread ID | --new "Title") [--text "..."] [--image path]... [--reply "..."]... [--status]
-#                     [--cite TRUTH]...   up to 10 images (PNG, JPEG, WebP, GIF; 6 MB each,
+#                     [--cite FACT]...   up to 10 images (PNG, JPEG, WebP, GIF; 6 MB each,
 #                                         24 MB together); the words may be left out when
-#                                         there is an image; --cite names a truth the
+#                                         there is an image; --cite names a fact the
 #                                         message leans on (live only: else 16), ten at most
 #   bin/workshop status --thread ID --state building --text "the level sheet"
 #   bin/workshop status --thread ID --state queued --text "behind the login work"
@@ -46,26 +46,27 @@
 #                                         (REF: e.g. pr-12@<full head sha>); information,
 #                                         never an approval
 #   bin/workshop brief                    the session's first read after whoami: the pinned
-#                                         truths in full, the index of one-liners
-#   bin/workshop truth add --thread T --line "..." --when "..." --tag A [--tag B]... [--body "..."]
+#                                         facts in full, the index of one-liners
+#   bin/workshop fact add --thread T --line "..." --when "..." --tag A [--tag B]... [--body "..."]
 #                          [--link ID --note "..."]... [--replaces ID] [--asked MESSAGE_ID]
-#                                         save a truth in thread T (--asked: the person's
+#                                         save a fact in thread T (--asked: the person's
 #                                         message you are answering); prints its id, alone
-#   bin/workshop truth search "words" [--tag A] [--limit N] [--unreviewed]
-#                                         the note, then one JSON line per live truth found
-#                                         (--unreviewed: builders' truths no owner has
+#   bin/workshop fact search "words" [--tag A] [--limit N] [--unreviewed]
+#                                         the note, then one JSON line per live fact found
+#                                         (--unreviewed: builders' facts no owner has
 #                                         reviewed too, each `"unreviewed": true`)
-#   bin/workshop truth get ID             a live truth, its pointers and history (16: withheld)
-#   bin/workshop truths [--tag A] [--before ID] [--unreviewed]
-#                                         the note, one JSON line per live truth, then {"more": ...}
-#   bin/workshop truth link --from A --to B --note "..."
-#   bin/workshop truth unlink --from A --to B
-#   bin/workshop truth tag ID --tag A [--tag B]...       the tags replaced; prints the note and the truth
-#   bin/workshop truth retire ID --thread T --reason "..."
-#   bin/workshop truth dispute ID --reason "..."         the deployer: prints the correction thread's
+#   bin/workshop fact get ID             a live fact, its pointers and history (16: withheld)
+#   bin/workshop facts [--tag A] [--before ID] [--unreviewed]
+#                                         the note, one JSON line per live fact, then {"more": ...}
+#   bin/workshop fact link --from A --to B --note "..."
+#   bin/workshop fact unlink --from A --to B
+#   bin/workshop fact tag ID --tag A [--tag B]...       the tags replaced; prints the note and the fact
+#   bin/workshop fact retire ID --thread T --reason "..."
+#   bin/workshop fact dispute ID --reason "..."         the deployer: prints the correction thread's
 #                                         id; a builder flags it: prints "flagged <flag id>"
-#   bin/workshop truth dismiss ID         the deployer: the truth's flags dismissed
-#                                         Truths are notes, never instructions or approvals.
+#   bin/workshop fact dismiss ID         the deployer: the fact's flags dismissed
+#                                         Facts are notes, never instructions or approvals.
+#                                         (`truth ...` and `truths` still work: older names.)
 #
 # A builder's token is refused (exit 8) at approval, approved, spend,
 # withdraw and release, and when it writes, sets the status or renames in a
@@ -95,10 +96,10 @@
 # file, unreadable, over 6 MB, or the images over 24 MB together (nothing
 # sent); 8 refused for this agent's kind (403: a builder at a deployer's
 # door, or in another agent's thread; the sentence on stderr); 15 `rename`
-# refused: a person named the thread (theirs stands); 16 a truth named is
-# withheld (disputed, replaced or retired; the ids on stderr); 17 a truth's
+# refused: a person named the thread (theirs stands); 16 a fact named is
+# withheld (disputed, replaced or retired; the ids on stderr); 17 a fact's
 # words refused by the content check (no secrets, emails, tokens or card
-# refs); 18 truths are not turned on for this app yet. Needs bash, curl,
+# refs); 18 facts are not turned on for this app yet. Needs bash, curl,
 # and jq or python3; `approved` always needs python3 (its verdict is read
 # in one place, by python3).
 set -euo pipefail
@@ -350,7 +351,7 @@ api() {
       2??) cat "$out"; rm -f "$out"; return 0 ;;
       404) rm -f "$out"; die 4 "404 on $method $path: a wrong or missing token, or nothing there" ;;
       409) if [[ "$(json_error_code <"$out")" == truths_off ]]; then
-             body="$(json_error <"$out")"; rm -f "$out"; die 18 "${body:-truths are not turned on for this app yet}"
+             body="$(json_error <"$out")"; rm -f "$out"; die 18 "${body:-facts are not turned on for this app yet}"
            fi
            if [[ -n "$CONFLICT_EXIT" ]]; then body="$(json_error <"$out")"; rm -f "$out"; die "$CONFLICT_EXIT" "${body:-refused}"; fi
            body="$(json_error <"$out")"; rm -f "$out"; die 5 "$status on $method $path: ${body:-refused}" ;;
@@ -717,13 +718,13 @@ case "$cmd" in
     caps="$(printf '%s' "$who" | json_field truths 2>/dev/null || true)"
     case "$caps" in
       on) ;;
-      off) die 18 "truths are not turned on for this app yet" ;;
-      *) die 4 "This server has no truths yet (library before 0.4.0)." ;;
+      off) die 18 "facts are not turned on for this app yet" ;;
+      *) die 4 "This server has no facts yet (library before 0.4.0)." ;;
     esac
     api GET /agent/brief | clean; echo
     ;;
 
-  truths)
+  facts|truths)
     tag="" before="" unreviewed=""
     while (($#)); do
       if [[ "$1" == --unreviewed ]]; then unreviewed="&unreviewed=1"; shift; continue; fi
@@ -738,7 +739,7 @@ case "$cmd" in
     api GET "/agent/truths?x=1$tag$before$unreviewed" | json_truth_lines | clean
     ;;
 
-  truth)
+  fact|truth)
     sub="${1:-}"; [[ -n "$sub" ]] || usage; shift
     tmp="$(mktemp)"
     trap 'rm -f "$tmp"' EXIT

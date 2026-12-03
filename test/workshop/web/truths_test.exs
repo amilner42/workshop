@@ -51,8 +51,8 @@ defmodule Workshop.Web.TruthsTest do
     )
   end
 
-  describe "saving a truth" do
-    test "the truth and its line on both wires, attributed; the note first; asked_by only as named" do
+  describe "saving a fact" do
+    test "the fact and its line on both wires, attributed; the note first; asked_by only as named" do
       owner = account("owner")
       t = thread()
 
@@ -195,7 +195,7 @@ defmodule Workshop.Web.TruthsTest do
 
       conn = agent_post("/truths", Map.put(base, "thread_id", mine), b.token)
       assert {429, "truth_budget"} = refused(conn)
-      assert Jason.decode!(conn.resp_body)["error"]["message"] =~ "200 live truths"
+      assert Jason.decode!(conn.resp_body)["error"]["message"] =~ "200 live facts"
     end
   end
 
@@ -215,7 +215,7 @@ defmodule Workshop.Web.TruthsTest do
       %{owner: owner, member: member, b: b, w: w["id"], t: t, citing: citing}
     end
 
-    test "its dispute is a flag: the truth stays readable, no thread, no line; seen and rung",
+    test "its dispute is a flag: the fact stays readable, no thread, no line; seen and rung",
          c do
       messages = count("workshop_messages")
       threads = count("workshop_threads")
@@ -261,7 +261,7 @@ defmodule Workshop.Web.TruthsTest do
       assert d["opened_by"]["kind"] == "builder"
 
       bell = person_get(c.owner, "/bell") |> ok!()
-      assert Enum.count(bell["items"], &(&1["line"] == "Bo's agent flagged a truth")) == 1
+      assert Enum.count(bell["items"], &(&1["line"] == "Bo's agent flagged a fact")) == 1
       member_bell = person_get(c.member, "/bell") |> ok!()
       refute Enum.any?(member_bell["items"], &(&1["line"] =~ "flagged"))
 
@@ -368,7 +368,7 @@ defmodule Workshop.Web.TruthsTest do
     end
   end
 
-  describe "a builder changes only truths it wrote" do
+  describe "a builder changes only facts it wrote" do
     test "whoever owns the birth thread now: the move-the-thread-to-my-builder attack fails" do
       member = account("member")
       b = mint(member, "Bo")
@@ -378,7 +378,7 @@ defmodule Workshop.Web.TruthsTest do
         person_post(member, "/threads", %{"text" => "Where is the gate?"}) |> ok!()
 
       t = started["thread"]["id"]
-      deployers = save(t, %{"line" => "The deployer's truth."})["id"]
+      deployers = save(t, %{"line" => "The deployer's fact."})["id"]
       other = save(t, %{"line" => "Another of the deployer's."})["id"]
       person_post(member, "/threads/#{t}/agent", %{"to" => "mine"}) |> ok!()
 
@@ -410,7 +410,7 @@ defmodule Workshop.Web.TruthsTest do
                agent_post("/truths/#{own}/tags", %{"tags" => ["z"]}, b.token) |> refused()
     end
 
-    test "pointers: only from its own truths, carrying it, and kept out of others' links_in" do
+    test "pointers: only from its own facts, carrying it, and kept out of others' links_in" do
       member = account("member")
       b = mint(member, "Bo")
       t = thread()
@@ -480,7 +480,7 @@ defmodule Workshop.Web.TruthsTest do
   end
 
   describe "confirmations" do
-    test "by role: an owner's is a review, a member's is not; never one's own builder's truth" do
+    test "by role: an owner's is a review, a member's is not; never one's own builder's fact" do
       owner = account("owner")
       member = account("member")
       b = mint(member, "Bo")
@@ -622,7 +622,7 @@ defmodule Workshop.Web.TruthsTest do
 
     defp first(sqls, pattern), do: Enum.find_index(sqls, &(&1 =~ pattern))
 
-    test "a citation and a dispute both lock the truth before they touch a thread" do
+    test "a citation and a dispute both lock the fact before they touch a thread" do
       t = thread()
       id = save(t)["id"]
 
@@ -678,7 +678,7 @@ defmodule Workshop.Web.TruthsTest do
       [line] = people_thread(owner, citing)["messages"] |> Enum.filter(&(&1["kind"] == "dispute"))
 
       assert line["body"] ==
-               "#{owner.name} says a truth used here is wrong (##{correction["id"]})."
+               "#{owner.name} says a fact used here is wrong (##{correction["id"]})."
 
       inbox = agent_get("/inbox?after=#{cursor}", builder.token) |> ok!()
       assert inbox["note"] == Workshop.Truths.note()
@@ -715,7 +715,7 @@ defmodule Workshop.Web.TruthsTest do
         |> Map.fetch!("items")
         |> Enum.find(&(&1["kind"] == "truth"))
 
-      assert item["line"] == "A pinned truth was replaced"
+      assert item["line"] == "A pinned fact was replaced"
 
       conn =
         agent_post("/truths", %{
@@ -740,7 +740,7 @@ defmodule Workshop.Web.TruthsTest do
       assert {:error, {:open, _}} = Store.dispute(id2, :deployer, nil, "The agent", "y")
 
       assert Store.confirm(id, account("owner").id, "owner") ==
-               {:error, {:conflict, "not_live", "Only a live truth."}}
+               {:error, {:conflict, "not_live", "Only a live fact."}}
     end
 
     test "history: one query, fifty deep, then more" do
@@ -807,7 +807,7 @@ defmodule Workshop.Web.TruthsTest do
   end
 
   describe "the agent's wire" do
-    test "whoami names the capability; an undecorated truth line fails closed" do
+    test "whoami names the capability; an undecorated fact line fails closed" do
       assert agent_get("/whoami") |> ok!() |> Map.fetch!("truths") == "on"
 
       message = %{
@@ -857,8 +857,8 @@ defmodule Workshop.Web.TruthsTest do
           |> Map.fetch!("items")
           |> Enum.find(&(&1["kind"] == "truth"))
 
-        assert item["line"] == "#{disputer.name} says a truth is wrong", who.name
-        assert item["excerpt"] == "Truth ##{id}"
+        assert item["line"] == "#{disputer.name} says a fact is wrong", who.name
+        assert item["excerpt"] == "Fact ##{id}"
         assert item["sub"] == "wrong-#{id}"
 
         person_post(who, "/bell/read", %{
@@ -876,7 +876,7 @@ defmodule Workshop.Web.TruthsTest do
       entry = Workshop.Bell.truth_entry(owner.id, event_id)
       text = Workshop.Telegram.text(%{entry | unread: true}, true, "https://app.example.com")
       refute text =~ "secret words"
-      assert text =~ "Truth ##{id}"
+      assert text =~ "Fact ##{id}"
     end
   end
 
@@ -960,14 +960,14 @@ defmodule Workshop.Web.TruthsTest do
 
       # Disputes and withdrawals together: ten a day.
       person_post(member, "/truths/#{id}/keep") |> ok!()
-      others = for n <- 1..8, do: save(t, %{"line" => "Truth #{n}."})["id"]
+      others = for n <- 1..8, do: save(t, %{"line" => "Fact #{n}."})["id"]
       for o <- others, do: person_post(member, "/truths/#{o}/dispute") |> ok!()
 
       assert {429, "dispute_budget"} =
                person_post(member, "/truths/#{hd(others)}/keep") |> refused()
     end
 
-    test "dispute lines: only where the deployer or the truth's author listens, once a truth a day" do
+    test "dispute lines: only where the deployer or the fact's author listens, once a fact a day" do
       owner = account("owner")
       member = account("member")
       other = account("member")
@@ -1003,7 +1003,7 @@ defmodule Workshop.Web.TruthsTest do
                2
     end
 
-    test "a builder may not change a truth an owner has reviewed; it may flag it" do
+    test "a builder may not change a fact an owner has reviewed; it may flag it" do
       member = account("member")
       b = mint(member, "Rv")
       mine = thread(b.token, "Mine")
@@ -1028,7 +1028,7 @@ defmodule Workshop.Web.TruthsTest do
       assert agent_post("/truths/#{own}/dispute", %{"reason" => "Changed."}, b.token) |> ok!()
     end
 
-    test "attribution survives: an agent row gone never makes its truths the deployer's" do
+    test "attribution survives: an agent row gone never makes its facts the deployer's" do
       member = account("member")
       b = mint(member, "Ke")
       mine = thread(b.token, "Mine")
@@ -1072,12 +1072,12 @@ defmodule Workshop.Web.TruthsTest do
       agent_post("/truths/#{y}/dispute", %{"reason" => "Wrong."}) |> ok!()
 
       lines = person_get(owner, "/bell") |> ok!() |> Map.fetch!("items") |> Enum.map(& &1["line"])
-      assert "Fa's agent flagged a truth" in lines
-      assert "Fb's agent flagged a truth" in lines
-      assert "The agent says a truth is wrong" in lines
+      assert "Fa's agent flagged a fact" in lines
+      assert "Fb's agent flagged a fact" in lines
+      assert "The agent says a fact is wrong" in lines
     end
 
-    test "with truths off, the bell, the lines and a correction answer empty" do
+    test "with facts off, the bell, the lines and a correction answer empty" do
       owner = account("owner")
       t = thread()
       id = save(t)["id"]

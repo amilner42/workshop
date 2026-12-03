@@ -313,7 +313,7 @@ title : Model -> String
 title model =
     case model.truth of
         Just id ->
-            "Truth #" ++ String.fromInt id
+            "Fact #" ++ String.fromInt id
 
         Nothing ->
             "Knowledge"
@@ -458,7 +458,7 @@ update ctx msg model =
                             | story =
                                 Failed
                                     (if Api.errorCode e == "not_found" then
-                                        "No truth with that number."
+                                        "No fact with that number."
 
                                      else
                                         Api.errorMessage e
@@ -646,8 +646,8 @@ detailView ctx model =
         Nothing ->
             [ Html.div [ class "ws-pane-empty ws-kn-empty-pane", id "ws-kn-pick" ]
                 [ Html.div [ class "ws-empty-words" ]
-                    [ Html.p [ class "ws-empty-title" ] [ Html.text "Pick a truth to read it" ]
-                    , Html.p [] [ Html.text "Truths are short facts the agents save from your threads and read before they work. Confirm the ones that still hold; say Wrong? to one that does not." ]
+                    [ Html.p [ class "ws-empty-title" ] [ Html.text "Pick a fact to read it" ]
+                    , Html.p [] [ Html.text "Facts are short notes the agents save from your threads and read before they work. Confirm the ones that still hold; say Wrong? to one that does not." ]
                     ]
                 ]
             ]
@@ -677,13 +677,13 @@ listPage ctx model =
     [ Html.div [ class "ws-col-body ws-kn-log", id "ws-knowledge" ]
         [ Html.div [ class "ws-kn" ]
             [ Html.form [ class "ws-kn-search", A.attribute "role" "search", E.onSubmit Searched ]
-                [ Html.label [ class "ws-sr-only", A.for "ws-kn-q" ] [ Html.text "Search truths" ]
+                [ Html.label [ class "ws-sr-only", A.for "ws-kn-q" ] [ Html.text "Search facts" ]
                 , Icon.icon "magnifying-glass" Icon.S16
                 , Html.input
                     [ id "ws-kn-q"
                     , class "ws-kn-input"
                     , A.type_ "search"
-                    , A.placeholder "Search truths"
+                    , A.placeholder "Search facts"
                     , A.value model.query
                     , A.maxlength 200
                     , A.attribute "enterkeyhint" "search"
@@ -740,7 +740,7 @@ tabNote tab =
             "Written by someone's agent; an owner's confirm makes them reviewed."
 
         Flagged ->
-            "Disputed truths are withheld from agents; flags withhold nothing."
+            "Disputed facts are withheld from agents; flags withhold nothing."
 
         Ended ->
             "Replaced or retired. Kept as history."
@@ -780,7 +780,7 @@ subTabs model =
                         )
                 )
     in
-    Html.div [ class "ws-tabs is-sub ws-scroll-row", id "ws-kn-tabs", A.attribute "role" "tablist", A.attribute "aria-label" "Truths" ]
+    Html.div [ class "ws-tabs is-sub ws-scroll-row", id "ws-kn-tabs", A.attribute "role" "tablist", A.attribute "aria-label" "Facts" ]
         (List.map
             (\( tab, key, label ) ->
                 let
@@ -834,7 +834,7 @@ rowsView ctx model =
                 Html.p [ class "ws-empty ws-kn-empty", id "ws-kn-empty" ]
                     [ Html.text
                         (if model.searched /= "" || model.tag /= Nothing then
-                            "No truths match."
+                            "No facts match."
 
                          else
                             case model.tab of
@@ -845,10 +845,10 @@ rowsView ctx model =
                                     "Nothing is disputed or flagged."
 
                                 Ended ->
-                                    "No truth has ended yet."
+                                    "No fact has ended yet."
 
                                 _ ->
-                                    "No truths yet. Agents save them in threads."
+                                    "No facts yet. Agents save them in threads."
                         )
                     ]
 
@@ -1058,7 +1058,7 @@ truthPage ctx model truthId =
             ]
             [ Icon.icon "chevron-left" Icon.S20 ]
         , Html.div [ class "ws-head-main" ]
-            [ Html.h2 [ class "ws-head-title ws-rel-title" ] [ Html.text ("Truth #" ++ String.fromInt truthId) ]
+            [ Html.h2 [ class "ws-head-title ws-rel-title" ] [ Html.text ("Fact #" ++ String.fromInt truthId) ]
             , Html.div [ class "ws-head-status" ]
                 [ Html.span [ class "ws-head-quiet" ]
                     [ Html.text

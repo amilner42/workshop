@@ -47,7 +47,7 @@ defmodule Workshop.Web.TruthsPeopleWireTest do
   end
 
   describe "the list's states" do
-    test "unreviewed: a builder's live truths no owner confirmed; a member's confirmation is no review" do
+    test "unreviewed: a builder's live facts no owner confirmed; a member's confirmation is no review" do
       owner = account("owner")
       member = account("member")
       other = account("member")
@@ -94,8 +94,8 @@ defmodule Workshop.Web.TruthsPeopleWireTest do
     end
   end
 
-  describe "a cited truth" do
-    test "carries confirmed and reviewed, as every truth does" do
+  describe "a cited fact" do
+    test "carries confirmed and reviewed, as every fact does" do
       owner = account("owner")
       member = account("member")
       t = thread()
@@ -121,7 +121,7 @@ defmodule Workshop.Web.TruthsPeopleWireTest do
   end
 
   describe "the bell" do
-    test "a truth's entry names its event; other entries name none" do
+    test "a fact's entry names its event; other entries name none" do
       owner = account("owner")
       member = account("member")
       t = thread()
@@ -131,7 +131,7 @@ defmodule Workshop.Web.TruthsPeopleWireTest do
       items = person_get(owner, "/bell") |> ok!() |> Map.fetch!("items")
       truth = Enum.find(items, &(&1["kind"] == "truth"))
       assert truth["event"] == "disputed"
-      assert truth["excerpt"] == "Truth ##{id}"
+      assert truth["excerpt"] == "Fact ##{id}"
 
       for item <- items, item["kind"] != "truth" do
         assert Map.has_key?(item, "event") and item["event"] == nil
@@ -201,7 +201,7 @@ defmodule Workshop.Web.TruthsPeopleWireTest do
              |> Map.has_key?("truth_id")
     end
 
-    test "a disputed truth names its correction thread (people only); kept, none" do
+    test "a disputed fact names its correction thread (people only); kept, none" do
       owner = account("owner")
       id = save(thread())["id"]
       c = person_post(owner, "/truths/#{id}/dispute") |> ok!() |> get_in(["thread", "id"])
@@ -255,7 +255,7 @@ defmodule Workshop.Web.TruthsPeopleWireTest do
   describe "what this reader may do (`may`), from the rules the doors enforce" do
     defp may(user, id), do: person_get(user, "/truths/#{id}") |> ok!() |> get_in(["truth", "may"])
 
-    test "on a live truth: an owner confirms (again), pins, retires; a member confirms, never their own builder's" do
+    test "on a live fact: an owner confirms (again), pins, retires; a member confirms, never their own builder's" do
       owner = account("owner")
       member = account("member")
       b = mint(member, "Mia")
@@ -310,7 +310,7 @@ defmodule Workshop.Web.TruthsPeopleWireTest do
       assert %{"withdraw" => true, "keep" => false} = header
     end
 
-    test "every answer that carries one truth for this reader says it: list, pinned, acts" do
+    test "every answer that carries one fact for this reader says it: list, pinned, acts" do
       owner = account("owner")
       id = save(thread())["id"]
 
@@ -334,8 +334,8 @@ defmodule Workshop.Web.TruthsPeopleWireTest do
     end
   end
 
-  describe "one truth alone" do
-    test "?part=truth answers the truth and what the reader may do, not its story" do
+  describe "one fact alone" do
+    test "?part=fact answers the fact and what the reader may do, not its story" do
       owner = account("owner")
       id = save(thread())["id"]
       conn = person_get(owner, "/truths/#{id}?part=truth")

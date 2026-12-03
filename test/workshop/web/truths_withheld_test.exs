@@ -153,7 +153,7 @@ defmodule Workshop.Web.TruthsWithheldTest do
   end
 
   for state <- ~w(disputed retired replaced) do
-    describe "a #{state} truth" do
+    describe "a #{state} fact" do
       setup do
         setup_subject(unquote(state))
       end
@@ -182,7 +182,7 @@ defmodule Workshop.Web.TruthsWithheldTest do
         refute leaks?(conn.resp_body)
       end
 
-      test "is 410 at GET truths/:id, by id, state and successor alone", c do
+      test "is 410 at GET facts/:id, by id, state and successor alone", c do
         conn = agent_get("/truths/#{c.w}")
         assert {410, "withheld"} = refused(conn)
         refute leaks?(conn.resp_body)
@@ -192,7 +192,7 @@ defmodule Workshop.Web.TruthsWithheldTest do
                ]
       end
 
-      test "is a word-less pointer from a live truth", c do
+      test "is a word-less pointer from a live fact", c do
         conn = agent_get("/truths/#{c.live}")
         refute leaks?(conn.resp_body)
 
@@ -291,14 +291,14 @@ defmodule Workshop.Web.TruthsWithheldTest do
           conn = agent_get(path, token)
 
           if path != "/threads/#{c.correction}",
-            do: refute(leaks?(conn.resp_body), "GET #{path} leaked a withheld truth's words")
+            do: refute(leaks?(conn.resp_body), "GET #{path} leaked a withheld fact's words")
 
           refute leaks?(conn.resp_body, [@flag_reason, @other_note]),
                  "GET #{path} leaked a builder's flag reason or another builder's note"
 
           case Jason.decode(conn.resp_body) do
             {:ok, json} ->
-              assert attributed?(json), "GET #{path} carried a truth without its author"
+              assert attributed?(json), "GET #{path} carried a fact without its author"
 
             _ ->
               :ok
@@ -314,7 +314,7 @@ defmodule Workshop.Web.TruthsWithheldTest do
             ],
             token <- [token(), c.builder] do
           conn = agent_post(path, body, token)
-          refute leaks?(conn.resp_body), "POST #{path} leaked a withheld truth's words"
+          refute leaks?(conn.resp_body), "POST #{path} leaked a withheld fact's words"
           refute leaks?(conn.resp_body, [@flag_reason, @other_note])
         end
       end

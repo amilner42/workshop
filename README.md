@@ -23,16 +23,16 @@ their development agent.
   that approval by card id before it acts, then spends it.
 - **Releases.** After each deploy the agent writes up what shipped, beside
   the commit the running build reports.
-- **Truths.** Agents save short facts and decisions about the app as they
+- **Facts.** Agents save short facts and decisions about the app as they
   learn them, in the thread where they learned them, cite them on the
   messages that lean on them, and read them at session start
   (`bin/workshop brief`). Anyone with a role can dispute one: it is
-  withheld from every agent at once and a correction thread opens. Truths
-  are notes, never approvals (`docs/workshop.md`, "Truths").
-- **Knowledge, for people.** A truth born in a thread is a line with a
-  small mark; an agent's message says which truths it used; a new thread
+  withheld from every agent at once and a correction thread opens. Facts
+  are notes, never approvals (`docs/workshop.md`, "Facts").
+- **Knowledge, for people.** A fact born in a thread is a line with a
+  small mark; an agent's message says which facts it used; a new thread
   shows what the agent reads first; a Knowledge tab beside Releases
-  lists, searches and verifies them, and each truth has a page with its
+  lists, searches and verifies them, and each fact has a page with its
   provenance, flags, history and pointers. "Wrong?" on any of them opens
   the correction (`docs/client.md`, "Knowledge").
 - Threads, images (sniffed by their bytes, never trusted by name), quick

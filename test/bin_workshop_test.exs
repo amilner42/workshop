@@ -837,7 +837,59 @@ defmodule Workshop.BinWorkshopTest do
       assert {_, 2} = live(c, ["handover", "--thread", "#{tb}", "--ref", "pr-1"], as_builder)
     end
 
-    test "truth search and truths: a builder's unreviewed truths only with --unreviewed, marked",
+    test "fact and facts are the commands; truth and truths still work, the same", c do
+      {out, 0} = live(c, ["send", "--new", "Gate", "--text", "Saving."])
+      thread = Jason.decode!(out)["thread"]["id"]
+
+      {out, 0} =
+        live(
+          c,
+          ~w(fact add --thread #{thread} --line) ++
+            [
+              "The gate runs every suite.",
+              "--when",
+              "Use this before saying a change passes.",
+              "--tag",
+              "deploy"
+            ]
+        )
+
+      id = out |> String.trim() |> String.to_integer()
+
+      # The same lines (but the read counters, which each read moves).
+      lines = fn out ->
+        out
+        |> String.split("\n", trim: true)
+        |> Enum.map(&Map.delete(Jason.decode!(&1), "reads"))
+      end
+
+      {new_search, 0} = live(c, ["fact", "search", "gate"])
+      {old_search, 0} = live(c, ["truth", "search", "gate"])
+      assert lines.(new_search) == lines.(old_search)
+      assert Enum.any?(lines.(new_search), &(&1["id"] == id))
+
+      {new_list, 0} = live(c, ["facts", "--tag", "deploy"])
+      {old_list, 0} = live(c, ["truths", "--tag", "deploy"])
+      assert lines.(new_list) == lines.(old_list)
+
+      {got, 0} = live(c, ["fact", "get", "#{id}"])
+      assert Jason.decode!(got)["truth"]["id"] == id
+      assert Jason.decode!(got)["note"] =~ "Facts are notes"
+
+      # The same exit codes: a withheld one is 16 under either name.
+      {_, 0} = live(c, ["fact", "dispute", "#{id}", "--reason", "It changed."])
+      assert {_, 16} = live(c, ["fact", "get", "#{id}"])
+      assert {_, 16} = live(c, ["truth", "get", "#{id}"])
+
+      # Usage names the new commands and says the old ones still work.
+      {usage, 2} = live(c, [])
+      assert usage =~ "bin/workshop fact add"
+      assert usage =~ "bin/workshop facts"
+      assert usage =~ "`truth ...` and `truths` still work"
+      refute usage =~ "bin/workshop truth "
+    end
+
+    test "fact search and facts: a builder's unreviewed facts only with --unreviewed, marked",
          c do
       member = account("member")
       {:ok, %{token: bo}} = Workshop.Agents.mint(member.name, true)
@@ -873,7 +925,7 @@ defmodule Workshop.BinWorkshopTest do
       assert {_, 2} = live(c, ["truths", "--unreviewed", "yes"])
     end
 
-    test "truths: brief, add, search, get, truths, link, unlink, tag, --cite, dispute, retire; 16 and 17",
+    test "facts: brief, add, search, get, facts, link, unlink, tag, --cite, dispute, retire; 16 and 17",
          c do
       owner = account("owner")
       {out, 0} = live(c, ["send", "--new", "Gate", "--text", "Saving what we learned."])
@@ -982,7 +1034,7 @@ defmodule Workshop.BinWorkshopTest do
                  "x"
                ])
 
-      assert out =~ "Truths hold no secrets, emails, tokens or card refs."
+      assert out =~ "Facts hold no secrets, emails, tokens or card refs."
 
       # A dispute: the correction thread's id; then 16 wherever it is named.
       {out, 0} = live(c, ["truth", "dispute", "#{gate}", "--reason", "It is bin/ci now."])
@@ -1144,9 +1196,9 @@ defmodule Workshop.BinWorkshopTest do
 
       try do
         assert {out, 18} = live(c, ["brief"])
-        assert out =~ "truths are not turned on for this app yet"
+        assert out =~ "facts are not turned on for this app yet"
         assert {out, 18} = live(c, ["truth", "tag", "#{asked}", "--tag", "x"])
-        assert out =~ "Truths are not turned on for this app yet."
+        assert out =~ "Facts are not turned on for this app yet."
       after
         Application.put_env(:workshop, :truths, true)
       end
@@ -1249,7 +1301,7 @@ defmodule Workshop.BinWorkshopTest do
       ])
 
     {out, 4} = System.cmd(@workshop, ["brief"], env: env, stderr_to_stdout: true)
-    assert out =~ "This server has no truths yet (library before 0.4.0)."
+    assert out =~ "This server has no facts yet (library before 0.4.0)."
     {_, 4} = System.cmd(@workshop, ["truth", "get", "1"], env: env, stderr_to_stdout: true)
     {_, 4} = System.cmd(@workshop, ["truths"], env: env, stderr_to_stdout: true)
   end
