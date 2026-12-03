@@ -180,7 +180,8 @@ defmodule Workshop.Handlers.People do
          {"threads", listed(shown, now_ms, owner?)},
          {"more", more_json(next)},
          {"people", people_json()},
-         truths_switch()
+         truths_switch(),
+         skills_count()
        ])}
     end
   end
@@ -207,7 +208,8 @@ defmodule Workshop.Handlers.People do
          {"threads", listed(page, now_ms, owner?)},
          {"more", more_json(next_cursor(more?, page))},
          {"people", people_json()},
-         truths_switch()
+         truths_switch(),
+         skills_count()
        ])}
     end
   end
@@ -240,7 +242,8 @@ defmodule Workshop.Handlers.People do
          {"threads", listed(shown, now_ms, owner?)},
          {"more", more_json(next)},
          {"people", people_json()},
-         truths_switch()
+         truths_switch(),
+         skills_count()
        ])}
     end
   end
@@ -310,6 +313,9 @@ defmodule Workshop.Handlers.People do
   # Whether the knowledge base is on (docs/workshop.md, "Truths"): the
   # people's client draws its Knowledge tab and truth pieces only then.
   defp truths_switch, do: {"truths", if(Workshop.Truths.on?(), do: "on", else: "off")}
+
+  # How many library skills the page may show (`GET skills`).
+  defp skills_count, do: {"skills", Workshop.Skills.Shown.count()}
 
   # The list's rows, each saying which truth it corrects (`truth_id`, the
   # server's own column; null for any other thread): one read for the page.

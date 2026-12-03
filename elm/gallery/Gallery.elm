@@ -161,7 +161,7 @@ threads =
 
 listing : String -> String -> W.Listing
 listing role me =
-    { role = role, me = me, shortcuts = [ { label = "Status?", action = "send" }, { label = "What's ready?", action = "send" }, { label = "Show me stills", action = "send" } ], threads = threads, more = Nothing, people = [ ann, bo ], truthsOn = True }
+    { role = role, me = me, shortcuts = [ { label = "Status?", action = "send" }, { label = "What's ready?", action = "send" }, { label = "Show me stills", action = "send" } ], threads = threads, more = Nothing, people = [ ann, bo ], truthsOn = True, skills = 0 }
 
 
 truth : Int -> String -> List String -> Truth
@@ -653,7 +653,7 @@ surface name =
                 (Page.init config Route.Inbox
                     |> Tuple.first
                     |> step (Tick (Time.millisToPosix now))
-                    |> step (GotListing (Ok (listing "owner" ann.id |> (\l -> { l | truthsOn = False }))))
+                    |> step (GotListing (Ok (listing "owner" ann.id |> (\l -> { l | truthsOn = False, skills = 0 }))))
                 )
 
         _ ->

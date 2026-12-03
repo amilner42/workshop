@@ -22,6 +22,7 @@ tooltips. The library never imports a host module.
 | `elm/src/Workshop/Releases.elm` | the releases: decoders, the request, the pane |
 | `elm/src/Workshop/Truth.elm` | truths on the people's wire (a truth, a cite, a correction, a truth's story, a page of the list), their doors, and the thread's pieces: a born line, the cited row, the "always read" strip, a correction's header, "Wrong?" |
 | `elm/src/Workshop/Knowledge.elm` | the Knowledge tab and one truth's page (`Model`, `Msg`, `init`, `show`, `refresh`, `update`, `view`), inside the page |
+| `elm/src/Workshop/SkillsPane.elm`, `Markdown.elm` | the library's skills, read only (the list, a skill's page), and the small Markdown reading that draws a skill as text |
 | `elm/src/Workshop/Text.elm` | a message's words as text: backticks mono, http(s) links, tags and thread references as chips, never HTML; the composer's guess at whom words tag, and what its picker offers for (`pickQuery`) |
 | `elm/src/Workshop/Viewer.elm` | the image viewer's view and its rules |
 | `elm/src/Workshop/Camera.elm` | the optional camera for the host's bar (a port module) |
@@ -115,9 +116,11 @@ Workshop.Route.toPath config.pageBase route  -- String
 
 `<base>` is the Inbox, `<base>/t/<id>` a thread, `<base>/releases` the
 releases, `<base>/agent` "My agent", `<base>/knowledge` the Knowledge tab
-and `<base>/knowledge/<id>` one truth (a positive number). Anything else
-under the base is `Nothing`: the host's unknown page. A host serves its
-app shell at all six (docs/host.md).
+`<base>/knowledge/<id>` one truth (a positive number), `<base>/skills` the
+library's skills and `<base>/skills/<name>` one skill (`workshop-` and
+lowercase letters, digits and hyphens). Anything else under the base is
+`Nothing`: the host's unknown page. A host serves its app shell at all
+eight (docs/host.md).
 
 ### Embedding the page
 
@@ -173,6 +176,36 @@ into `NotFound`. A 404 from the releases is not one: it is drawn as
 
 **Height.** The page fills the visual viewport under the host's chrome:
 set `--workshop-offset` to the height of what the host draws above it.
+
+### Skills
+
+The library's skills, read only (`Workshop.SkillsPane`, docs/workshop.md,
+"Skills"), at `<base>/skills` and `<base>/skills/<name>` (`name` as
+agents load it, `workshop-<name>`). The third tab is their home: while
+truths are on it is "Knowledge" and its pane starts with a switch,
+Truths | Skills (`#ws-reads-switch`, two links, the current one
+`aria-current`; the same row on either side, and on a short landscape
+screen in the pane's head row, so nothing moves); while truths are off
+and the list's `skills` is above 0 it is "Skills" (`#ws-tab-skills`),
+skills alone; with neither there is no third tab. With a third tab the
+live version is on the Releases pane only, as in 0.6.2. As with
+Knowledge, nothing starts at a skills address until the list has
+answered.
+
+- **The list**: a search (`#ws-sk-q`, by name and description, on the
+  page), then a row each (`ws-sk-row-<name>`, a link): its name and its
+  description clamped to two lines, so every row is one height; a line
+  saying the agents load the app's own copies.
+- **A skill's page** (`#ws-sk-back` to the list): its name, its
+  description, a line naming the library's version and saying the app's
+  own copy is what agents load and the app's instructions win, its text,
+  its reference files, and "Sources and licences" folded
+  (`#ws-sk-sources-toggle`, `aria-expanded`).
+- **The text** is drawn by `Workshop.Markdown`, written for this and
+  tested: headings, paragraphs, lists, quotes, fenced code and inline code
+  in the mono face, bold, tables as preformatted text. Everything is
+  text: raw HTML stays words, and a link is its words and its address in
+  brackets, never an anchor. A long code line scrolls inside its block.
 
 ### Knowledge
 
@@ -774,6 +807,7 @@ request with `x-csrf-token`:
 | `GET releases?before=` | the releases |
 | `GET bell?before=` | the bell's entries and count |
 | `GET truths?state=&sort=&q=&tag=&before=`, `GET truths/pinned`, `GET truths/:id` | the Knowledge tab, the strip, a truth's page |
+| `GET skills`, `GET skills/:name` | the skills list and a skill's page |
 | `POST truths/:id/confirm`, `/dispute`, `/dismiss`, `/keep`, `/pin`, `/unpin`, `/retire` | Confirm, Wrong?, Dismiss the flags, Keep it or Withdraw, Pin, Unpin, Retire |
 | `POST bell/read` | `{items: [{kind, subject, at_ms}]}`: what the bell's panel showed, read |
 

@@ -4,6 +4,45 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.7.0
+
+The library's skills, readable in the Workshop: read only, so nobody has
+to open the code to see them. No migration (the database stays at version
+11), no new Config field, port or overlay.
+
+What a host must do: serve its app shell at two more page addresses,
+`<page_path>/skills` and `<page_path>/skills/:name`, like the other
+Workshop routes (docs/host.md, "The router"). Nothing else; what agents
+load is unchanged (the host's copies, `mix workshop.skills`).
+
+- **Compiled in.** The skills under `skills/<name>/` are read when the
+  library compiles (each file an `@external_resource`), so a deployed
+  host serves them with no file access: each is its name as agents load
+  it (`workshop-<name>`), its `description`, its `SKILL.md` body, its
+  reference files and its sources and licences (`VENDOR.md`, any
+  `LICENSE-upstream.txt`).
+- **Two doors for people**, read only, a role-holder's only, each one of
+  the reader's minute of acts: `GET <path>/skills` (`{version, skills:
+  [{name, description}]}`) and `GET <path>/skills/:name` (`{version,
+  skill: {name, description, body, references, sources}}`; an unknown
+  name 404). Anybody else gets the unknown answer; agents, of either kind,
+  have no door here. The people's list gains `skills` (how many), additively.
+- **The third tab is what agents read.** While truths are on it is
+  "Knowledge" and its pane starts with a switch, Truths | Skills (its row
+  reserved, so nothing moves; on a short landscape screen in the pane's
+  head row); while truths are off it is "Skills". With a third tab the
+  live version is on the Releases pane only, as since 0.6.2. The head
+  still fits at 320, 390 and in the 340px column.
+- **The list**: a row each, the name and the description clamped to two
+  lines (one height), and a search on the page. **A skill's page**: its
+  name, description, a line naming the library's version and saying the
+  app's own copy is what agents load and its own instructions win, the
+  text, the reference files, and "Sources and licences" folded.
+- **A small Markdown reading** (`Workshop.Markdown`), no dependency:
+  headings, paragraphs, lists, quotes, fenced and inline code, bold,
+  tables as preformatted text, all drawn as text; raw HTML stays words and
+  a link is shown as words, never an anchor.
+
 ## 0.6.2
 
 The Knowledge interface's layout, found by the first host to turn truths

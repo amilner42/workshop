@@ -798,7 +798,7 @@ People, under `path` (default `/papi/workshop`); every answer is
 
 | | |
 |---|---|
-| `GET /?before=` | `{role, me, shortcuts, threads, more, people, truths}`: a page of 30 threads not archived, newest activity first; `more` is the next page's cursor (`<pinned>_<us>_<id>`; "The list", Pins) or null; `people` the role-holders a message may tag (`[{id, name}]`); `truths` `"on"` or `"off"` (Truths, "The switch, for people"). Each thread `{id, title, archived, last_message_ms, last_message_id, unread, status, needs_you, pending_card, preview, messages, releases, participants, pinned}` ("The list"); `preview` is `{agent, author_id, name, text, images, card}` |
+| `GET /?before=` | `{role, me, shortcuts, threads, more, people, truths, skills}`: a page of 30 threads not archived, newest activity first; `more` is the next page's cursor (`<pinned>_<us>_<id>`; "The list", Pins) or null; `people` the role-holders a message may tag (`[{id, name}]`); `truths` `"on"` or `"off"` (Truths, "The switch, for people"); `skills` how many library skills `GET skills` shows ("Skills"; absent before 0.7.0). Each thread `{id, title, archived, last_message_ms, last_message_id, unread, status, needs_you, pending_card, preview, messages, releases, participants, pinned}` ("The list"); `preview` is `{agent, author_id, name, text, images, card}` |
 | `GET /?archived=all&before=` | the same shape (`archived: "all"`): open and archived together, an owner's pins first |
 | `GET /?archived=1&before=` | the same shape (`archived: true`), archived only, no pins |
 | `POST /threads` | a new thread and its first message (`text`, `title?`, `client_ref?`, plus `images[]` as multipart; words alone as JSON): `{message, thread}` |
@@ -815,6 +815,8 @@ People, under `path` (default `/papi/workshop`); every answer is
 | `GET /releases?before=` | `{live, releases, more}` |
 | `GET /bell?before=` | `{unread, items, more}`: the bell's entries, newest first, twenty a page, each older than `before` (epoch ms, compared as each entry's `latest_ms`; a `before` that is not a bounded whole number: no items). An item is `{kind: "workshop", subject, note, line, excerpt, sub, path, latest_ms, unread, card}` (`subject` the thread id; `note`: someone left the reader a note; `card`: a card still waiting, "The agent asks to ship") |
 | `POST /bell/read` | `{items: [{subject, at_ms}]}` (at most 50; `kind` may ride along): each thread read up to its newest message at or before `at_ms`, and an agent entry (`agent-<id>`) read up to it, never past the newest agent event the reader may see (an id from the future marks nothing ahead; none, nothing written); one act. `{unread}` |
+| `GET /skills` | `{version, skills}`: the library's skills, read only, by name, each `{name, description}` (`name` as agents load it, `workshop-<name>`). One act ("Skills") |
+| `GET /skills/:name` | `{version, skill: {name, description, body, references, sources}}`: one skill in full (`references` and `sources` `[{file, text}]`); an unknown name 404. One act |
 | `GET /agents` | the "My agent" panel: `{me: {id, role, agent, route, request}, deployer: {name, online, last_seen_ms}, requests, agents}` (`agent` `{id, name, online, last_seen_ms, threads}` or null; for an owner `requests` the pending ones and `agents` every unrevoked builder, else both empty). Never a token |
 | `POST /agents/mine` | an owner adds their own builder (a member: 404; one already: 409; three a day: 429). `{agent: {id, name}, token}`: the token's one appearance |
 | `POST /agents/requests` | a member asks for one (an owner: 409; one open, or an agent: 409; three a day). `{request}` |
@@ -983,6 +985,29 @@ answer, its `note` with the truth.
 `bin/workshop --verdict ID REF` is a test hook, never an approval: it
 prints the word for whatever facts are on its stdin, and runs only with
 `WORKSHOP_TEST_VERDICT=1`; otherwise it is a usage error.
+
+## Skills
+
+The library's skills (`skills/`, docs/host.md, "Skills") can be read in
+the Workshop, read only, so nobody has to open the code to see them. They
+are compiled into the library from `skills/<name>/` (each file an
+`@external_resource`, so a change recompiles), so a deployed host serves
+them with no file access. Each is its name as agents load it
+(`workshop-<name>`), its frontmatter `description`, its `SKILL.md` body
+(the frontmatter left out; `skill:<name>` written as the host's name), its
+reference files and its sources and licences (`VENDOR.md` and any
+`LICENSE-upstream.txt`, shown so the attribution stays visible).
+
+Two doors, a role-holder's only (`GET skills`, `GET skills/:name`; "The
+API"), each one of the reader's minute of acts; anybody else gets the
+unknown answer. There is no write door, and no agent door: what an agent
+loads is the host's own copy (`mix workshop.skills`), which this page
+never changes; the page shows the library's text at the version the host
+pins, and the host's own instructions win where they differ.
+
+The people's list says how many there are (`skills`), so the page draws
+the third tab: "Knowledge" while truths are on (with a Truths | Skills
+switch at the top of its pane), "Skills" while they are off.
 
 ## Releases
 

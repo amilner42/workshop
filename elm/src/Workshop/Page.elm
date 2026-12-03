@@ -69,6 +69,7 @@ import Workshop.Icon as Icon
 import Workshop.Knowledge as Knowledge
 import Workshop.Releases as R
 import Workshop.Route as Route
+import Workshop.SkillsPane as Skills
 import Workshop.Text as Text
 import Workshop.Time exposing (clock, month, weekday)
 import Workshop.Truth as T
@@ -242,6 +243,13 @@ type alias Model =
     -- on: the pane starts only once it says on (`Just Nothing`: the list,
     -- `Just (Just id)`: a truth's page)
     , knowledgeWaits : Maybe (Maybe Int)
+
+    -- The library's skills (docs/workshop.md, "Skills"): how many the
+    -- server shows (the list's `skills`), the pane while a skills address
+    -- is open, and one opened before the list said
+    , skillsCount : Int
+    , skills : Maybe Skills.Model
+    , skillsWaits : Maybe (Maybe String)
     , pinnedTruths : List T.Truth
     , pinnedAsked : Bool
     , stripOpen : Bool
@@ -301,8 +309,11 @@ init config at =
 
         ( withKnowledge, knowledgeCmd ) =
             knowledgeFor at withPanel
+
+        ( withSkills, skillsCmd ) =
+            skillsFor at withKnowledge
     in
-    ( withKnowledge, Cmd.batch [ cmd, panelCmd, knowledgeCmd ] )
+    ( withSkills, Cmd.batch [ cmd, panelCmd, knowledgeCmd, skillsCmd ] )
 
 
 {-| The Knowledge pane (`Route.Knowledge`, `Route.Truth`) is up while the
@@ -362,6 +373,59 @@ startKnowledge truth model =
 
         ( Nothing, _ ) ->
             ( { model | knowledge = Nothing }, Cmd.none )
+
+
+{-| The skills pane (`Route.Skills`, `Route.Skill`) is up while the address
+names it, once the list has said the server shows skills (until then it
+waits, as the Knowledge pane does).
+-}
+skillsFor : Route.Route -> Model -> ( Model, Cmd Msg )
+skillsFor at model =
+    let
+        shown =
+            case at of
+                Route.Skills ->
+                    Just Nothing
+
+                Route.Skill name ->
+                    Just (Just name)
+
+                _ ->
+                    Nothing
+    in
+    if shown /= Nothing && model.listLoad /= Ready then
+        ( { model | skills = Nothing, skillsWaits = shown }, Cmd.none )
+
+    else
+        startSkills
+            (if model.skillsCount > 0 then
+                shown
+
+             else
+                Nothing
+            )
+            { model | skillsWaits = Nothing }
+
+
+startSkills : Maybe (Maybe String) -> Model -> ( Model, Cmd Msg )
+startSkills shown model =
+    case ( shown, model.skills ) of
+        ( Just name, Just sk ) ->
+            let
+                ( next, cmd ) =
+                    Skills.show model.config name sk
+            in
+            ( { model | skills = Just next, composing = False, releasesOpen = False }, Cmd.map SkillsMsg cmd )
+
+        ( Just name, Nothing ) ->
+            let
+                ( next, cmd ) =
+                    Skills.init model.config name
+            in
+            ( { model | skills = Just next, composing = False, releasesOpen = False }, Cmd.map SkillsMsg cmd )
+
+        ( Nothing, _ ) ->
+            ( { model | skills = Nothing }, Cmd.none )
 
 
 {-| What the Knowledge pane is told: who reads, the time, where threads
@@ -502,6 +566,9 @@ initPlain config at =
             , truthsOn = False
             , knowledge = Nothing
             , knowledgeWaits = Nothing
+            , skillsCount = 0
+            , skills = Nothing
+            , skillsWaits = Nothing
             , pinnedTruths = []
             , pinnedAsked = False
             , stripOpen = False
@@ -549,8 +616,11 @@ open at model =
 
         ( withKnowledge, knowledgeCmd ) =
             knowledgeFor at opened
+
+        ( withSkills, skillsCmd ) =
+            skillsFor at withKnowledge
     in
-    ( withKnowledge, Cmd.batch [ cmd, panelCmd, knowledgeCmd ] )
+    ( withSkills, Cmd.batch [ cmd, panelCmd, knowledgeCmd, skillsCmd ] )
 
 
 openPlain : Route.Route -> Model -> ( Model, Cmd Msg )
@@ -669,9 +739,12 @@ title model =
             o.thread.title
 
         ( False, Nothing ) ->
-            case ( onKnowledge model, model.knowledge ) of
-                ( True, Just k ) ->
+            case ( ( onKnowledge model, model.knowledge ), ( onSkills model, model.skills ) ) of
+                ( ( True, Just k ), _ ) ->
                     Knowledge.title k
+
+                ( _, ( True, Just sk ) ) ->
+                    Skills.title sk
 
                 _ ->
                     "Workshop"
@@ -699,6 +772,29 @@ onAgent model =
 onKnowledge : Model -> Bool
 onKnowledge model =
     model.knowledge /= Nothing && model.selected == Nothing && not model.composing
+
+
+{-| The skills pane fills the pane while its address is open.
+-}
+onSkills : Model -> Bool
+onSkills model =
+    model.skills /= Nothing && model.selected == Nothing && not model.composing
+
+
+{-| The third tab, the home of what agents read: "Knowledge" while truths
+are on (truths, and skills behind a switch), "Skills" while they are off
+and the server shows skills, else none.
+-}
+thirdTab : Model -> Maybe ( String, String, Route.Route )
+thirdTab model =
+    if model.truthsOn then
+        Just ( "knowledge", "Knowledge", Route.Knowledge )
+
+    else if model.skillsCount > 0 then
+        Just ( "skills", "Skills", Route.Skills )
+
+    else
+        Nothing
 
 
 
@@ -777,6 +873,7 @@ type Msg
     | MentionShut
     | Ignore
     | KnowledgeMsg Knowledge.Msg
+    | SkillsMsg Skills.Msg
     | GotPinned (Result Api.Error (List T.Truth))
     | ToggleStrip
     | Unpin Int
@@ -885,7 +982,7 @@ updatePage msg model =
                 Just ( "inbox", _ ) ->
                     ( leaveComposer model
                     , workshopFocus "ws-tab-inbox"
-                    , if not model.releasesOpen && model.selected == Nothing && not (onKnowledge model) then
+                    , if not model.releasesOpen && model.selected == Nothing && not (onKnowledge model) && not (onSkills model) then
                         NoOut
 
                       else
@@ -1570,6 +1667,9 @@ updatePage msg model =
         Ignore ->
             ( model, Cmd.none, NoOut )
 
+        SkillsMsg m ->
+            ( { model | skills = Maybe.map (Skills.update m) model.skills }, Cmd.none, NoOut )
+
         KnowledgeMsg m ->
             case model.knowledge of
                 Just k ->
@@ -1866,8 +1966,23 @@ landList listing model =
 
                 Nothing ->
                     ( landed, Cmd.none )
+
+        ( withSkills, skillsCmd ) =
+            case model.skillsWaits of
+                Just shown ->
+                    startSkills
+                        (if listing.skills > 0 then
+                            Just shown
+
+                         else
+                            Nothing
+                        )
+                        { started | skillsWaits = Nothing }
+
+                Nothing ->
+                    ( started, Cmd.none )
     in
-    ( started, Cmd.batch [ cmd, startCmd ], out )
+    ( withSkills, Cmd.batch [ cmd, startCmd, skillsCmd ], out )
 
 
 landListPlain : W.Listing -> Model -> ( Model, Cmd Msg, Out )
@@ -1875,6 +1990,7 @@ landListPlain listing model =
     ( { model
         | listLoad = Ready
         , truthsOn = listing.truthsOn
+        , skillsCount = listing.skills
         , pinnedAsked = model.pinnedAsked || listing.truthsOn
 
         -- Truths off (or a server before them): no Knowledge pane, even at
@@ -3143,7 +3259,7 @@ view model =
         [ class "ws"
         , classList
             [ ( "is-open", model.selected /= Nothing || model.composing )
-            , ( "is-releases", onReleases model || onAgent model || onKnowledge model )
+            , ( "is-releases", onReleases model || onAgent model || onKnowledge model || onSkills model )
             , ( "is-agent", onAgent model )
             ]
         , id "workshop"
@@ -3253,7 +3369,7 @@ tabsView model =
             onReleases model
 
         knowledge =
-            onKnowledge model
+            onKnowledge model || onSkills model
 
         version =
             model.releases |> Maybe.andThen (.live >> .version)
@@ -3303,6 +3419,9 @@ tabsView model =
                                     "knowledge" ->
                                         "ws-knowledge"
 
+                                    "skills" ->
+                                        "ws-skills"
+
                                     _ ->
                                         "ws-releases"
                                 )
@@ -3329,20 +3448,22 @@ tabsView model =
             -- The live version rides in the tab while there are two tabs;
             -- with the Knowledge tab there is no room for it on one line at
             -- 320 or in the 340px column, so it is on the Releases pane only.
-            (case ( version, model.truthsOn ) of
-                ( Just v, False ) ->
+            (case ( version, thirdTab model ) of
+                ( Just v, Nothing ) ->
                     [ Html.span [ class "ws-ver", id "ws-ver", A.attribute "aria-label" ("live version " ++ v) ] [ Html.text v ] ]
 
                 _ ->
                     []
             )
          ]
-            -- The knowledge base's tab, only while the server has it on.
-            ++ (if model.truthsOn then
-                    [ tab "knowledge" (pathTo model Route.Knowledge) knowledge "Knowledge" [] ]
+            -- What agents read: Knowledge while truths are on, else Skills
+            -- while the server shows skills, else no third tab.
+            ++ (case thirdTab model of
+                    Just ( key, label, route ) ->
+                        [ tab key (pathTo model route) knowledge label [] ]
 
-                else
-                    []
+                    Nothing ->
+                        []
                )
         )
 
@@ -3352,11 +3473,12 @@ tabsView model =
 tabList : Model -> List ( String, Route.Route )
 tabList model =
     [ ( "inbox", Route.Inbox ), ( "releases", Route.Releases ) ]
-        ++ (if model.truthsOn then
-                [ ( "knowledge", Route.Knowledge ) ]
+        ++ (case thirdTab model of
+                Just ( key, _, route ) ->
+                    [ ( key, route ) ]
 
-            else
-                []
+                Nothing ->
+                    []
            )
 
 
@@ -3365,8 +3487,8 @@ currentTab model =
     if onReleases model then
         "releases"
 
-    else if onKnowledge model then
-        "knowledge"
+    else if onKnowledge model || onSkills model then
+        thirdTab model |> Maybe.map (\( key, _, _ ) -> key) |> Maybe.withDefault "knowledge"
 
     else
         "inbox"
@@ -3420,7 +3542,7 @@ listView model =
                     [ Icon.icon "plus" Icon.S20 ]
                 ]
             ]
-        , if onReleases model || onAgent model || onKnowledge model then
+        , if onReleases model || onAgent model || onKnowledge model || onSkills model then
             -- The releases (or "My agent") fill the pane; this column keeps
             -- only its tabs.
             Html.div [ class "ws-list-rest" ] []
@@ -3949,6 +4071,36 @@ stateWord state =
             other
 
 
+{-| Truths | Skills, over the Knowledge tab's pane while truths are on
+(two links, the current one marked); its row is the same on either side,
+so nothing moves. With truths off the tab is Skills alone: no switch.
+-}
+readsSwitch : Model -> Bool -> Html Msg
+readsSwitch model skills =
+    if model.truthsOn && model.skillsCount > 0 then
+        Html.nav [ class "ws-reads-switch", id "ws-reads-switch", A.attribute "aria-label" "What the agents read" ]
+            [ switchLink "ws-reads-truths" (pathTo model Route.Knowledge) (not skills) "Truths"
+            , switchLink "ws-reads-skills" (pathTo model Route.Skills) skills "Skills"
+            ]
+
+    else
+        Html.text ""
+
+
+switchLink : String -> String -> Bool -> String -> Html Msg
+switchLink key href on label =
+    Html.a
+        ([ A.href href, class "ws-reads-link", classList [ ( "is-on", on ) ], id key ]
+            ++ (if on then
+                    [ A.attribute "aria-current" "page" ]
+
+                else
+                    []
+               )
+        )
+        [ Html.text label ]
+
+
 paneView : Model -> Html Msg
 paneView model =
     Html.section
@@ -3960,14 +4112,17 @@ paneView model =
         ]
         (case ( onReleases model, model.selected, model.composing ) of
             ( False, Nothing, False ) ->
-                case ( model.agentPanel, model.knowledge ) of
-                    ( Just panel, _ ) ->
+                case ( model.agentPanel, model.knowledge, model.skills ) of
+                    ( Just panel, _, _ ) ->
                         AgentPanel.view { now = model.now } panel |> List.map (Html.map AgentPanelMsg)
 
-                    ( Nothing, Just k ) ->
-                        Knowledge.view (knowledgeContext model) k |> List.map (Html.map KnowledgeMsg)
+                    ( Nothing, Just k, _ ) ->
+                        readsSwitch model False :: (Knowledge.view (knowledgeContext model) k |> List.map (Html.map KnowledgeMsg))
 
-                    ( Nothing, Nothing ) ->
+                    ( Nothing, Nothing, Just sk ) ->
+                        readsSwitch model True :: (Skills.view model.config [] sk |> List.map (Html.map SkillsMsg))
+
+                    ( Nothing, Nothing, Nothing ) ->
                         [ Html.div [ class "ws-pane-empty" ]
                             [ Html.p [] [ Html.text "Pick a thread, or start one." ] ]
                         ]

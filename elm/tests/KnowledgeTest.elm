@@ -73,7 +73,7 @@ correctionThread =
 
 listing : String -> String -> Bool -> W.Listing
 listing role me on =
-    { role = role, me = me, shortcuts = [], threads = [ thread 7 "Recipe privacy", correctionThread ], more = Nothing, people = [ ann, bo ], truthsOn = on }
+    { role = role, me = me, shortcuts = [], threads = [ thread 7 "Recipe privacy", correctionThread ], more = Nothing, people = [ ann, bo ], truthsOn = on, skills = 0 }
 
 
 truth : Int -> String -> Truth
@@ -922,7 +922,7 @@ correction =
             \_ ->
                 Page.init config Route.Inbox
                     |> Tuple.first
-                    |> step (GotListing (Ok { role = "owner", me = ann.id, shortcuts = [], threads = [ thread 9 "wrong-12" ], more = Nothing, people = [], truthsOn = True }))
+                    |> step (GotListing (Ok { role = "owner", me = ann.id, shortcuts = [], threads = [ thread 9 "wrong-12" ], more = Nothing, people = [], truthsOn = True, skills = 0 }))
                     |> html
                     |> Query.findAll [ class "is-correction" ]
                     |> Query.count (Expect.equal 0)
@@ -1171,7 +1171,7 @@ review =
                 in
                 Page.init config Route.Inbox
                     |> Tuple.first
-                    |> step (GotListing (Ok { role = "owner", me = ann.id, shortcuts = [], threads = [ { t | startedBy = Nothing }, correctionThread ], more = Nothing, people = [], truthsOn = True }))
+                    |> step (GotListing (Ok { role = "owner", me = ann.id, shortcuts = [], threads = [ { t | startedBy = Nothing }, correctionThread ], more = Nothing, people = [], truthsOn = True, skills = 0 }))
                     |> html
                     |> Expect.all
                         [ Query.findAll [ class "is-correction" ] >> Query.count (Expect.equal 1)
@@ -1497,7 +1497,7 @@ layout =
             \_ ->
                 let
                     bent =
-                        { role = "owner", me = ann.id, shortcuts = [], threads = [ thread 7 "Recipe\u{202E} privacyㅤ" ], more = Nothing, people = [ ann, bo ], truthsOn = True }
+                        { role = "owner", me = ann.id, shortcuts = [], threads = [ thread 7 "Recipe\u{202E} privacyㅤ" ], more = Nothing, people = [ ann, bo ], truthsOn = True, skills = 0 }
 
                     story =
                         storyOf (withMay "owner" ann.id (truth 42 "A line.")) |> (\st -> { st | citedIn = [ { threadId = 8, title = "Short̶-phone\u{E0041} layout", at = now } ] })

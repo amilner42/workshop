@@ -44,7 +44,7 @@ listed threads =
         ( model, _ ) =
             Page.init Config.defaults Route.Inbox
     in
-    step (GotListing (Ok { role = "owner", me = "a1b2", shortcuts = [], threads = threads, more = Nothing, people = [ ann, bo ], truthsOn = False })) model
+    step (GotListing (Ok { role = "owner", me = "a1b2", shortcuts = [], threads = threads, more = Nothing, people = [ ann, bo ], truthsOn = False, skills = 0 })) model
 
 
 step : Msg -> Page.Model -> Page.Model
@@ -179,7 +179,7 @@ suite =
                 let
                     open =
                         Tuple.first (Page.init Config.defaults (Route.Thread 1))
-                            |> step (GotListing (Ok { role = "owner", me = "a1b2", shortcuts = [], threads = [ thread 1 [ bo ] 1 0 ], more = Nothing, people = [ ann, bo ], truthsOn = False }))
+                            |> step (GotListing (Ok { role = "owner", me = "a1b2", shortcuts = [], threads = [ thread 1 [ bo ] 1 0 ], more = Nothing, people = [ ann, bo ], truthsOn = False, skills = 0 }))
                             |> step (GotThread (Ok { role = "owner", me = "a1b2", thread = thread 1 [ bo ] 1 0, shortcuts = [], messages = [], more = False, people = [ ann, bo ], reactionKinds = [], correction = Nothing }))
                             |> step (DraftChanged "@b")
 

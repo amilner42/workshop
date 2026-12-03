@@ -40,7 +40,9 @@ defmodule Workshop.Web.DoorTest do
         {:post, "/papi/workshop/telegram/code"},
         {:post, "/papi/workshop/telegram/check"},
         {:post, "/papi/workshop/telegram/settings"},
-        {:post, "/papi/workshop/telegram/remove"}
+        {:post, "/papi/workshop/telegram/remove"},
+        {:get, "/papi/workshop/skills"},
+        {:get, "/papi/workshop/skills/workshop-the-loop"}
       ] do
     test "#{method} #{path} for a stranger answers as an unknown address" do
       unknown = fn conn ->

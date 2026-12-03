@@ -271,6 +271,10 @@ type alias Listing =
     -- The knowledge base is on (`truths: "on"`); off, or a server before
     -- it: no Knowledge tab and no truth pieces
     , truthsOn : Bool
+
+    -- How many library skills the server shows (`GET skills`); 0 from a
+    -- server before them
+    , skills : Int
     }
 
 
@@ -536,6 +540,7 @@ listingDecoder =
         (D.oneOf [ D.field "more" (D.nullable D.string), D.succeed Nothing ])
         peopleDecoder
         |> D.andThen (\l -> D.map l (optionalField "truths" (D.map ((==) "on") D.string) False))
+        |> D.andThen (\l -> D.map l (optionalField "skills" D.int 0))
 
 
 {-| A thread's newest page, or the page before message `before`.
