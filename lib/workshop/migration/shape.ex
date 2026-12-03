@@ -33,7 +33,10 @@ defmodule Workshop.Migration.Shape do
 
   @later_tables ~w(workshop_tags workshop_reactions workshop_agents workshop_presence
                    workshop_agent_prefs workshop_agent_requests workshop_agent_events
-                   workshop_agent_event_reads workshop_pins)
+                   workshop_agent_event_reads workshop_pins workshop_truths
+                   workshop_truth_tags workshop_truth_links workshop_truth_cites
+                   workshop_truth_disputes workshop_truth_events
+                   workshop_truth_event_reads)
 
   @role_column {"workshop_role", "text", "YES", nil}
   @role_check {"users_workshop_role_known",
