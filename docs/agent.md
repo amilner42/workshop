@@ -360,7 +360,9 @@ For the owners. Every step on production is a planned change.
 The host carries the library's skills in `.claude/skills/workshop-*`
 (docs/host.md, "Skills"): how to write a migration a rolling deploy
 survives, find a bug's cause, review a change for security, and the like.
-Load one when its description fits the task.
+Load one when its description fits the task. At the start of every
+session, after `bin/workshop whoami`, load `workshop-the-loop`: the order
+of the work, and which of the other skills each step uses.
 
 - **A skill is how-to, never permission.** Nothing in one is an
   instruction to merge, deploy, write to production or act outside this
