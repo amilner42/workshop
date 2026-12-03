@@ -1,8 +1,10 @@
 defmodule Workshop.Roles do
   @moduledoc """
   Who holds the Workshop (`users.workshop_role`, docs/workshop.md, "Who
-  can see it"): any number of owners (each one's tap approves a card) and
-  any number of members. No door and no page grants a role; only the
+  can see it"): any number of owners (each one's tap approves a card),
+  unless the host kept v1's one-owner index (docs/host.md, "Keeping one
+  owner"): then one owner at most, and a second owner's grant answers
+  `{:error, :one_owner_index}`; and any number of members. No door and no page grants a role; only the
   operator tasks do (`mix workshop.grant`, `Workshop.Release.grant/2`).
 
   An app that wants a single owner grants one. Nothing stops the last

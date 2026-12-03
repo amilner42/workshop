@@ -99,8 +99,11 @@ defmodule Workshop.Migration do
   `"0"` waits forever), set with `SET LOCAL` before the first statement.
 
   `keep_one_owner_index: true` (default false): passing over v2 without
-  dropping v1's one-owner index, so the call takes no ACCESS EXCLUSIVE
-  lock on `users` (from an empty database, the index is made). The
+  dropping v1's one-owner index. When adopting tables that already have
+  the role column and its check, the call then takes no ACCESS EXCLUSIVE
+  lock on `users`. From an empty database (a `users` table without the
+  role column) v1's `ALTER TABLE users ADD COLUMN ...` still runs, under
+  ACCESS EXCLUSIVE, and the index is made. The
   database is then at the version asked, with the index still there; no
   later `up/1` drops it (v2 is behind it), and a second owner's grant is
   refused with a sentence until `allow_several_owners/1` drops it.

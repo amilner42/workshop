@@ -46,7 +46,10 @@ reads the catalog.
   the two-migration pattern for a busy `users` table (`adopt` and
   `up(version: 2)`, then `up(version: 8)`), each holding one kind of lock.
 - **`keep_one_owner_index: true`** on `up/1` passes over v2 without
-  dropping v1's one-owner index: no ACCESS EXCLUSIVE on `users` at all.
+  dropping v1's one-owner index: when adopting tables that already have
+  the role column, no ACCESS EXCLUSIVE on `users` at all. From an empty
+  database (no role column yet) v1's `ALTER TABLE users ADD COLUMN ...`
+  still runs under ACCESS EXCLUSIVE, and the index is made.
   `Workshop.Migration.allow_several_owners/1` drops it later, alone and
   idempotently. While it is there a second owner's grant is refused with
   `{:error, :one_owner_index}` and a sentence, never a raw unique
