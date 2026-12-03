@@ -264,4 +264,103 @@ defmodule Workshop.SkillsSafetyTest do
       assert Enum.any?(lines, &(&1 =~ "/workshop-*/** -text"))
     end
   end
+
+  describe "file errors while writing reach the user as one line" do
+    setup ctx do
+      task(["--write"], ctx)
+      folder = Path.join(ctx.dir, "workshop-alpha")
+      on_exit(fn -> File.chmod(folder, 0o755) end)
+      {:ok, folder: folder}
+    end
+
+    test "a folder that cannot be written (EACCES, a read-only file system alike)", ctx do
+      put(ctx.library, "skills/alpha/VENDOR.md", "# Vendor\n\nnewer\n")
+      File.chmod!(ctx.folder, 0o555)
+
+      error = assert_raise Skills.Error, fn -> Skills.write(ctx.opts) end
+      assert error.message =~ "workshop-alpha/VENDOR.md"
+      refute error.message =~ "\n"
+      refused(ctx, ["--write"], "workshop-alpha/VENDOR.md")
+    end
+
+    test "a removal that cannot be done", ctx do
+      File.rm_rf!(Path.join(ctx.library, "skills/alpha"))
+      File.chmod!(ctx.folder, 0o555)
+      refused(ctx, ["--write"], "could not remove file workshop-alpha/SKILL.md")
+    end
+
+    test "a stray that cannot be removed is named as itself", ctx do
+      File.write!(Path.join(ctx.folder, ".VENDOR.md.workshop-tmp-9"), "half")
+      File.chmod!(ctx.folder, 0o555)
+      refused(ctx, ["--write"], "could not remove file workshop-alpha/.VENDOR.md.workshop-tmp-9")
+    end
+
+    test "a temporary name already taken (EEXIST) is refused, and the file there kept", ctx do
+      put(ctx.library, "skills/alpha/VENDOR.md", "# Vendor\n\nnewer\n")
+
+      taken = fn tmp ->
+        File.write!(tmp, "someone else's\n")
+        send(self(), {:taken, tmp})
+      end
+
+      error =
+        assert_raise Skills.Error, fn -> Skills.write(ctx.opts ++ [before_write: taken]) end
+
+      assert error.message =~ "workshop-alpha/VENDOR.md"
+      assert_received {:taken, tmp}
+      assert File.read!(tmp) == "someone else's\n"
+    end
+  end
+
+  describe "temporary files left by a run that was killed" do
+    defp stray(ctx) do
+      path = Path.join(ctx.dir, "workshop-alpha/.VENDOR.md.workshop-tmp-4242")
+      File.write!(path, "half a file")
+      path
+    end
+
+    test "listed by the dry run, failing --check, removed by --write", ctx do
+      task(["--write"], ctx)
+      path = stray(ctx)
+      deep = Path.join(ctx.dir, "workshop-beta/sub/.x.md.workshop-tmp-7")
+      put(ctx.dir, "workshop-beta/sub/.x.md.workshop-tmp-7", "x")
+
+      assert Enum.sort(Skills.diff(ctx.opts)) == [
+               {:stray, "workshop-alpha/.VENDOR.md.workshop-tmp-4242"},
+               {:stray, "workshop-beta/sub/.x.md.workshop-tmp-7"}
+             ]
+
+      _ = Process.info(self(), :messages)
+      task([], ctx)
+      {:messages, messages} = Process.info(self(), :messages)
+      lines = for {:mix_shell, :info, [line]} <- messages, do: line
+
+      assert ("stray      workshop-alpha/.VENDOR.md.workshop-tmp-4242 " <>
+                "(left by an interrupted run; --write removes it)") in lines
+
+      error = assert_raise Mix.Error, fn -> task(["--check"], ctx) end
+      assert error.message =~ "stray      workshop-alpha/.VENDOR.md.workshop-tmp-4242"
+
+      task(["--write"], ctx)
+      refute File.exists?(path)
+      refute File.exists?(deep)
+      assert Skills.check!(ctx.opts) == :ok
+    end
+
+    test "only that name, only under workshop-* folders", ctx do
+      task(["--write"], ctx)
+
+      keep = [
+        "workshop-alpha/VENDOR.md.workshop-tmp-1",
+        "workshop-alpha/.VENDOR.md.workshop-tmp-x",
+        "workshop-alpha/.notes.md",
+        "deploying/.SKILL.md.workshop-tmp-3"
+      ]
+
+      for rel <- keep, do: put(ctx.dir, rel, "host's\n")
+      assert Skills.diff(ctx.opts) == []
+      task(["--write"], ctx)
+      for rel <- keep, do: assert(File.read!(Path.join(ctx.dir, rel)) == "host's\n")
+    end
+  end
 end

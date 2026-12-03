@@ -15,8 +15,8 @@ defmodule Mix.Tasks.Workshop.Skills do
   Each line names a file and what happens to it: `remove` (its skill left
   the library; listed first), `create`, `update`, `unchanged`,
   `host-edited` (changed in the host: `--write` refuses, writing nothing,
-  unless `--force`), `forget` (gone from both: the lock drops it), then
-  the lock. Never touches a folder not named `workshop-*` nor a file the
+  unless `--force`), `forget` (gone from both: the lock drops it), `stray`
+  (a temporary file a killed run left: removed), then the lock. Never touches a folder not named `workshop-*` nor a file the
   lock does not name. A change to a skill belongs in the library.
   """
   use Mix.Task
@@ -111,6 +111,7 @@ defmodule Mix.Tasks.Workshop.Skills do
   defp suffix(:remove_edited, true), do: " (its skill left the library; removed: --force)"
   defp suffix(:remove_edited, _), do: " (its skill left the library; --force removes it)"
   defp suffix(:forget, _), do: " (already gone; the lock drops it)"
+  defp suffix(:stray, _), do: " (left by an interrupted run; --write removes it)"
   defp suffix(_, _), do: ""
 
   defp say(line), do: Mix.shell().info(line)
