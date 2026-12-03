@@ -55,6 +55,9 @@
 #   WORKSHOP_ENV_PREFIX  e.g. MYAPP_: then MYAPP_WORKSHOP_URL and MYAPP_WORKSHOP_TOKEN are read
 #                        first (from the environment and from workshop.env)
 #   WORKSHOP_API_PATH    where the app mounts the Workshop; default /papi/workshop
+#   WORKSHOP_DEFAULT_URL used only when neither the environment nor workshop.env names a URL
+#                        (e.g. a wrapper's local server); read from the environment only,
+#                        MYAPP_WORKSHOP_DEFAULT_URL first under the prefix
 #
 # WORKSHOP_URL and WORKSHOP_TOKEN come from the environment, else from
 # workshop.env as KEY=value lines (never sourced). The token rides in the
@@ -78,7 +81,7 @@ ENV_FILE="$CONFIG_DIR/workshop.env"
 CURSOR_FILE="$CONFIG_DIR/workshop.cursor"
 
 die() { echo "workshop: $2" >&2; exit "$1"; }
-usage() { sed -n '2,72p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,75p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 PREFIX="${WORKSHOP_ENV_PREFIX:-}"
 [[ "$PREFIX" =~ ^[A-Za-z0-9_]*$ ]] || die 2 "WORKSHOP_ENV_PREFIX is letters, digits and _ only"
@@ -118,6 +121,8 @@ if [[ -z "$TOKEN" && -f "$ENV_FILE" ]]; then
   TOKEN="${file_token:-$plain_token}"
   [[ -n "$URL" ]] || URL="${file_url:-$plain_url}"
 fi
+# The default, only when nothing above named a URL; checked as any URL is.
+[[ -n "$URL" ]] || URL="$(pick WORKSHOP_DEFAULT_URL)"
 URL="${URL%/}"
 # The token goes wherever this points, so the address is parsed, not
 # globbed: no userinfo (`http://localhost:x@evil.com` is evil.com), no

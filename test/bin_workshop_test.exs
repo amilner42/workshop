@@ -25,7 +25,9 @@ defmodule Workshop.BinWorkshopTest do
       {"WORKSHOP_CONFIG_DIR", dir()},
       {"WORKSHOP_TEST_VERDICT", nil},
       {"WORKSHOP_ENV_PREFIX", nil},
-      {"WORKSHOP_API_PATH", nil}
+      {"WORKSHOP_API_PATH", nil},
+      {"WORKSHOP_DEFAULT_URL", nil},
+      {"APP_WORKSHOP_DEFAULT_URL", nil}
     ]
     |> Enum.reject(fn {k, _} -> List.keymember?(extra, k, 0) end)
     |> Kernel.++(extra)
@@ -319,6 +321,50 @@ defmodule Workshop.BinWorkshopTest do
     assert out =~ "env.example"
   end
 
+  test "WORKSHOP_DEFAULT_URL only when neither the environment nor the env file names a URL" do
+    default = [{"WORKSHOP_DEFAULT_URL", "http://default.example"}]
+
+    # Nothing names a URL: the default is used, and checked as any URL is
+    # (refused here: no request is made).
+    assert {out, 2} = run(["threads"], default)
+    assert out =~ "default.example"
+
+    # The environment's URL wins.
+    assert {out, 2} = run(["threads"], [{"WORKSHOP_URL", "http://env.example"} | default])
+    assert out =~ "env.example"
+    refute out =~ "default.example"
+
+    # The env file's URL wins.
+    d = dir()
+    file = Path.join(d, "workshop.env")
+    File.write!(file, "WORKSHOP_TOKEN=t\nWORKSHOP_URL=http://file.example\n")
+    File.chmod!(file, 0o600)
+    env = [{"WORKSHOP_TOKEN", nil}, {"WORKSHOP_CONFIG_DIR", d} | default]
+    assert {out, 2} = run(["threads"], env)
+    assert out =~ "file.example"
+    refute out =~ "default.example"
+
+    # A file without a URL: the default.
+    File.write!(file, "WORKSHOP_TOKEN=t\n")
+    assert {out, 2} = run(["threads"], env)
+    assert out =~ "default.example"
+
+    # Under a prefix, its default first; the plain one after.
+    prefixed = [
+      {"WORKSHOP_ENV_PREFIX", "APP_"},
+      {"APP_WORKSHOP_DEFAULT_URL", "http://prefixed-default.example"} | default
+    ]
+
+    assert {out, 2} = run(["threads"], prefixed)
+    assert out =~ "prefixed-default.example"
+    assert {out, 2} = run(["threads"], [{"WORKSHOP_ENV_PREFIX", "APP_"} | default])
+    assert out =~ "http://default.example"
+
+    # Unset: no URL, as before.
+    assert {out, 2} = run(["threads"])
+    assert out =~ "no URL"
+  end
+
   describe "against the test endpoint" do
     setup do
       {:ok, server} =
@@ -339,6 +385,21 @@ defmodule Workshop.BinWorkshopTest do
           ]),
         stderr_to_stdout: true
       )
+    end
+
+    test "a WORKSHOP_DEFAULT_URL that names the app is where the request goes", c do
+      {out, 0} =
+        System.cmd(@workshop, ["whoami"],
+          env:
+            clean_env([
+              {"WORKSHOP_DEFAULT_URL", c.url},
+              {"WORKSHOP_TOKEN", token()},
+              {"WORKSHOP_CONFIG_DIR", c.config}
+            ]),
+          stderr_to_stdout: true
+        )
+
+      assert Jason.decode!(out)["agent"]["kind"] == "deployer"
     end
 
     test "an aside is never the agent's: wait, thread, threads and file pass over it", c do
