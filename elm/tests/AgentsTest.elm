@@ -33,7 +33,7 @@ thread agent =
 
 message : Int -> Author -> String -> Message
 message n author body =
-    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing }
+    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, truth = Nothing, cites = [] }
 
 
 handover : Message
@@ -42,7 +42,7 @@ handover =
         m =
             message 5 (Agent bo) "Ready for review: the sheet is bigger."
     in
-    { m | kind = "handover", handoverRef = Just "pr-12@0123456789abcdef0123456789abcdef01234567" }
+    { m | kind = "handover", handoverRef = Just "pr-12@0123456789abcdef0123456789abcdef01234567", truth = Nothing, cites = [] }
 
 
 opened : Maybe W.ThreadAgent -> List Message -> Page.Model
@@ -63,6 +63,7 @@ opened agent messages =
                         , more = False
                         , people = []
                         , reactionKinds = []
+                        , correction = Nothing
                         }
                     )
                 )
@@ -176,6 +177,7 @@ suite =
                                         , more = False
                                         , people = []
                                         , reactionKinds = []
+                                        , correction = Nothing
                                         }
                                     )
                                 )

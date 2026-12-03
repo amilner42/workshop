@@ -15,15 +15,18 @@ fi
 echo "== elm make (the harness)"
 (cd "$root/elm" && "$bin/elm" make harness/Main.elm --output=/dev/null)
 
+echo "== elm make (the gallery, dev only)"
+(cd "$root/elm" && "$bin/elm" make gallery/Gallery.elm --output=/dev/null)
+
 echo "== elm-test"
 (cd "$root/elm" && "$bin/elm-test" --compiler "$bin/elm")
 
 echo "== elm-format --validate"
-"$bin/elm-format" --validate "$root/elm/src" "$root/elm/tests" "$root/elm/harness"
+"$bin/elm-format" --validate "$root/elm/src" "$root/elm/tests" "$root/elm/harness" "$root/elm/gallery"
 echo "formatted"
 
 echo "== node --check (assets/js)"
-for f in "$root"/assets/js/*.js; do
+for f in "$root"/assets/js/*.js "$root"/elm/gallery/gallery-boot.js; do
   node --check "$f"
 done
 echo "parsed"
