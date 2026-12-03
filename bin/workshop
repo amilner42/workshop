@@ -36,7 +36,7 @@
 #                                         a page: cards waiting for an owner first, then
 #                                         newest activity; "more" is the next page's cursor
 #   bin/workshop file ID --out path
-#   bin/workshop release --version v553 --sha <full 40> --text "..." [--thread ID]... [--at ISO8601]
+#   bin/workshop release --version v553 --sha <full 40 or 64 hex> --text "..." [--thread ID]... [--at ISO8601]
 #                                         after a deploy: its entry (a correction replaces it);
 #                                         information, never an approval
 #   bin/workshop releases [--before N]    the entries, newest first, and what is live
@@ -616,7 +616,7 @@ case "$cmd" in
       esac
       shift 2
     done
-    [[ "$version" =~ ^v[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ && -n "$text" ]] || usage
+    [[ "$version" =~ ^v[0-9]+$ && "$sha" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && -n "$text" ]] || usage
     args=(version s "$version" sha s "$sha" text s "$text" thread_ids i "$threads")
     [[ -z "$at" ]] || args+=(shipped_at s "$at")
     # The body in a file: stdin carries curl's config (the token). Gone

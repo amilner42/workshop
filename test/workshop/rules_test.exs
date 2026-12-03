@@ -442,6 +442,39 @@ defmodule Workshop.RulesTest do
     assert {:ok, _} = Rules.check_ref(String.duplicate("a", 64))
   end
 
+  test "over 64 characters, only deploy- or merge- and a full SHA-256 commit" do
+    hex64 = String.duplicate("c3", 32)
+    hex40 = String.duplicate("a1", 20)
+
+    # The two long shapes, 71 and 70 characters; the 40-hex forms as before.
+    for ref <- ["deploy-" <> hex64, "merge-" <> hex64, "deploy-" <> hex40, "merge-" <> hex40] do
+      assert Rules.check_ref(ref) == {:ok, ref}, ref
+    end
+
+    refused = [
+      "deploy-" <> hex64 <> "c",
+      "merge-" <> hex64 <> "c",
+      "deploy-" <> String.slice(hex64, 0, 63),
+      "merge-" <> String.slice(hex64, 0, 63),
+      "deploy-" <> String.upcase(hex64),
+      "merge-" <> String.upcase(hex64),
+      "deploy-" <> String.duplicate("g", 64),
+      "deploy-" <> String.duplicate("a/", 32),
+      "release-" <> hex64,
+      "Deploy-" <> hex64,
+      "deploy_" <> hex64,
+      "deploy-" <> hex64 <> "\n",
+      "x" <> "deploy-" <> hex64,
+      String.duplicate("a", 65),
+      String.duplicate("a", 71)
+    ]
+
+    for ref <- refused, do: assert({:error, _} = Rules.check_ref(ref), inspect(ref))
+
+    # A client's message id keeps the plain rule (and its 40-byte cap).
+    assert Workshop.Handlers.People.clean_client_ref("deploy-" <> hex64) == nil
+  end
+
   test "shortcuts depend on the role" do
     assert length(Rules.shortcuts("owner")) == 5
 

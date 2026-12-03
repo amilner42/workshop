@@ -65,6 +65,21 @@ defmodule Workshop.ReleasesRulesTest do
     assert {:error, _} = Releases.check_sha(@sha <> "a")
   end
 
+  test "a SHA-256 repository's commit is 64 hex; nothing between, nothing over" do
+    sha256 = String.duplicate("c3", 32)
+    assert Releases.check_sha(sha256) == {:ok, sha256}
+    assert Releases.check_sha(String.upcase(sha256)) == {:ok, sha256}
+    assert Releases.check_sha(" " <> sha256 <> "\n") == {:ok, sha256}
+
+    for n <- [39, 41, 50, 63, 65, 80] do
+      assert {:error, _} = Releases.check_sha(String.slice(String.duplicate("ab", 40), 0, n)),
+             "#{n}"
+    end
+
+    assert {:error, _} = Releases.check_sha(String.duplicate("g", 64))
+    assert {:error, _} = Releases.check_sha(String.duplicate("c3", 32) <> "c3")
+  end
+
   test "the words are plain and capped" do
     assert Releases.check_body("  Shipped.\r\nTwo lines.  ") == {:ok, "Shipped.\nTwo lines."}
     assert {:error, "Say what shipped."} = Releases.check_body(" \n ")
