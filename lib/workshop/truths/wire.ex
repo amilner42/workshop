@@ -221,7 +221,10 @@ defmodule Workshop.Truths.Wire do
         {"author", author_json(t)}
       ])
 
-  @doc "A cited truth on people's wire: `{id, line, state, author, created_at_ms, confirmed_at_ms}`."
+  @doc """
+  A cited truth on people's wire: `{id, line, state, author,
+  created_at_ms, confirmed_at_ms, confirmed, reviewed}`.
+  """
   def cite_json(t) do
     object([
       {"id", t.id},
@@ -229,7 +232,9 @@ defmodule Workshop.Truths.Wire do
       {"state", t.state},
       {"author", author_json(t)},
       {"created_at_ms", t.created_ms},
-      {"confirmed_at_ms", t.confirmed_ms}
+      {"confirmed_at_ms", t.confirmed_ms},
+      {"confirmed", confirmed_json(t)},
+      {"reviewed", reviewed?(t)}
     ])
   end
 

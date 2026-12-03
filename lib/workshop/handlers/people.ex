@@ -179,7 +179,8 @@ defmodule Workshop.Handlers.People do
          {"shortcuts", shortcuts_json(role)},
          {"threads", Enum.map(shown, &Wire.listed_json(&1, now_ms, owner?))},
          {"more", more_json(next)},
-         {"people", people_json()}
+         {"people", people_json()},
+         truths_switch()
        ])}
     end
   end
@@ -205,7 +206,8 @@ defmodule Workshop.Handlers.People do
          {"archived", true},
          {"threads", Enum.map(page, &Wire.listed_json(&1, now_ms, owner?))},
          {"more", more_json(next_cursor(more?, page))},
-         {"people", people_json()}
+         {"people", people_json()},
+         truths_switch()
        ])}
     end
   end
@@ -237,7 +239,8 @@ defmodule Workshop.Handlers.People do
          {"archived", "all"},
          {"threads", Enum.map(shown, &Wire.listed_json(&1, now_ms, owner?))},
          {"more", more_json(next)},
-         {"people", people_json()}
+         {"people", people_json()},
+         truths_switch()
        ])}
     end
   end
@@ -300,6 +303,10 @@ defmodule Workshop.Handlers.People do
   @doc "Whether the reader may move this thread between agents: its starter, or an owner."
   def may_move?(user_id, role, thread),
     do: role == "owner" or (thread.created_by != nil and thread.created_by == user_id)
+
+  # Whether the knowledge base is on (docs/workshop.md, "Truths"): the
+  # people's client draws its Knowledge tab and truth pieces only then.
+  defp truths_switch, do: {"truths", if(Workshop.Truths.on?(), do: "on", else: "off")}
 
   defp people_json do
     Enum.map(@store.role_holders(), fn {id, name} -> object([{"id", id}, {"name", name}]) end)
@@ -838,7 +845,10 @@ defmodule Workshop.Handlers.People do
       {"path", note.path},
       {"latest_ms", note.latest_ms},
       {"unread", note.unread},
-      {"card", note.card}
+      {"card", note.card},
+      # A truth's entry: what happened (`disputed`, `flagged`, `resolved`,
+      # `pin_dropped`); null for every other entry.
+      {"event", Map.get(note, :event)}
     ])
   end
 

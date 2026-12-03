@@ -1258,6 +1258,17 @@ defmodule Workshop.Truths.Store do
   defp state_sql("live"), do: live_sql()
   defp state_sql("disputed"), do: "t.state = 'disputed'"
   defp state_sql("ended"), do: "t.state IN ('replaced', 'retired')"
+
+  # A builder's live truth no owner has confirmed.
+  defp state_sql("unreviewed"),
+    do: "#{live_sql()} AND t.author_kind = 'builder' AND t.reviewed_at IS NULL"
+
+  # Disputed, or live with an open flag.
+  defp state_sql("flagged"),
+    do:
+      "(t.state = 'disputed' OR (#{live_sql()} AND EXISTS " <>
+        "(SELECT 1 FROM workshop_truth_disputes d WHERE d.truth_id = t.id AND d.state = 'flagged')))"
+
   defp state_sql(_), do: "TRUE"
 
   @doc """

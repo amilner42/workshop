@@ -641,10 +641,16 @@ defmodule Workshop.Handlers.Truths do
 
   # ---------- People ----------
 
-  @doc "`GET truths?q=&tag=&state=&sort=&before=`: `{truths, tags, more}`, 50 a page."
+  @doc """
+  `GET truths?q=&tag=&state=&sort=&before=`: `{truths, tags, more}`, 50 a
+  page. `state`: `live`, `disputed`, `ended`, `all`, `unreviewed` (a
+  builder's live truth no owner confirmed) or `flagged` (disputed, or live
+  with an open flag).
+  """
   def people_list_json(reader, params) do
     with {:ok, _} <- Rules.enter(reader),
-         {:ok, state} <- one_of(params["state"], ~w(live disputed ended all), "live"),
+         {:ok, state} <-
+           one_of(params["state"], ~w(live disputed ended all unreviewed flagged), "live"),
          {:ok, sort} <- one_of(params["sort"], ~w(recent read stale), "recent"),
          {:ok, tag} <- tag_param(params["tag"]),
          {:ok, q} <- optional_query(params["q"]) do
