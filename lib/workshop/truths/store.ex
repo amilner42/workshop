@@ -307,25 +307,42 @@ defmodule Workshop.Truths.Store do
     }
   end
 
-  @doc "Live truths matching `q` (`websearch_to_tsquery`), best first then newest, at most `limit`."
-  def search_live(q, tag, limit) do
+  # Which unreviewed truths an agent's search or list holds (`scope`):
+  # `:all` (it asked for them), or `{:own, agent_id}`: none but the ones
+  # this builder wrote itself (nil: the deployer, none at all). A
+  # builder's truth no owner has reviewed never meets another agent
+  # unasked (docs/workshop.md, "The wire: agents").
+  defp scope_sql(n),
+    do: "($#{n}::boolean OR NOT #{@unreviewed} OR t.agent_id = $#{n + 1}::bigint)"
+
+  defp scope_params(:all), do: [true, nil]
+  defp scope_params({:own, agent_id}), do: [false, agent_id]
+
+  @doc """
+  Live truths matching `q` (`websearch_to_tsquery`), best first then
+  newest, at most `limit`; a builder's unreviewed ones as `scope` says.
+  """
+  def search_live(q, tag, limit, scope) do
     truths(
       "SELECT #{@cols} FROM workshop_truths t, websearch_to_tsquery('english', $1) query " <>
-        "WHERE #{live_sql()} AND t.search @@ query " <>
+        "WHERE #{live_sql()} AND t.search @@ query AND #{scope_sql(4)} " <>
         "AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM workshop_truth_tags g WHERE g.truth_id = t.id AND g.tag = $2)) " <>
         "ORDER BY ts_rank_cd(t.search, query) DESC, t.id DESC LIMIT $3",
-      [q, tag, limit]
+      [q, tag, limit | scope_params(scope)]
     )
   end
 
-  @doc "Live truths, newest first, older than `before` (0: the newest), at most `limit`."
-  def list_live(tag, before, limit) do
+  @doc """
+  Live truths, newest first, older than `before` (0: the newest), at most
+  `limit`; a builder's unreviewed ones as `scope` says.
+  """
+  def list_live(tag, before, limit, scope) do
     truths(
-      "SELECT #{@cols} FROM workshop_truths t WHERE #{live_sql()} " <>
+      "SELECT #{@cols} FROM workshop_truths t WHERE #{live_sql()} AND #{scope_sql(4)} " <>
         "AND ($1::bigint = 0 OR t.id < $1) " <>
         "AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM workshop_truth_tags g WHERE g.truth_id = t.id AND g.tag = $2)) " <>
         "ORDER BY t.id DESC LIMIT $3",
-      [before, tag, limit]
+      [before, tag, limit | scope_params(scope)]
     )
   end
 
@@ -933,6 +950,13 @@ defmodule Workshop.Truths.Store do
       {user, kind} =
         case by do
           {:user, u} ->
+            # A person's reason is the correction thread's first message,
+            # the deployer's to read: one that tags a person would be an
+            # aside, never the agent's, so the agent would not learn why.
+            # Refused, nothing written (docs/workshop.md, "Asides").
+            if Truths.tags_anyone?(reason, Workshop.Store.role_holders()),
+              do: repo().rollback(Truths.tagged_reason_error())
+
             query!("SELECT pg_advisory_xact_lock($1)", [:erlang.phash2({:workshop_disputes, u})])
             person_budget!(u)
 
@@ -1464,10 +1488,18 @@ defmodule Workshop.Truths.Store do
     n
   end
 
-  @doc "The reader's mark in the truth events moves forward to `event_id` (never back)."
+  @doc """
+  The reader's mark in the truth events moves forward to `event_id`
+  (never back), and never past the newest event this reader may see that
+  is at most `event_id`: an id from the future marks nothing ahead, and
+  with no such event nothing is written.
+  """
   def mark_events(user_id, event_id) do
     query!(
-      "INSERT INTO workshop_truth_event_reads (user_id, last_event_id) VALUES ($1::text::uuid, $2) " <>
+      "INSERT INTO workshop_truth_event_reads (user_id, last_event_id) " <>
+        "SELECT u.id, max(e.id) " <>
+        @event_for <>
+        " AND e.id <= $2 GROUP BY u.id " <>
         "ON CONFLICT (user_id) DO UPDATE SET last_event_id = " <>
         "GREATEST(workshop_truth_event_reads.last_event_id, EXCLUDED.last_event_id)",
       [user_id, event_id]

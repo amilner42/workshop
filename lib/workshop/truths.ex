@@ -130,8 +130,8 @@ defmodule Workshop.Truths do
   @shapes [
     # A minted token.
     ~r/wsa_[A-Za-z0-9_\-]{20,}/,
-    # A card's ref.
-    ~r/\b(?:deploy|merge)-(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})\b/,
+    # A card's ref, in any case, joined by a hyphen or a space.
+    ~r/\b(?:deploy|merge)(?:-|\s+)(?:[0-9a-f]{64}|[0-9a-f]{40})\b/i,
     # A PEM header.
     ~r/-----BEGIN [A-Z0-9 ]+-----/,
     # A JWT.
@@ -450,6 +450,22 @@ defmodule Workshop.Truths do
 
   defp invalid({:ok, v}), do: {:ok, v}
   defp invalid({:error, sentence}), do: {:error, {:invalid, "validation_failed", sentence}}
+
+  @doc "A builder's truth no owner has reviewed (the store's `unreviewed`, for a truth in hand)."
+  def unreviewed?(t), do: t.author_kind == "builder" and t.reviewed_ms == nil
+
+  @doc """
+  Whether a person's words would tag a role-holder (`people`, as
+  `Workshop.Rules.tags/2` reads them): such words are an aside, never the
+  agent's, so a reason that becomes a message the agent must read may not.
+  """
+  def tags_anyone?(nil, _people), do: false
+  def tags_anyone?(text, people), do: Rules.tags(text, people) != []
+
+  def tagged_reason_error,
+    do:
+      {:invalid, "validation_failed",
+       "A reason may not tag anyone with @: the agent would never read it. Dispute it, then write to them in its thread."}
 
   @doc "A correction thread's title: `wrong-<id>`, never the truth's words."
   def correction_title(id), do: "wrong-#{id}"

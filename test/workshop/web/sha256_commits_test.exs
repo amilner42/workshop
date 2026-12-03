@@ -99,6 +99,24 @@ defmodule Workshop.Web.Sha256CommitsTest do
     assert live["live"]["matches"] == true
   end
 
+  test "a 64-hex release never marks live a card for its 40-hex prefix", c do
+    short = String.slice(@sha256, 0, 40)
+
+    id =
+      post_card(c.thread.id, "deploy-" <> short)
+      |> json_response(200)
+      |> get_in(["message", "id"])
+
+    approve(c.owner, id)
+
+    release(@sha256, "v601") |> json_response(200)
+    assert card_on_page(c.owner, c.thread.id, id)["live_in"] == nil
+
+    # Its own commit, recorded, is what marks it.
+    release(short, "v602") |> json_response(200)
+    assert card_on_page(c.owner, c.thread.id, id)["live_in"] == "v602"
+  end
+
   test "a merge card for a 64-hex head: posted, approved, its facts by that ref", c do
     ref = "merge-" <> @sha256
     id = post_card(c.thread.id, ref) |> json_response(200) |> get_in(["message", "id"])

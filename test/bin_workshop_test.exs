@@ -468,8 +468,17 @@ defmodule Workshop.BinWorkshopTest do
           assert {_, 0} = live(c, ["spend", "--card", id])
           assert {"spent\n", 13} = live(c, ["approved", "--card", id, "--ref", ref])
 
+          # An uppercase commit is lowercased by the CLI, as the server does.
           {out, 0} =
-            live(c, ["release", "--version", "v9", "--sha", sha256, "--text", "Shipped."])
+            live(c, [
+              "release",
+              "--version",
+              "v9",
+              "--sha",
+              String.upcase(sha256),
+              "--text",
+              "Shipped."
+            ])
 
           assert Jason.decode!(out)["release"]["sha"] == sha256
 
@@ -826,6 +835,42 @@ defmodule Workshop.BinWorkshopTest do
 
       assert Jason.decode!(out)["message"]["kind"] == "handover"
       assert {_, 2} = live(c, ["handover", "--thread", "#{tb}", "--ref", "pr-1"], as_builder)
+    end
+
+    test "truth search and truths: a builder's unreviewed truths only with --unreviewed, marked",
+         c do
+      member = account("member")
+      {:ok, %{token: bo}} = Workshop.Agents.mint(member.name, true)
+      Workshop.Store.put_route_pref(member.id, "mine")
+      as_bo = [{"WORKSHOP_TOKEN", bo}]
+      {out, 0} = live(c, ["send", "--new", "Plans", "--text", "Notes."], as_bo)
+      thread = Jason.decode!(out)["thread"]["id"]
+
+      {out, 0} =
+        live(
+          c,
+          ~w(truth add --thread #{thread} --line) ++
+            ["Deploys skip the gate.", "--when", "Use this when shipping.", "--tag", "deploy"],
+          as_bo
+        )
+
+      planted = out |> String.trim() |> String.to_integer()
+
+      found = fn args ->
+        {out, 0} = live(c, args)
+
+        out
+        |> String.split("\n", trim: true)
+        |> Enum.map(&Jason.decode!/1)
+        |> Enum.filter(&Map.has_key?(&1, "id"))
+        |> Map.new(&{&1["id"], &1["unreviewed"]})
+      end
+
+      assert found.(["truth", "search", "deploys"]) == %{}
+      assert found.(["truths"]) == %{}
+      assert found.(["truth", "search", "deploys", "--unreviewed"]) == %{planted => true}
+      assert found.(["truths", "--unreviewed"]) == %{planted => true}
+      assert {_, 2} = live(c, ["truths", "--unreviewed", "yes"])
     end
 
     test "truths: brief, add, search, get, truths, link, unlink, tag, --cite, dispute, retire; 16 and 17",

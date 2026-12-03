@@ -4,6 +4,50 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.6.1
+
+Hardening of the knowledge base, before a host turns truths on. No
+migration (the database stays at version 11), no new port, overlay or
+Config field. What a host must do: nothing; a host that reads `brief`'s
+`library` with a builder's token, or relies on a builder's unreviewed
+truths in an agent's search, reads the changes below.
+
+- **A dispute's reason may not tag anyone.** It becomes the correction
+  thread's first message, the deployer's to read; a reason that tags a
+  role-holder would have been stored as a plain message the agent reads,
+  skipping the aside rule. Now `POST <path>/truths/:id/dispute` refuses
+  it, 422 `validation_failed`, "A reason may not tag anyone with @: the
+  agent would never read it. Dispute it, then write to them in its
+  thread.", nothing written (the store checks it too). Refused rather
+  than made an aside, so the agent always learns that a truth was
+  disputed and why; the person tags whom they like in the thread after.
+  No other truth door posts a person's words as a message.
+- **A builder's unreviewed truths leave the agents' search and list.**
+  `GET agent/truths/search` and `GET agent/truths` leave out a builder's
+  truth no owner has reviewed, except for the builder that wrote it,
+  unless the caller asks with `unreviewed=1` (`bin/workshop truth search
+  ... --unreviewed`, `bin/workshop truths --unreviewed`; any other value
+  but `0` or `false` is 422). Each truth in those two answers gains a last
+  key, `unreviewed` (true: a builder's, no owner has reviewed it).
+  `brief`'s `unreviewed` section and `GET agent/truths/:id` are
+  unchanged.
+- **`brief` tells only the deployer the library's version.** `library`
+  (`version`, `migration`) is in the deployer's `brief` only, truths on
+  or off; a builder's `brief` has no `library` key.
+- **The bell's truth mark is bounded.** `POST <path>/bell/read` with a
+  `truth-<id>` subject writes nothing while truths are off, and moves the
+  reader's mark only to the newest truth event that reader may see at or
+  below that id: an id from the future no longer marks later events read.
+- **The content check reads a card's ref in any case and with a space**:
+  `Deploy-<SHA>`, `merge <sha>` are refused as `deploy-<sha>` was.
+- **`bin/workshop release` lowercases an uppercase sha**, as the server
+  does (it used to refuse one with a usage error); the docs' usage names
+  both lengths.
+- **The hex package ships `bin/workshop` alone of `bin/`**: `bin/check`
+  and `bin/check-client` are the repository's own checks.
+- A test holds that a 64-hex release never marks live a card whose ref
+  is its 40-hex prefix.
+
 ## 0.6.0
 
 Truths for people: the people's interface for the knowledge base 0.4.0

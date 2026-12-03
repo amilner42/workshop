@@ -266,7 +266,9 @@ defmodule Workshop.Bell do
   end
 
   def mark(reader, "truth-" <> raw, _at_ms) do
-    with {:ok, {user_id, _}} <- Rules.enter(reader),
+    # Off, there is no truth entry to have read: nothing written.
+    with true <- Workshop.Truths.on?(),
+         {:ok, {user_id, _}} <- Rules.enter(reader),
          {:ok, event_id} <- Rules.parse_bounded(raw) do
       Workshop.Truths.Store.mark_events(user_id, event_id)
     end

@@ -920,16 +920,16 @@ or `http://` only to `localhost` or `127.0.0.1`.
     bin/workshop thread ID [--before ID]
     bin/workshop threads [--before CURSOR]
     bin/workshop file ID --out path
-    bin/workshop release --version v553 --sha <full sha> --text "..." [--thread ID]... [--at ISO8601]
+    bin/workshop release --version v553 --sha <full sha: 40 or 64 hex> --text "..." [--thread ID]... [--at ISO8601]   # uppercase is lowercased, as the server does
     bin/workshop releases [--before N]
     bin/workshop handover --thread ID --ref pr-12@<full sha> --text "..."     # a builder's
     bin/workshop send --thread ID --text "..." --cite 41 [--cite 17]...       # the truths it leans on
     bin/workshop brief                                                        # the session's first read after whoami
     bin/workshop truth add --thread T --line "..." --when "..." --tag A [--tag B]... [--body "..."] \
                            [--link ID --note "..."]... [--replaces ID] [--asked MESSAGE_ID]  # prints the new truth's id
-    bin/workshop truth search "words" [--tag A] [--limit N]                   # {"note"}, then a JSON line a truth
+    bin/workshop truth search "words" [--tag A] [--limit N] [--unreviewed]    # {"note"}, then a JSON line a truth
     bin/workshop truth get ID
-    bin/workshop truths [--tag A] [--before ID]                               # {"note"}, a line a truth, {"more"}
+    bin/workshop truths [--tag A] [--before ID] [--unreviewed]                # {"note"}, a line a truth, {"more"}
     bin/workshop truth link --from A --to B --note "..."
     bin/workshop truth unlink --from A --to B
     bin/workshop truth tag ID --tag A [--tag B]...                            # prints the truth
@@ -1205,8 +1205,12 @@ agent itself did; another builder's note is `null`.
  "unreviewed": {"truths": [one-liner, ...],    // live builders' truths no owner confirmed: 50 at most, 10 an author, newest first
                 "more": false},
  "counts": {"live": 140, "pinned": 9, "disputed": 1, "flagged": 2, "unreviewed": 6},
- "library": {"version": "0.4.0", "migration": 10}}
+ "library": {"version": "0.6.1", "migration": 11}}   // the deployer's only
 ```
+
+`library` (the library's version and the database's migration version)
+is in the deployer's `brief` only, truths on or off; a builder's has no
+`library` key (from 0.6.1).
 
 A one-liner is `{id, line, use_when, tags, author, confirmed, age_days}`.
 The index is ordered: owner-reviewed first, then by how many distinct
@@ -1217,8 +1221,8 @@ pinned truth delivered.
 | | kinds | |
 |---|---|---|
 | `GET brief` | both | above |
-| `GET truths/search?q=&tag=&limit=` | both | `{note, truths}`: live only, `websearch_to_tsquery('english', q)`, ranked by `ts_rank_cd` then newest; `limit` 1 to 20 (default 8). Counts `finds` |
-| `GET truths?tag=&before=` | both | `{note, truths, more}`: live only, newest first, 100 a page |
+| `GET truths/search?q=&tag=&limit=&unreviewed=` | both | `{note, truths}`: live only, `websearch_to_tsquery('english', q)`, ranked by `ts_rank_cd` then newest; `limit` 1 to 20 (default 8). Unreviewed truths as below. Counts `finds` |
+| `GET truths?tag=&before=&unreviewed=` | both | `{note, truths, more}`: live only, newest first, 100 a page. Unreviewed truths as below |
 | `GET truths/:id` | both | `{note, truth, links_out, links_in, history, history_more}`; withheld: 410. `links_in` leaves out pointers a builder made into a truth it did not write. `history` at most 50 deep (`history_more` true past it). Counts `gets` |
 | `POST truths` | both | `{thread_id, line, use_when, body?, tags, links?: [{to, note}], replaces?, asked?}`: the truth, its pointers and its `truth` line. `asked`: the id of the person's message the agent is answering: kept only when it is a person's plain (not an aside) text in that same thread, else `asked_by` is null. `{note, truth, message}` |
 | `POST truths/:id/links` | both | `{to, note}`. `{link: {from, to, note, by}}` |
@@ -1238,6 +1242,18 @@ The agent's thread read and inbox carry `note`, and each line three keys:
 read gains `correction`: null, or `{note, truth}`, the truth in full with
 `"disputed": true`, while it is disputed.
 
+**Unreviewed truths in a search or list.** A builder's truth no owner has
+reviewed is left out of `truths/search` and `truths` for every agent,
+except the builder that wrote it, unless the caller asks with
+`unreviewed=1` (`0`, `false` or absent: left out; anything else 422);
+`bin/workshop truth search ... --unreviewed` and `truths --unreviewed`
+ask. Each truth in either answer carries one more key, last,
+`"unreviewed"`: true for a builder's truth no owner has reviewed, so the
+reader sees per truth that nobody has. `brief` keeps its own `unreviewed`
+section, and `GET truths/:id` answers for any live truth named. So a
+builder's token cannot put words in front of the deployer's search
+unasked.
+
 **Who hears a dispute**: the correction thread is the deployer's, so a
 person's reason there reaches it as any line does; the deployer's own
 dispute is not its own news. Each `dispute` line in a thread that cited
@@ -1253,7 +1269,7 @@ Under `path`, a role-holder's only (404 for anybody else):
 | `GET truths/pinned` | `{truths}` |
 | `GET truths/:id` | `{truth, history, history_more, links_out, links_in, cited_in, alongside, disputes}`; `disputes` the flags too (`state` `flagged`, `dismissed`, `promoted`), each with `reason` and `opened_by` (`{kind, id?, name}`) |
 | `POST truths/:id/confirm` | an owner or member; live only (409 `not_live`); a member never a truth their own builder wrote (403 `own_agent`). `{truth}` |
-| `POST truths/:id/dispute` | `{reason?}` (up to 2,000 characters, the content check); an owner or member; ten a day. `{truth, thread}` |
+| `POST truths/:id/dispute` | `{reason?}` (up to 2,000 characters, the content check, and no tag: 422, below); an owner or member; ten a day. `{truth, thread}` |
 | `POST truths/:id/dismiss` | an owner or member: the truth's open flags dismissed. `{truth}` |
 | `POST truths/:id/keep` | an owner, or the person who disputed it (anyone else 404, whatever the state); an open dispute only (409 `not_disputed`). `{truth}` |
 | `POST truths/:id/pin`, `/unpin` | an owner; thirty pinned at most (422 `pinned_full`). `{truth}` |
@@ -1273,6 +1289,17 @@ dispute's opener: `keep` is an owner's keep of someone else's dispute,
 decide what `may` cannot know ahead: a dispute's ten a day and the seven
 days after an owner kept it. A thread's lines (broadcast to everyone)
 carry no `may`.
+
+**A dispute's reason tags nobody.** It becomes the correction thread's
+first message, the deployer's to read, and a message that tags a person
+is an aside the agent never receives ("Asides"): so a reason that tags a
+role-holder (`Workshop.Rules.tags/2`, as any message) is refused, 422
+`validation_failed`, "A reason may not tag anyone with @: the agent would
+never read it. Dispute it, then write to them in its thread.", nothing
+written; `@` before anything else is words. No other truth door posts a
+person's words as a message: confirm, dismiss, pin and unpin take none;
+keep and withdraw write a fixed line with the person's name; an owner's
+retirement reason is the truth's `retired_reason`, not a message.
 
 **Which truth a thread corrects** (`truth_id`): every thread on people's
 list answers, their thread read and a dispute's answer says it, from the
@@ -1351,6 +1378,12 @@ open); an owner always may.
 - "A truth was corrected" (`resolved`): the same people and the disputer.
 - "A pinned truth was replaced" (`pin_dropped`): every owner.
 
+Marking a truth entry read (`POST bell/read` with `truth-<event id>`)
+moves the reader's mark to the newest event this reader may see that is
+at most that id, never past it (an id from the future marks nothing
+ahead; with no such event nothing is written), and writes nothing while
+truths are off.
+
 Each truth entry also says what happened, `event`: `disputed`,
 `flagged`, `resolved` or `pin_dropped` (`null` on every other entry), so
 the bell can mark it.
@@ -1395,7 +1428,8 @@ U+034F, U+180E, variation selectors). It refuses:
   `xoxp-`, `xoxa-`), a Google key (`AIza`), an npm token (`npm_`), a
   GitLab token (`glpat-`), an AWS key id (`AKIA`/`ASIA`), a JWT, a PEM
   header, a card ref
-  (`deploy-`/`merge-` and a full commit id), `Bearer` and a secret-looking
+  (`deploy` or `merge`, a hyphen or spaces, and a full commit id, in any
+  case), `Bearer` and a secret-looking
   value, a URL with a user and a password that is not a placeholder;
 - `key=value` or `key: value` where the key names a secret, token,
   password, pwd, auth or API key **and the value looks like a secret**:

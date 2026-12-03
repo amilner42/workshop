@@ -37,6 +37,7 @@
 #                                         newest activity; "more" is the next page's cursor
 #   bin/workshop file ID --out path
 #   bin/workshop release --version v553 --sha <full 40 or 64 hex> --text "..." [--thread ID]... [--at ISO8601]
+#                                         (an uppercase sha is lowercased, as the server does)
 #                                         after a deploy: its entry (a correction replaces it);
 #                                         information, never an approval
 #   bin/workshop releases [--before N]    the entries, newest first, and what is live
@@ -50,10 +51,12 @@
 #                          [--link ID --note "..."]... [--replaces ID] [--asked MESSAGE_ID]
 #                                         save a truth in thread T (--asked: the person's
 #                                         message you are answering); prints its id, alone
-#   bin/workshop truth search "words" [--tag A] [--limit N]
+#   bin/workshop truth search "words" [--tag A] [--limit N] [--unreviewed]
 #                                         the note, then one JSON line per live truth found
+#                                         (--unreviewed: builders' truths no owner has
+#                                         reviewed too, each `"unreviewed": true`)
 #   bin/workshop truth get ID             a live truth, its pointers and history (16: withheld)
-#   bin/workshop truths [--tag A] [--before ID]
+#   bin/workshop truths [--tag A] [--before ID] [--unreviewed]
 #                                         the note, one JSON line per live truth, then {"more": ...}
 #   bin/workshop truth link --from A --to B --note "..."
 #   bin/workshop truth unlink --from A --to B
@@ -616,6 +619,8 @@ case "$cmd" in
       esac
       shift 2
     done
+    # An uppercase commit is lowercased, as the server does.
+    sha="$(printf '%s' "$sha" | tr 'A-F' 'a-f')"
     [[ "$version" =~ ^v[0-9]+$ && "$sha" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && -n "$text" ]] || usage
     args=(version s "$version" sha s "$sha" text s "$text" thread_ids i "$threads")
     [[ -z "$at" ]] || args+=(shipped_at s "$at")
@@ -719,8 +724,9 @@ case "$cmd" in
     ;;
 
   truths)
-    tag="" before=""
+    tag="" before="" unreviewed=""
     while (($#)); do
+      if [[ "$1" == --unreviewed ]]; then unreviewed="&unreviewed=1"; shift; continue; fi
       (($# >= 2)) || usage
       case "$1" in
         --tag) tag="&tag=$(urlenc "$2")" ;;
@@ -729,7 +735,7 @@ case "$cmd" in
       esac
       shift 2
     done
-    api GET "/agent/truths?x=1$tag$before" | json_truth_lines | clean
+    api GET "/agent/truths?x=1$tag$before$unreviewed" | json_truth_lines | clean
     ;;
 
   truth)
@@ -773,6 +779,7 @@ case "$cmd" in
         words="${1:-}"; [[ -n "$words" ]] || usage; shift
         q="q=$(urlenc "$words")"
         while (($#)); do
+          if [[ "$1" == --unreviewed ]]; then [[ "$q" != *"&unreviewed=1"* ]] && q+="&unreviewed=1"; shift; continue; fi
           (($# >= 2)) || usage
           case "$1" in
             --tag) q+="&tag=$(urlenc "$2")" ;;

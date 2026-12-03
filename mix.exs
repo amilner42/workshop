@@ -1,7 +1,7 @@
 defmodule Workshop.MixProject do
   use Mix.Project
 
-  @version "0.6.0"
+  @version "0.6.1"
 
   def project do
     [
@@ -15,8 +15,7 @@ defmodule Workshop.MixProject do
         "A private chat inside a Phoenix app where role-holders talk to a development agent.",
       package: [
         licenses: ["MIT"],
-        files:
-          ~w(lib bin/workshop bin/check bin/check-client docs skills mix.exs README.md CHANGELOG.md LICENSE)
+        files: ~w(lib bin/workshop docs skills mix.exs README.md CHANGELOG.md LICENSE)
       ],
       docs: [main: "readme", extras: ["README.md", "CHANGELOG.md"]]
     ]
