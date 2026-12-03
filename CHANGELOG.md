@@ -60,6 +60,33 @@ overlay or CSS.
 - **The page** draws `truth` and `dispute` lines as quiet lines; the
   knowledge page is a later release.
 
+## 0.3.1
+
+Skills, and the command that copies them into a host. No migration
+(the migration version stays 9).
+
+What a host must do: `mix workshop.skills --write`, commit
+`.claude/skills/workshop-*` and `.claude/skills/.workshop-skills.lock`,
+add the one-line test and the `AGENTS.md` line (docs/host.md, "Skills").
+Then `--write` again on every upgrade.
+
+- **Skills** (`skills/`, skills/README.md): eight checked skills,
+  `accessibility`, `diagnosing-bugs`, `elm-client`, `frontend-components`,
+  `postgres-migrations`, `postgres-queries`, `security-review` and
+  `verify-before-done`, each with a `VENDOR.md` (sources pinned, licences,
+  what was verified and how) and its upstream notices. Markdown only.
+- **`mix workshop.skills`**: a dry run unless `--write`; copies each skill
+  to `.claude/skills/workshop-<name>/` with a managed line and a lock of
+  sha256 hashes; removes a skill the library dropped; refuses a host edit
+  unless `--force`; `--check` exits 1 with the list; `--dir`.
+- **`Workshop.Skills.check!/1`** for the host's test. The package now
+  ships `skills/`.
+- **Safe by construction**: no symlink is followed (one refuses the run);
+  each file is written under a temporary name and renamed, the lock last;
+  a CRLF library file, a dotfile in a skill or a lock this tool did not
+  write is refused in one line. A host adds
+  `.claude/skills/workshop-*/** -text` to its `.gitattributes`.
+
 ## 0.3.0
 
 An owner's Telegram: each owner may have their bell sent to a Telegram
