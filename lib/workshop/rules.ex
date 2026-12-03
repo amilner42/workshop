@@ -208,12 +208,33 @@ defmodule Workshop.Rules do
     |> Text.trim()
   end
 
-  @doc "A title as typed: one line of at most `max_title/0`; empty is nil."
+  @doc """
+  A title as typed: one line of at most `max_title/0`; empty is nil, and so
+  is a name kept for correction threads (`reserved_title?/1`).
+  """
   def check_title(title) do
     case one_line(title, max_title()) do
       "" -> nil
-      t -> t
+      t -> if reserved_title?(t), do: nil, else: t
     end
+  end
+
+  @doc """
+  Whether a title is `wrong-<number>` (any case, trimmed): the name the
+  server gives a correction thread (docs/workshop.md, "The correction
+  flow"), kept for them, so no agent or person can make a thread pass for
+  one. Only the store names a thread so.
+  """
+  def reserved_title?(title) when is_binary(title),
+    do: Regex.match?(~r/\Awrong-\d+\z/i, Text.trim(title))
+
+  def reserved_title?(_), do: false
+
+  @doc "Why a rename's title is refused: a kept name, or no words."
+  def title_refusal(title) do
+    if reserved_title?(title),
+      do: "wrong-<number> is kept for correction threads.",
+      else: "Give it a name."
   end
 
   @doc """
@@ -232,7 +253,7 @@ defmodule Workshop.Rules do
     n = Text.length(first)
 
     cond do
-      n == 0 ->
+      n == 0 or reserved_title?(first) ->
         "New thread"
 
       n <= auto_title() ->

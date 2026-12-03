@@ -231,6 +231,7 @@ defmodule Workshop.Bell do
 
     %{
       kind: "truth",
+      event: event.kind,
       subject: "truth-" <> Integer.to_string(event.id),
       note: false,
       line: line,

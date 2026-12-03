@@ -44,6 +44,7 @@
   --notice: #dcaa52;
   --danger: #e3453b;
   --warning: #d9a100;
+  --warning-fg: #7a5400;
   --success-fg: #1f7a45;
   --success-soft: #e4f4e9;
   --info-soft: #e6f3ff;
@@ -91,6 +92,7 @@
     --notice: light-dark(#dcaa52, #dcaa52);
     --danger: light-dark(#e3453b, #e3453b);
     --warning: light-dark(#d9a100, #d9a100);
+    --warning-fg: light-dark(#7a5400, #e9c46a);
     --success-fg: light-dark(#1f7a45, #7ad9a2);
     --success-soft: light-dark(#e4f4e9, rgba(122, 217, 162, 0.12));
     --info-soft: light-dark(#e6f3ff, rgba(143, 176, 255, 0.12));

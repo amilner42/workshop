@@ -16,10 +16,12 @@ tooltips. The library never imports a host module.
 |---|---|
 | `elm/src/Workshop/Page.elm` | the page: `Model`, `Msg`, `init`, `open`, `update`, `view`, `subscriptions`, `leave`, `title`, `compose`, `withConfig` (a port module) |
 | `elm/src/Workshop/Config.elm` | `Config` and `defaults`: what the host tells the page |
-| `elm/src/Workshop/Route.elm` | `Route` (`Inbox`, `Thread id`, `Releases`), `fromUrl`, `fromPath`, `toPath`, all under a base path |
+| `elm/src/Workshop/Route.elm` | `Route` (`Inbox`, `Thread id`, `Releases`, `MyAgent`, `Knowledge`, `Truth id`), `fromUrl`, `fromPath`, `toPath`, all under a base path |
 | `elm/src/Workshop/Api.elm` | the people's API: decoders, encoders and requests |
 | `elm/src/Workshop/Http.elm` | JSON get and post, the multipart send, the `{ok, error}` envelope, the one CSRF retry |
 | `elm/src/Workshop/Releases.elm` | the releases: decoders, the request, the pane |
+| `elm/src/Workshop/Truth.elm` | truths on the people's wire (a truth, a cite, a correction, a truth's story, a page of the list), their doors, and the thread's pieces: a born line, the cited row, the "always read" strip, a correction's header, "Wrong?" |
+| `elm/src/Workshop/Knowledge.elm` | the Knowledge tab and one truth's page (`Model`, `Msg`, `init`, `show`, `refresh`, `update`, `view`), inside the page |
 | `elm/src/Workshop/Text.elm` | a message's words as text: backticks mono, http(s) links, tags and thread references as chips, never HTML; the composer's guess at whom words tag, and what its picker offers for (`pickQuery`) |
 | `elm/src/Workshop/Viewer.elm` | the image viewer's view and its rules |
 | `elm/src/Workshop/Camera.elm` | the optional camera for the host's bar (a port module) |
@@ -27,6 +29,7 @@ tooltips. The library never imports a host module.
 | `elm/src/Workshop/Bell.elm` | the bell for the host's bar: the count, the panel, live (a port module) |
 | `elm/src/Workshop/Icon.elm`, `Time.elm` | icons (drawn by the CSS) and time words |
 | `elm/harness/Main.elm` | a minimal host: typechecks the library and is the embedding example |
+| `elm/gallery/` | dev only, never a host's: every knowledge surface drawn from fixtures (`bin/gallery`; "The gallery") |
 | `elm/tests/` | the Elm tests |
 | `assets/js/workshop.js` | `installWorkshop`: the socket (the page's and the bell's, and the reader's `typing` up the thread's channel), the scroll, the keyboard; re-exports `installWorkshopCamera` |
 | `assets/js/workshop_viewer.js` | the `<workshop-zoom>` element (zoom, pan, swipe) and the viewer's history entry |
@@ -111,8 +114,10 @@ Workshop.Route.toPath config.pageBase route  -- String
 ```
 
 `<base>` is the Inbox, `<base>/t/<id>` a thread, `<base>/releases` the
-releases. Anything else under the base is `Nothing`: the host's unknown
-page.
+releases, `<base>/agent` "My agent", `<base>/knowledge` the Knowledge tab
+and `<base>/knowledge/<id>` one truth (a positive number). Anything else
+under the base is `Nothing`: the host's unknown page. A host serves its
+app shell at all six (docs/host.md).
 
 ### Embedding the page
 
@@ -126,7 +131,7 @@ The host's model holds a `Workshop.Page.Model` while the page is up:
 | `view : Model -> Html Msg` | the page, under the host's bar |
 | `subscriptions : Model -> Sub Msg` | the port, a 30 s clock, the viewer's keys |
 | `leave : Cmd msg` | the reader went to a non-Workshop page: the socket closes, the viewer's history entry is forgotten |
-| `title : Model -> String` | "Workshop", the thread's title or "Releases" |
+| `title : Model -> String` | "Workshop", the thread's title, "Releases", "Knowledge" or "Truth #<id>" |
 | `compose : Camera.Shot -> Model -> ( Model, Cmd Msg )` | the camera's screenshot: the new thread's composer with it attached |
 | `withConfig : Config -> Model -> Model` | a new token |
 
@@ -169,14 +174,143 @@ into `NotFound`. A 404 from the releases is not one: it is drawn as
 **Height.** The page fills the visual viewport under the host's chrome:
 set `--workshop-offset` to the height of what the host draws above it.
 
-### Truth and dispute lines
+### Knowledge
 
-A `truth` line (an agent saved, replaced or retired a truth) and a
-`dispute` line (someone says a truth is wrong, or kept it) are drawn as
-quiet lines by their words, as a move is (docs/workshop.md, "Truths"); the
-page reads nothing more of them yet (the knowledge page and its cards come
-in a later release). A message of any kind the page does not know is drawn
-by its words, as text.
+What people see of the knowledge base (docs/workshop.md, "Truths", "The
+wire: people"). It is all drawn only while the list's answer says
+`truths: "on"`; off (or a server before it), there is no Knowledge tab,
+its addresses show the Inbox's pane, and a `truth` line is a quiet line by
+its words. A host wires nothing more than the two page addresses and, if
+it has its own tokens, `--warning-fg` (below).
+
+**The server decides; the page draws.** What the reader may do with a
+truth is the server's `may` (`Workshop.Truth.May`: confirm, dispute,
+dismiss, keep, withdraw, pin, unpin, retire); where the wire carries none
+(a thread's lines, broadcast to everyone), a role-holder is offered only
+"Wrong?" on a live truth. Which thread corrects which truth is the
+server's too: a thread's `truth_id` and a disputed truth's
+`correction_thread_id`, never a title. A refusal is shown as the server's
+sentence on the row or control that was used.
+
+- **A truth born in a thread** (`Workshop.Truth.lineView`, a `truth` line
+  whose message carries its truth): a small mark, the line (a link to its
+  page), one muted line (what happened, "Saved" or "Replaces #9"; who
+  wrote it, "The agent" or "Bo's agent"; its tags; its age; where it
+  stands: `unconfirmed`, `confirmed`, or `unreviewed` for a builder's no
+  owner has confirmed, whoever else has), and "Wrong?" for a role-holder
+  while it is live (`ws-wrong-m<message id>-<truth id>`). Several in a row
+  stack tightly; each is its own row (`ws-truth-<message id>`), never part
+  of an author's group. Disputed, replaced or retired, the line is struck
+  and says "being corrected" (a link to its correction thread: the one
+  the truth names, else the thread whose `truth_id` is it, else its page),
+  "replaced by #N" (a link) or "retired"; "Wrong?" goes, its room kept. A
+  `dispute` line is a quiet line by its words.
+- **Cited truths** (`citedView`, under an agent's message with `cites`):
+  a disclosure, "Used 3 truths" and "· 1 being corrected" when one is
+  (`ws-cited-toggle-<message id>`, `aria-expanded`, its height the same
+  open or shut), opening to a line each with who wrote it when a builder
+  did, its age, where it stands and "Wrong?".
+- **The "always read" strip** (`stripView`, over a new thread's empty
+  log): "The agent reads N truths first" (`#ws-strip-toggle`), opening to
+  the pinned lines; a builder's says whose and, while it is,
+  "unreviewed"; an owner has Unpin on each (`ws-unpin-<id>`). Read once
+  from `GET truths/pinned` when the list says truths are on, and again
+  when the lobby says a pinned truth changed; a failed read or unpin says
+  the server's sentence in the strip (`#ws-strip-error`).
+- **The Knowledge tab** (`Workshop.Knowledge`, `#ws-tab-knowledge` beside
+  Releases; its pane fills the pane as the releases do): a search
+  (`#ws-kn-q`, sent on Enter), the tags with All (pressed toggles), and
+  five lists (`ws-kn-tab-<key>`, a tablist: the arrows, Home and End):
+  Live (`state=live&sort=recent`), Verify these (`live`, `read`: the most
+  read first, "Wrong?" on each), Unreviewed (`unreviewed`), Disputed and
+  flagged (`flagged`), Ended (`ended`). The tags and the lists are rows
+  that scroll sideways where they do not fit (at 320 and 390 wide), their
+  last 24px fading so a cut item says more are there. A row
+  (`ws-kn-row-<id>`) is the line (a link to its page; a pinned one says
+  so, to a screen reader too), its tags, who wrote it when a builder did,
+  "read N", its age and where it stands, and Confirm
+  (`ws-kn-confirm-<id>`) where `may` says: on Verify these always (a fresh
+  confirmation refreshes its date: "confirmed just now"); elsewhere while
+  it is not settled for the reader (an owner: no owner has confirmed it; a
+  member: nobody has). Its room is kept when it is not offered, so rows
+  line up and nothing moves once it is pressed. More pages with More (a
+  failure says so under it).
+- **Live, without moving the list.** A truth that changes is read again
+  (`GET truths/:id`) and patched where its row stands; pages loaded with
+  More stay. A change the list has no row for (a truth just born, or one
+  on a page not loaded) is counted on the tab's note line, "2 new or
+  changed · Show" (`#ws-kn-fresh`, its room kept), and the list is asked
+  again only when the reader presses it.
+- **A truth's page** (`<base>/knowledge/<id>`, the back arrow
+  `#ws-kn-back` to the list, which is kept): its state (LIVE, and
+  UNREVIEWED beside it for a builder's no owner has confirmed) and pin,
+  the line, "Use when", its body (`Workshop.Text.view`: words, backticks
+  mono, and http(s) addresses as links that open in a new tab with
+  `rel="noopener noreferrer"`, as agent messages are drawn), its tags; the
+  acts `may` allows: Confirm (`#ws-truth-confirm`), Wrong?
+  (`ws-wrong-page-<id>`), Pin or Unpin, Retire (a reason inline,
+  `ws-ask-retire`); where it came from (its thread, who wrote it, "asked
+  in a message by", born and what it replaces, confirmed by whom and their
+  role, for a builder's whether an owner has reviewed it, its end); its
+  open flags with their reasons and "Dismiss the flags"
+  (`#ws-truth-dismiss`); its disputes with their threads; its history
+  (each predecessor struck, a link); its pointers out and in as sentences
+  ("Points to:", "Pointed to from:", with their notes); "Often used
+  alongside" (`alongside` on the wire; left out when empty); the threads
+  that cited it. On a phone each provenance label stands over its value.
+- **A correction thread** (a thread read with `correction`; in the list,
+  a thread whose `truth_id` is set, marked "Correction"): a header card
+  (`#ws-correction`): the truth struck, "Withheld from agents" while it is
+  disputed, who disputed it and when, where it came from (and
+  "unreviewed" for a builder's), its pointers, and how it ends, as `may`
+  says: Keep it (`#ws-keep`, an owner) or Withdraw (the person who
+  disputed it, an owner's own dispute too), else a line saying the agent
+  proposes the fix. Keep it stays busy until the thread is read again. A
+  refusal is the server's sentence beside the button, in the foot's own
+  48px, so the card does not grow. Resolved, a stamp
+  (`#ws-correction-stamp`): "Corrected: replaced by #N", "Corrected:
+  retired", "Kept: the truth stands", "Withdrawn: the truth stands". The
+  composer asks "Say why, in your own words" while it is open. Such a
+  thread keeps its name (no pencil) and is never moved (no move button).
+- **A reason, inline** ("Wrong?" and Retire; `Workshop.Truth.reasonForm`):
+  under the control that opened it, never a dialog or an overlay: a
+  labelled box (`ws-ask-input-<where>-<truth id>`, `ws-ask-input-retire`)
+  that takes the focus as it opens, the send and Cancel, how many
+  characters are left once fewer than a tenth remain (2,000 for a
+  dispute, 200 for a retirement), and the server's refusal in a line kept
+  for it (two lines, three on a phone; `role="status"`), so it appears
+  without moving what follows. Escape or Cancel closes it and the focus
+  goes back to the control that opened it; a dispute answered goes to the
+  correction thread (`Go`) and its composer takes the focus; a retirement
+  answered puts the focus on the truth's card. Sent, the send is busy (a
+  second press sends nothing). The refusals: ten a day, seven days after
+  an owner kept it against the reader, changed meanwhile.
+- **Live in a thread.** A `truth` line arrives on the thread's channel
+  like any message. The lobby's `activity` `{kind: "truth", id, state,
+  pinned}` restates that truth's lines and citations in the open thread
+  at once (a dispute strikes them), reads a correction thread about it
+  again, asks the strip again when a pinned truth changed, and tells the
+  Knowledge pane (above).
+- **The bell.** A truth's entry is drawn as any bell row; its disc marks
+  what happened (`event`): a warning for one disputed or flagged, a check
+  for one corrected, a pin for a pinned one replaced. It names the truth
+  by its number, never its words.
+- **Words are text.** A truth's line, use-when, tags, a reason, a note and
+  a body are untrusted: drawn with `Html.text` (a body with the message
+  renderer's rules), never as HTML; a `@name` or `#12` in a truth is
+  words, never a tag chip, a reference or a notification. Characters that
+  can reorder or hide text (bidirectional controls U+202A to U+202E and
+  U+2066 to U+2069, U+200B to U+200F, U+2060 to U+2065, U+FEFF, U+00AD,
+  U+061C, U+034F, U+180E) are left out where a truth's words are drawn
+  (`Workshop.Truth.clean`); the server keeps what it was sent.
+- **Tolerant reading.** A message's `truth`, its `cites` and a thread's
+  `correction` that cannot be read (a newer or broken shape) are taken as
+  absent, never a failed read: the line is drawn by its words, a broken
+  citation is left out. Inside a truth, `reads`, `confirmed_by.role`,
+  `flags` and `may` have defaults too.
+
+A message of any kind the page does not know is drawn by its words, as
+text.
 
 ### Asides, reactions, typing
 
@@ -542,6 +676,7 @@ tokens must honour `[data-scheme="dark"]` (`color-scheme: dark`, and
 | `--notice` | the menu row's unread dot | `#dcaa52` | `#dcaa52` |
 | `--danger` | a failed send's ring; the bell's count and its rows' unread dot | `#e3453b` | `#e3453b` |
 | `--warning` | the status dot while gating or deploying | `#d9a100` | `#d9a100` |
+| `--warning-fg` | optional: words in the warning's tone ("unconfirmed", "being corrected", "Withheld from agents", a truth's mark); without it the secondary ink. As text, light: 5.26 to 1 on `--surface-page`, 5.78 on `--surface-sunken`, 6.27 on `--surface-raised`; dark: 10.35, 10.81, 9.60 | `#7a5400` | `#e9c46a` |
 | `--success-fg` | an approved card's stamp, its "Live in", the LIVE chip (text) | `#1f7a45` | `#7ad9a2` |
 | `--success-soft` | the same, their ground | `#e4f4e9` | `rgba(122,217,162,.12)` |
 | `--info-soft` | your own bubbles' tint | `#e6f3ff` | `rgba(143,176,255,.12)` |
@@ -595,10 +730,13 @@ The JS finds the page by these ids and classes, which the Elm draws:
 focus), and `<workshop-zoom>` (the viewer's stage). The page also draws
 `#ws-typing`, `#ws-aside-warn`, `#ws-mentions` (inside `.ws-input-box`),
 `#ws-rename-open`, `#ws-who`, `#ws-head-pin`, `ws-pin-<thread id>`, `#ws-react-pick`,
-`ws-react-<message id>` (a message's reaction control), `#ws-head-agent`
+`ws-react-<message id>` (a message's reaction control), `ws-truth-<message id>`,
+`ws-cited-<message id>`, `ws-cited-toggle-<message id>`, `#ws-strip`, `#ws-strip-toggle`,
+`ws-unpin-<id>`, `#ws-correction`, `#ws-keep`, `ws-ask-*`, `#ws-knowledge`,
+`#ws-truth-page`, `#ws-tab-knowledge` and the `ws-kn-*` and `ws-truth-*` ids inside the pane, `#ws-head-agent`
 (who is listening), `#ws-move` (move the thread), `#ws-agent-open`,
 `#ws-agent-panel` and the `#ws-agent-*`, `#ws-route-*` and `#ws-req-*`
-ids inside it, and `ws-handover-<message id>` (a handover). The bell draws
+ids inside it, and `ws-handover-<message id>` (a handover); every message row (a message, a card, a handover, a quiet line, a truth line) carries `data-msg-id="<message id>"`. The bell draws
 `#ws-bell`, `#ws-bell-count`, `#ws-bell-panel` and `#ws-bell-*` inside it. Keep them out of the
 host's own markup.
 
@@ -618,6 +756,8 @@ request with `x-csrf-token`:
 | `POST messages/:id/react` | `{reaction}`: the reader's reaction on or off |
 | `GET releases?before=` | the releases |
 | `GET bell?before=` | the bell's entries and count |
+| `GET truths?state=&sort=&q=&tag=&before=`, `GET truths/pinned`, `GET truths/:id` | the Knowledge tab, the strip, a truth's page |
+| `POST truths/:id/confirm`, `/dispute`, `/dismiss`, `/keep`, `/pin`, `/unpin`, `/retire` | Confirm, Wrong?, Dismiss the flags, Keep it or Withdraw, Pin, Unpin, Retire |
 | `POST bell/read` | `{items: [{kind, subject, at_ms}]}`: what the bell's panel showed, read |
 
 The socket joins `workshop:lobby` (`activity`, and the reader's own
@@ -629,5 +769,31 @@ each message carries.
 
 ```
 npm ci
-bin/check-client   # elm make on the harness, elm-test, elm-format --validate, node --check
+bin/check-client   # elm make on the harness and the gallery, elm-test, elm-format --validate, node --check
 ```
+
+## The gallery
+
+`elm/gallery/` (dev only: no host compiles it, and nothing in it is
+shipped) draws every knowledge surface with the real page and bell from
+fixtures, in light and dark, with no request leaving it: a born line and
+each of its states, the cited row shut and open, the strip for an owner
+and a member, each Knowledge tab and its empty words, a truth's page for
+an owner and a member and once ended, a correction thread for an owner,
+the disputer and another member, open and resolved, "Wrong?" open and
+refused, the bell's truth entries and the list's correction row, and the
+page with truths off. It answers a few presses itself as the server would
+(Confirm, Dispute, Keep it, Retire, a pin or unpin: a refusal or a
+confirmation), so a state can be measured before and after it changes
+(its page's own focus moves, a port, are not run there). It is built
+from `elm/gallery/Gallery.elm` by `bin/gallery` into
+`elm/gallery/gallery.js` (ignored by git); neither `elm/` nor
+`bin/gallery` is in the hex package (`mix.exs`'s `files`).
+
+```
+bin/gallery        # builds elm/gallery/gallery.js (ignored by git), prints the page to open
+```
+
+Open the printed `file://` address; `?s=<surface>&scheme=light|dark`
+draws one surface (the list of them is the page itself). A new piece
+appears there before it is done.

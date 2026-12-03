@@ -482,6 +482,14 @@ with hyphens, `dark-mode-contrast`; docs/agent.md), and people rename
 it as they like; a name is any title `Workshop.Rules.check_title/1` allows
 (one line, at most 80 characters).
 
+**`wrong-<number>` is kept for correction threads** (any case, trimmed;
+`Workshop.Rules.reserved_title?/1`): only the server names a thread so,
+when a dispute opens one. A title typed so is not taken (a new thread
+takes its words' title; words that are just `wrong-<number>` make "New
+thread"), and a rename to it, by an agent or a person, is refused, 422,
+"wrong-<number> is kept for correction threads." A thread's truth is never
+read from its title anyway: people's reads say it (`truth_id`, below).
+
 **People's names win.** A thread remembers whether a person has named it
 (`named`): a title typed when making it, or a rename (`POST
 threads/:id/title`: the thread's maker or an owner, as before). The
@@ -790,7 +798,7 @@ People, under `path` (default `/papi/workshop`); every answer is
 
 | | |
 |---|---|
-| `GET /?before=` | `{role, me, shortcuts, threads, more, people}`: a page of 30 threads not archived, newest activity first; `more` is the next page's cursor (`<pinned>_<us>_<id>`; "The list", Pins) or null; `people` the role-holders a message may tag (`[{id, name}]`). Each thread `{id, title, archived, last_message_ms, last_message_id, unread, status, needs_you, pending_card, preview, messages, releases, participants, pinned}` ("The list"); `preview` is `{agent, author_id, name, text, images, card}` |
+| `GET /?before=` | `{role, me, shortcuts, threads, more, people, truths}`: a page of 30 threads not archived, newest activity first; `more` is the next page's cursor (`<pinned>_<us>_<id>`; "The list", Pins) or null; `people` the role-holders a message may tag (`[{id, name}]`); `truths` `"on"` or `"off"` (Truths, "The switch, for people"). Each thread `{id, title, archived, last_message_ms, last_message_id, unread, status, needs_you, pending_card, preview, messages, releases, participants, pinned}` ("The list"); `preview` is `{agent, author_id, name, text, images, card}` |
 | `GET /?archived=all&before=` | the same shape (`archived: "all"`): open and archived together, an owner's pins first |
 | `GET /?archived=1&before=` | the same shape (`archived: true`), archived only, no pins |
 | `POST /threads` | a new thread and its first message (`text`, `title?`, `client_ref?`, plus `images[]` as multipart; words alone as JSON): `{message, thread}` |
@@ -1241,7 +1249,7 @@ Under `path`, a role-holder's only (404 for anybody else):
 
 | | |
 |---|---|
-| `GET truths?q=&tag=&state=&sort=&before=` | `{truths, tags, more}`: `state` `live` (default), `disputed`, `ended`, `all`; `sort` `recent`, `read`, `stale`; 50 a page |
+| `GET truths?q=&tag=&state=&sort=&before=` | `{truths, tags, more}`: `state` `live` (default), `disputed`, `ended`, `all`, `unreviewed` (a builder's live truth no owner has confirmed) or `flagged` (disputed, or live with an open flag); `sort` `recent`, `read`, `stale`; 50 a page; `tags` counts over that state |
 | `GET truths/pinned` | `{truths}` |
 | `GET truths/:id` | `{truth, history, history_more, links_out, links_in, cited_in, alongside, disputes}`; `disputes` the flags too (`state` `flagged`, `dismissed`, `promoted`), each with `reason` and `opened_by` (`{kind, id?, name}`) |
 | `POST truths/:id/confirm` | an owner or member; live only (409 `not_live`); a member never a truth their own builder wrote (403 `own_agent`). `{truth}` |
@@ -1251,11 +1259,37 @@ Under `path`, a role-holder's only (404 for anybody else):
 | `POST truths/:id/pin`, `/unpin` | an owner; thirty pinned at most (422 `pinned_full`). `{truth}` |
 | `POST truths/:id/retire` | `{reason}`; an owner. `{truth}` |
 
-A truth on people's wire is the agents' shape, but `flags` is the list of open flags with their reasons (`[{id, by, reason, at_ms}]`), `asked_in` is `{message_id, by: {id, name}}` ("asked in a message by"; null when the agent named none) and `reads` also says `builder_cites`. A message gains `truth` (a
-`truth` or `dispute` line's truth, in full, now) and `cites`; its `author`
+A truth on people's wire is the agents' shape, but `flags` is the list of open flags with their reasons (`[{id, by, reason, at_ms}]`), `asked_in` is `{message_id, by: {id, name}}` ("asked in a message by"; null when the agent named none), `reads` also says `builder_cites`, and `correction_thread_id` names its open dispute's correction thread (null unless it is disputed).
+
+**What this reader may do** (`may`), on every answer that gives one person
+a truth (the list, the pinned set, a truth's story, every act's answer, a
+dispute's, and a correction thread's `correction.truth`): `{"confirm",
+"dispute", "dismiss", "keep", "withdraw", "pin", "unpin", "retire"}`, each
+true or false, from the rules the doors enforce
+(`Workshop.Truths.people_may/3`: the role's acts, the state a transition
+leaves, a member never confirming their own builder's truth, the open
+dispute's opener: `keep` is an owner's keep of someone else's dispute,
+`withdraw` the disputer's own). A client draws only these. The doors still
+decide what `may` cannot know ahead: a dispute's ten a day and the seven
+days after an owner kept it. A thread's lines (broadcast to everyone)
+carry no `may`.
+
+**Which truth a thread corrects** (`truth_id`): every thread on people's
+list answers, their thread read and a dispute's answer says it, from the
+thread's own column (null for any other thread). The agent's wire has no
+such key. A message gains `truth` (a
+`truth` or `dispute` line's truth, in full, now) and `cites` (each `{id,
+line, state, author, created_at_ms, confirmed_at_ms, confirmed,
+reviewed}`); its `author`
 (already on every message) says who wrote a `truth` or `dispute` line, a
 builder's by name, so no such line reads as the system's. A thread's read
 gains `correction`: null or `{truth, dispute, links_out, links_in}`.
+
+**The switch, for people.** Every answer of the list (`GET ?`,
+`?archived=1`, `?archived=all`) says `truths`: `"on"` or `"off"`; the
+people's client draws its Knowledge tab and every truth piece only while
+it is on (absent, from a server before 0.6.0: off). docs/client.md,
+"Knowledge", is what people see of all this.
 
 **Who hears a dispute line.** A dispute writes its `dispute` lines only
 in the threads that cited the truth and belong to the deployer or to the
@@ -1316,6 +1350,10 @@ open); an owner always may.
   flag.
 - "A truth was corrected" (`resolved`): the same people and the disputer.
 - "A pinned truth was replaced" (`pin_dropped`): every owner.
+
+Each truth entry also says what happened, `event`: `disputed`,
+`flagged`, `resolved` or `pin_dropped` (`null` on every other entry), so
+the bell can mark it.
 
 Never for the one who did it. The deployer is named "The agent" (as
 in "The agent wrote"), a builder "<username>'s agent" (the name derived

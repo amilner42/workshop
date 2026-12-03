@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# The dev-only gallery of the knowledge base's pieces (docs/client.md,
+# "The gallery"): builds elm/gallery/gallery.js (not committed) and prints
+# the page to open. Run `npm ci` once first.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+(cd "$root/elm" && "$root/node_modules/.bin/elm" make gallery/Gallery.elm --output=gallery/gallery.js >/dev/null)
+echo "file://$root/elm/gallery/index.html"

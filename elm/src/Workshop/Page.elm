@@ -66,10 +66,12 @@ import Workshop.Camera as WorkshopCamera
 import Workshop.Config exposing (Config)
 import Workshop.Http as Api
 import Workshop.Icon as Icon
+import Workshop.Knowledge as Knowledge
 import Workshop.Releases as R
 import Workshop.Route as Route
 import Workshop.Text as Text
 import Workshop.Time exposing (clock, month, weekday)
+import Workshop.Truth as T
 import Workshop.Viewer as Viewer
 
 
@@ -141,6 +143,10 @@ type alias Open =
     , messages : List Message
     , more : Bool
     , loadingOlder : Bool
+
+    -- A correction thread's truth and dispute (docs/workshop.md, "The
+    -- correction flow"); Nothing for any other thread
+    , correction : Maybe T.Correction
     }
 
 
@@ -223,6 +229,23 @@ type alias Model =
     -- ones together, asked once, the first time `#` is typed)
     , refThreads : List Thread
     , refAsked : Bool
+
+    -- The knowledge base (docs/workshop.md, "Truths"): whether the server
+    -- has it on (the list's `truths`), the Knowledge pane while its
+    -- address is open, the "always read" set over a new thread and whether
+    -- it is open, the cited rows open, a "Wrong?" being asked, a
+    -- correction's Keep it on its way and its refusal, an unpin on its way
+    , truthsOn : Bool
+    , knowledge : Maybe Knowledge.Model
+    , pinnedTruths : List T.Truth
+    , pinnedAsked : Bool
+    , stripOpen : Bool
+    , stripError : Maybe String
+    , citesOpen : Set Int
+    , ask : Maybe T.Ask
+    , keeping : Bool
+    , keepError : Maybe String
+    , unpinning : Maybe Int
     }
 
 
@@ -270,8 +293,113 @@ init config at =
 
         ( withPanel, panelCmd ) =
             panelFor at model
+
+        ( withKnowledge, knowledgeCmd ) =
+            knowledgeFor at withPanel
     in
-    ( withPanel, Cmd.batch [ cmd, panelCmd ] )
+    ( withKnowledge, Cmd.batch [ cmd, panelCmd, knowledgeCmd ] )
+
+
+{-| The Knowledge pane (`Route.Knowledge`, `Route.Truth`) is up while the
+address names it: kept between its own addresses (the list stays as a
+truth's page opens and closes), gone elsewhere.
+-}
+knowledgeFor : Route.Route -> Model -> ( Model, Cmd Msg )
+knowledgeFor at model =
+    let
+        truth =
+            case at of
+                Route.Knowledge ->
+                    Just Nothing
+
+                Route.Truth id ->
+                    Just (Just id)
+
+                _ ->
+                    Nothing
+    in
+    case
+        ( truth
+            |> Maybe.andThen
+                (\t ->
+                    if model.listLoad == Ready && not model.truthsOn then
+                        Nothing
+
+                    else
+                        Just t
+                )
+        , model.knowledge
+        )
+    of
+        ( Just shown, Just k ) ->
+            let
+                ( next, cmd ) =
+                    Knowledge.show (knowledgeContext model) shown k
+            in
+            ( { model | knowledge = Just next, composing = False, releasesOpen = False }, Cmd.map KnowledgeMsg cmd )
+
+        ( Just shown, Nothing ) ->
+            let
+                ( next, cmd ) =
+                    Knowledge.init (knowledgeContext model) shown
+            in
+            ( { model | knowledge = Just next, composing = False, releasesOpen = False }, Cmd.map KnowledgeMsg cmd )
+
+        ( Nothing, _ ) ->
+            ( { model | knowledge = Nothing }, Cmd.none )
+
+
+{-| What the Knowledge pane is told: who reads, the time, where threads
+are (a truth's birth thread by its title; a correction thread, by the
+title the server gives it, `wrong-<id>`, among the threads this page
+knows).
+-}
+knowledgeContext : Model -> Knowledge.Context
+knowledgeContext model =
+    { config = model.config
+    , role = model.role
+    , now = model.now
+    , zone = model.zone
+    , threadTitle = threadTitle model
+    , correction = correctionHref model
+    , focus = workshopFocus
+    }
+
+
+knownThreads : Model -> List Thread
+knownThreads model =
+    (Maybe.map .thread model.current |> Maybe.map List.singleton |> Maybe.withDefault [])
+        ++ model.threads
+        ++ model.refThreads
+
+
+threadTitle : Model -> Int -> Maybe String
+threadTitle model id =
+    knownThreads model
+        |> List.filter (\t -> t.id == id)
+        |> List.head
+        |> Maybe.map .title
+
+
+{-| A correction thread is one the server says corrects a truth (its
+`truth_id`, the thread's own column): never guessed from a title, so no
+thread an agent or a person names can pass for one.
+-}
+isCorrection : Thread -> Bool
+isCorrection t =
+    t.truthId /= Nothing
+
+
+{-| The correction thread of a truth, among the threads this page knows,
+by the server's `truth_id` (a disputed truth's `correction_thread_id` is
+used first, where the wire carries it).
+-}
+correctionHref : Model -> Int -> Maybe String
+correctionHref model truthId =
+    knownThreads model
+        |> List.filter (\t -> t.truthId == Just truthId)
+        |> List.head
+        |> Maybe.map (\t -> pathTo model (Route.Thread t.id))
 
 
 {-| "My agent" (`Route.MyAgent`) is open while the address names it: its
@@ -356,6 +484,17 @@ initPlain config at =
             , refThreads = []
             , refAsked = False
             , who = Nothing
+            , truthsOn = False
+            , knowledge = Nothing
+            , pinnedTruths = []
+            , pinnedAsked = False
+            , stripOpen = False
+            , citesOpen = Set.empty
+            , ask = Nothing
+            , keeping = False
+            , keepError = Nothing
+            , unpinning = Nothing
+            , stripError = Nothing
             }
     in
     ( model
@@ -391,8 +530,11 @@ open at model =
 
         ( opened, cmd ) =
             openPlain at withPanel
+
+        ( withKnowledge, knowledgeCmd ) =
+            knowledgeFor at opened
     in
-    ( opened, Cmd.batch [ cmd, panelCmd ] )
+    ( withKnowledge, Cmd.batch [ cmd, panelCmd, knowledgeCmd ] )
 
 
 openPlain : Route.Route -> Model -> ( Model, Cmd Msg )
@@ -434,6 +576,10 @@ openPlain at model =
                     , typing = []
                     , reacting = Nothing
                     , who = Nothing
+                    , ask = Nothing
+                    , keeping = False
+                    , keepError = Nothing
+                    , citesOpen = Set.empty
                     , pending = List.filter .failed model.pending
 
                     -- a camera's new thread left for another one is thrown
@@ -507,7 +653,12 @@ title model =
             o.thread.title
 
         ( False, Nothing ) ->
-            "Workshop"
+            case ( onKnowledge model, model.knowledge ) of
+                ( True, Just k ) ->
+                    Knowledge.title k
+
+                _ ->
+                    "Workshop"
 
 
 {-| Which tab is up: Releases only while nothing of the Inbox's is open
@@ -525,6 +676,13 @@ token once.
 onAgent : Model -> Bool
 onAgent model =
     model.agentPanel /= Nothing && model.selected == Nothing && not model.composing
+
+
+{-| The Knowledge pane fills the pane while its address is open.
+-}
+onKnowledge : Model -> Bool
+onKnowledge model =
+    model.knowledge /= Nothing && model.selected == Nothing && not model.composing
 
 
 
@@ -602,6 +760,19 @@ type Msg
     | MentionMove Int
     | MentionShut
     | Ignore
+    | KnowledgeMsg Knowledge.Msg
+    | GotPinned (Result Api.Error (List T.Truth))
+    | ToggleStrip
+    | Unpin Int
+    | Unpinned (Result Api.Error T.Truth)
+    | ToggleCites Int
+    | Wrong String Int
+    | AskReason String
+    | AskSend
+    | AskCancel
+    | Disputed (Result Api.Error Int)
+    | Keep
+    | Kept (Result Api.Error T.Truth)
 
 
 {-| Every change, then one rule for the viewer: an open image the thread
@@ -663,45 +834,56 @@ updatePage msg model =
         -- the tab and select it.
         TabKey key ->
             let
-                releases =
-                    onReleases model
+                keys =
+                    List.map Tuple.first (tabList model)
 
-                toReleases =
+                n =
+                    List.length keys
+
+                at =
+                    keys
+                        |> List.indexedMap Tuple.pair
+                        |> List.filter (\( _, k ) -> k == currentTab model)
+                        |> List.head
+                        |> Maybe.map Tuple.first
+                        |> Maybe.withDefault 0
+
+                to =
                     case key of
                         "Home" ->
-                            Just False
+                            Just 0
 
                         "End" ->
-                            Just True
+                            Just (n - 1)
 
                         "ArrowLeft" ->
-                            Just (not releases)
+                            Just (modBy n (at - 1))
 
                         "ArrowRight" ->
-                            Just (not releases)
+                            Just (modBy n (at + 1))
 
                         _ ->
                             Nothing
             in
-            case toReleases of
-                Just True ->
-                    ( model
-                    , workshopFocus "ws-tab-releases"
-                    , if releases then
-                        NoOut
-
-                      else
-                        Go (pathTo model Route.Releases)
-                    )
-
-                Just False ->
+            case to |> Maybe.andThen (\i -> List.drop i (tabList model) |> List.head) of
+                Just ( "inbox", _ ) ->
                     ( leaveComposer model
                     , workshopFocus "ws-tab-inbox"
-                    , if not model.releasesOpen && model.selected == Nothing then
+                    , if not model.releasesOpen && model.selected == Nothing && not (onKnowledge model) then
                         NoOut
 
                       else
                         Go (pathTo model Route.Inbox)
+                    )
+
+                Just ( tabKey, route ) ->
+                    ( model
+                    , workshopFocus ("ws-tab-" ++ tabKey)
+                    , if tabKey == currentTab model then
+                        NoOut
+
+                      else
+                        Go (pathTo model route)
                     )
 
                 Nothing ->
@@ -773,12 +955,15 @@ updatePage msg model =
                     landed =
                         { model
                             | threadLoad = Ready
+
+                            -- A Keep it on its way waited for this read.
+                            , keeping = False
                             , role = page.role
                             , me = page.me
                             , shortcuts = page.shortcuts
                             , people = page.people
                             , reactionKinds = page.reactionKinds
-                            , current = Just { thread = page.thread, messages = page.messages, more = page.more, loadingOlder = False }
+                            , current = Just { thread = page.thread, messages = page.messages, more = page.more, loadingOlder = False, correction = page.correction }
                             , threads =
                                 List.map
                                     (\t ->
@@ -1369,6 +1554,156 @@ updatePage msg model =
         Ignore ->
             ( model, Cmd.none, NoOut )
 
+        KnowledgeMsg m ->
+            case model.knowledge of
+                Just k ->
+                    let
+                        ( next, cmd, go ) =
+                            Knowledge.update (knowledgeContext model) m k
+                    in
+                    ( { model | knowledge = Just next }
+                    , Cmd.map KnowledgeMsg cmd
+                    , case go of
+                        Just path ->
+                            Go path
+
+                        Nothing ->
+                            NoOut
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        GotPinned (Ok truths) ->
+            ( { model | pinnedTruths = truths, stripError = Nothing }, Cmd.none, NoOut )
+
+        GotPinned (Err e) ->
+            ( { model | stripError = Just (Api.errorMessage e) }, Cmd.none, NoOut )
+
+        ToggleStrip ->
+            ( { model | stripOpen = not model.stripOpen }, Cmd.none, NoOut )
+
+        Unpin truthId ->
+            if model.unpinning /= Nothing then
+                ( model, Cmd.none, NoOut )
+
+            else
+                ( { model | unpinning = Just truthId }, T.act model.config truthId "unpin" Unpinned, NoOut )
+
+        Unpinned result ->
+            ( { model
+                | unpinning = Nothing
+                , stripError =
+                    case result of
+                        Ok _ ->
+                            Nothing
+
+                        Err e ->
+                            Just (Api.errorMessage e)
+                , pinnedTruths =
+                    case result of
+                        Ok t ->
+                            List.filter (\p -> p.id /= t.id) model.pinnedTruths
+
+                        Err _ ->
+                            model.pinnedTruths
+              }
+            , Cmd.none
+            , NoOut
+            )
+
+        ToggleCites messageId ->
+            ( { model
+                | citesOpen =
+                    if Set.member messageId model.citesOpen then
+                        Set.remove messageId model.citesOpen
+
+                    else
+                        Set.insert messageId model.citesOpen
+              }
+            , Cmd.none
+            , NoOut
+            )
+
+        Wrong at truthId ->
+            case model.ask of
+                Just a ->
+                    if a.at == at && a.truthId == truthId then
+                        ( { model | ask = Nothing }, workshopFocus (T.wrongId at truthId), NoOut )
+
+                    else
+                        asked at truthId model
+
+                Nothing ->
+                    asked at truthId model
+
+        AskReason words ->
+            ( { model | ask = Maybe.map (\a -> { a | reason = words }) model.ask }, Cmd.none, NoOut )
+
+        AskCancel ->
+            -- Cancel or Escape: the focus back on the "Wrong?" that opened it.
+            ( { model | ask = Nothing }
+            , case model.ask of
+                Just a ->
+                    workshopFocus (T.wrongId a.at a.truthId)
+
+                Nothing ->
+                    Cmd.none
+            , NoOut
+            )
+
+        AskSend ->
+            case model.ask of
+                Just a ->
+                    if a.busy then
+                        ( model, Cmd.none, NoOut )
+
+                    else
+                        ( { model | ask = Just { a | busy = True, error = Nothing } }, T.dispute model.config a.truthId a.reason Disputed, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        Disputed (Ok threadId) ->
+            -- The correction thread: the reader says why there (the
+            -- composer takes the focus).
+            ( { model | ask = Nothing }, workshopFocus "ws-input", Go (pathTo model (Route.Thread threadId)) )
+
+        Disputed (Err e) ->
+            -- The server's refusal as its own sentence (ten a day; seven
+            -- days after an owner kept it against the reader; changed).
+            ( { model | ask = Maybe.map (\a -> { a | busy = False, error = Just (Api.errorMessage e) }) model.ask }, Cmd.none, NoOut )
+
+        Keep ->
+            case model.current |> Maybe.andThen .correction of
+                Just c ->
+                    if model.keeping then
+                        ( model, Cmd.none, NoOut )
+
+                    else
+                        ( { model | keeping = True, keepError = Nothing }, T.act model.config c.truth.id "keep" Kept, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        Kept (Ok _) ->
+            -- The thread again: its dispute resolved, its line. Keep it
+            -- stays busy until that read lands (`GotThread`).
+            ( model, refetch model, NoOut )
+
+        Kept (Err e) ->
+            ( { model | keeping = False, keepError = Just (Api.errorMessage e) }, Cmd.none, NoOut )
+
+
+{-| "Wrong?" opened where it was tapped, its reason's box focused.
+-}
+asked : String -> Int -> Model -> ( Model, Cmd Msg, Out )
+asked at truthId model =
+    ( { model | ask = Just { at = at, truthId = truthId, reason = "", busy = False, error = Nothing } }
+    , workshopFocus ("ws-ask-input-" ++ at ++ "-" ++ String.fromInt truthId)
+    , NoOut
+    )
+
 
 {-| The list's first page (or the page after a cursor) of the threads it
 shows: the open ones, or (Show archived) the open and the archived
@@ -1497,6 +1832,17 @@ landList : W.Listing -> Model -> ( Model, Cmd Msg, Out )
 landList listing model =
     ( { model
         | listLoad = Ready
+        , truthsOn = listing.truthsOn
+        , pinnedAsked = model.pinnedAsked || listing.truthsOn
+
+        -- Truths off (or a server before them): no Knowledge pane, even at
+        -- its address; the pane shows what the Inbox does.
+        , knowledge =
+            if listing.truthsOn then
+                model.knowledge
+
+            else
+                Nothing
         , role = listing.role
         , me = listing.me
         , shortcuts = listing.shortcuts
@@ -1524,7 +1870,12 @@ landList listing model =
             else
                 listing.more
       }
-    , Cmd.none
+    , if listing.truthsOn && not model.pinnedAsked then
+        -- The "always read" set, once (the lobby says when it changes).
+        T.fetchPinned model.config GotPinned
+
+      else
+        Cmd.none
     , NoOut
     )
 
@@ -1684,6 +2035,15 @@ upsertThread thread threads =
             , messages = Maybe.map .messages old |> Maybe.withDefault thread.messages
             , releases = Maybe.map .releases old |> Maybe.withDefault thread.releases
             , participants = Maybe.map .participants old |> Maybe.withDefault thread.participants
+
+            -- Which truth it corrects, as the list's or a read's answer said.
+            , truthId =
+                case thread.truthId of
+                    Just t ->
+                        Just t
+
+                    Nothing ->
+                        Maybe.andThen .truthId old
             , preview =
                 case thread.preview of
                     Just p ->
@@ -1996,6 +2356,14 @@ incoming value model =
                     Err _ ->
                         ( model, Cmd.none, NoOut )
 
+            else if D.decodeValue (D.field "kind" D.string) payload == Ok "truth" then
+                case D.decodeValue (D.map3 (\i st p -> { id = i, state = st, pinned = p }) (D.field "id" D.int) (D.field "state" D.string) (D.oneOf [ D.field "pinned" D.bool, D.succeed False ])) payload of
+                    Ok change ->
+                        truthChanged change model
+
+                    Err _ ->
+                        ( model, Cmd.none, NoOut )
+
             else
                 activityLine payload model
 
@@ -2067,6 +2435,70 @@ incoming value model =
 
         _ ->
             ( model, Cmd.none, NoOut )
+
+
+{-| A truth was born or changed (the lobby's `truth` line, `{id, state,
+pinned}`): its lines and the citations of it in the open thread show its
+state at once; a correction thread about it is read again (its dispute
+resolved); the "always read" set and the Knowledge pane ask again.
+-}
+truthChanged : { id : Int, state : String, pinned : Bool } -> Model -> ( Model, Cmd Msg, Out )
+truthChanged change model =
+    let
+        onTruth t =
+            if t.id == change.id then
+                { t | state = change.state, pinned = change.pinned }
+
+            else
+                t
+
+        onCite c =
+            if c.id == change.id then
+                { c | state = change.state }
+
+            else
+                c
+
+        onMessage m =
+            { m | truth = Maybe.map onTruth m.truth, cites = List.map onCite m.cites }
+
+        correcting =
+            model.current
+                |> Maybe.andThen .correction
+                |> Maybe.map (\c -> c.truth.id == change.id)
+                |> Maybe.withDefault False
+
+        wasPinned =
+            List.any (\t -> t.id == change.id) model.pinnedTruths
+
+        ( knowledge, knowledgeCmd ) =
+            case model.knowledge of
+                Just k ->
+                    Knowledge.refresh (knowledgeContext model) change.id k |> Tuple.mapFirst Just
+
+                Nothing ->
+                    ( Nothing, Cmd.none )
+    in
+    ( { model
+        | current = Maybe.map (\o -> { o | messages = List.map onMessage o.messages }) model.current
+        , pinnedTruths = List.map onTruth model.pinnedTruths
+        , knowledge = knowledge
+      }
+    , Cmd.batch
+        [ if correcting then
+            refetch model
+
+          else
+            Cmd.none
+        , if model.truthsOn && (change.pinned || wasPinned) then
+            T.fetchPinned model.config GotPinned
+
+          else
+            Cmd.none
+        , Cmd.map KnowledgeMsg knowledgeCmd
+        ]
+    , NoOut
+    )
 
 
 {-| A message's reactions now: in place on it. A reader at the bottom
@@ -2448,6 +2880,7 @@ type Row
     | Quiet Message
     | CardRow Message
     | Handover Message
+    | TruthLine Message T.Truth
 
 
 rows : Time.Zone -> Int -> String -> List Message -> List Row
@@ -2498,10 +2931,18 @@ step zone now me m ( acc, lastDay, lastAuthor ) =
         "move" ->
             ( Quiet m :: withDay, Just day, Nothing )
 
-        -- A truth saved, replaced or retired, and a dispute of one: plain
-        -- quiet lines by their words (docs/workshop.md, "Truths").
+        -- A truth saved, replaced or retired: its line with a small mark
+        -- (several in a row stack tightly); a server that did not say
+        -- which truth (an older one, or truths off) leaves the words, as a
+        -- quiet line. A dispute of one is a quiet line by its words
+        -- (docs/workshop.md, "Truths").
         "truth" ->
-            ( Quiet m :: withDay, Just day, Nothing )
+            case m.truth of
+                Just t ->
+                    ( TruthLine m t :: withDay, Just day, Nothing )
+
+                Nothing ->
+                    ( Quiet m :: withDay, Just day, Nothing )
 
         "dispute" ->
             ( Quiet m :: withDay, Just day, Nothing )
@@ -2660,7 +3101,7 @@ view model =
         [ class "ws"
         , classList
             [ ( "is-open", model.selected /= Nothing || model.composing )
-            , ( "is-releases", onReleases model || onAgent model )
+            , ( "is-releases", onReleases model || onAgent model || onKnowledge model )
             , ( "is-agent", onAgent model )
             ]
         , id "workshop"
@@ -2769,6 +3210,9 @@ tabsView model =
         releases =
             onReleases model
 
+        knowledge =
+            onKnowledge model
+
         version =
             model.releases |> Maybe.andThen (.live >> .version)
 
@@ -2810,11 +3254,15 @@ tabsView model =
                  ]
                     ++ (if selected then
                             [ A.attribute "aria-controls"
-                                (if key == "inbox" then
-                                    "ws-inbox"
+                                (case key of
+                                    "inbox" ->
+                                        "ws-inbox"
 
-                                 else
-                                    "ws-releases"
+                                    "knowledge" ->
+                                        "ws-knowledge"
+
+                                    _ ->
+                                        "ws-releases"
                                 )
                             ]
 
@@ -2831,8 +3279,8 @@ tabsView model =
                 (Html.span [ class "ws-tab-label" ] [ Html.text label ] :: extra)
     in
     Html.div [ class "ws-tabs", A.attribute "role" "tablist", A.attribute "aria-label" "Workshop" ]
-        [ tab "inbox" (pathTo model Route.Inbox) (not releases) "Inbox" []
-        , tab "releases"
+        ([ tab "inbox" (pathTo model Route.Inbox) (not releases && not knowledge) "Inbox" []
+         , tab "releases"
             (pathTo model Route.Releases)
             releases
             "Releases"
@@ -2843,7 +3291,40 @@ tabsView model =
                 Nothing ->
                     []
             )
-        ]
+         ]
+            -- The knowledge base's tab, only while the server has it on.
+            ++ (if model.truthsOn then
+                    [ tab "knowledge" (pathTo model Route.Knowledge) knowledge "Knowledge" [] ]
+
+                else
+                    []
+               )
+        )
+
+
+{-| The tabs there are, in order: their keys and addresses.
+-}
+tabList : Model -> List ( String, Route.Route )
+tabList model =
+    [ ( "inbox", Route.Inbox ), ( "releases", Route.Releases ) ]
+        ++ (if model.truthsOn then
+                [ ( "knowledge", Route.Knowledge ) ]
+
+            else
+                []
+           )
+
+
+currentTab : Model -> String
+currentTab model =
+    if onReleases model then
+        "releases"
+
+    else if onKnowledge model then
+        "knowledge"
+
+    else
+        "inbox"
 
 
 {-| "Show archived": the Inbox's one switch. Off (every visit starts
@@ -2894,7 +3375,7 @@ listView model =
                     [ Icon.icon "plus" Icon.S20 ]
                 ]
             ]
-        , if onReleases model || onAgent model then
+        , if onReleases model || onAgent model || onKnowledge model then
             -- The releases (or "My agent") fill the pane; this column keeps
             -- only its tabs.
             Html.div [ class "ws-list-rest" ] []
@@ -2983,6 +3464,13 @@ threadItem model thread =
                 -- Archived says so in words, not by its dimness alone.
                 , if thread.archived then
                     Html.span [ class "ws-archived-tag" ] [ Html.text "Archived" ]
+
+                  else
+                    Html.text ""
+
+                -- A correction thread (a truth disputed) says so in words.
+                , if model.truthsOn && isCorrection thread then
+                    Html.span [ class "ws-archived-tag is-correction" ] [ Icon.icon "exclamation-triangle" Icon.S12, Html.text "Correction" ]
 
                   else
                     Html.text ""
@@ -3427,11 +3915,14 @@ paneView model =
         ]
         (case ( onReleases model, model.selected, model.composing ) of
             ( False, Nothing, False ) ->
-                case model.agentPanel of
-                    Just panel ->
+                case ( model.agentPanel, model.knowledge ) of
+                    ( Just panel, _ ) ->
                         AgentPanel.view { now = model.now } panel |> List.map (Html.map AgentPanelMsg)
 
-                    Nothing ->
+                    ( Nothing, Just k ) ->
+                        Knowledge.view (knowledgeContext model) k |> List.map (Html.map KnowledgeMsg)
+
+                    ( Nothing, Nothing ) ->
                         [ Html.div [ class "ws-pane-empty" ]
                             [ Html.p [] [ Html.text "Pick a thread, or start one." ] ]
                         ]
@@ -3476,6 +3967,11 @@ headView model =
 
         status =
             thread |> Maybe.andThen (\t -> liveStatus model t.status)
+
+        -- A correction thread keeps its name for good: no pencil, and the
+        -- title is no button.
+        correcting =
+            (model.current |> Maybe.andThen .correction) /= Nothing
     in
     Html.header [ class "ws-head" ]
         [ Html.button [ A.type_ "button", class "ws-icon-btn ws-back", id "ws-back", A.attribute "aria-label" "Threads", E.onClick Back ]
@@ -3492,7 +3988,15 @@ headView model =
                     -- editing (Enter or leaving the box saves, Escape
                     -- cancels).
                     Html.div [ class "ws-head-name" ]
-                        [ Html.button [ A.type_ "button", class "ws-head-title", id "ws-title", E.onClick StartRename, A.attribute "data-tip" "Rename" ]
+                        [ Html.button
+                            ([ A.type_ "button", class "ws-head-title", id "ws-title" ]
+                                ++ (if correcting then
+                                        [ A.attribute "aria-disabled" "true", class "is-fixed" ]
+
+                                    else
+                                        [ E.onClick StartRename, A.attribute "data-tip" "Rename" ]
+                                   )
+                            )
                             [ Html.text
                                 (Maybe.map .title thread
                                     |> Maybe.withDefault
@@ -3506,6 +4010,9 @@ headView model =
                             ]
                         , if thread == Nothing then
                             Html.text ""
+
+                          else if correcting then
+                            Html.span [ class "ws-head-edit is-blank", A.attribute "aria-hidden" "true" ] []
 
                           else
                             Html.button [ A.type_ "button", class "ws-head-edit", id "ws-rename-open", A.attribute "data-tip" "Rename", A.attribute "aria-label" "Rename", E.onClick StartRename ]
@@ -3547,8 +4054,13 @@ headView model =
                 listener =
                     thread |> Maybe.andThen .agent
 
+                -- A correction thread is never moved (the server refuses it).
                 move =
-                    thread |> Maybe.andThen (moveFor model)
+                    if correcting then
+                        Nothing
+
+                    else
+                        thread |> Maybe.andThen (moveFor model)
 
                 -- Who listens: a builder (online or not), or, where the
                 -- reader may move the thread to its starter's agent, the
@@ -3676,7 +4188,42 @@ logView model =
             rows model.zone model.now model.me messages
     in
     Html.div [ class "ws-log", id "ws-log", A.attribute "role" "log", A.attribute "aria-live" "polite" ]
-        [ if more then
+        [ case ( model.current |> Maybe.andThen .correction, model.truthsOn ) of
+            ( Just c, True ) ->
+                Html.div [ class "ws-rows" ]
+                    [ T.correctionView
+                        { href = \id -> pathTo model (Route.Truth id)
+                        , threadHref = \id -> pathTo model (Route.Thread id)
+                        , threadTitle = threadTitle model
+                        , now = model.now
+                        , me = model.me
+                        , role = model.role
+                        , busy = model.keeping
+                        , error = model.keepError
+                        , onKeep = Keep
+                        }
+                        c
+                    ]
+
+            _ ->
+                Html.text ""
+        , if model.composing && model.selected == Nothing && model.truthsOn then
+            Html.div [ class "ws-rows" ]
+                [ T.stripView
+                    { href = \id -> pathTo model (Route.Truth id)
+                    , open = model.stripOpen
+                    , onToggle = ToggleStrip
+                    , owner = model.role == "owner"
+                    , onUnpin = Unpin
+                    , busy = model.unpinning
+                    , error = model.stripError
+                    }
+                    model.pinnedTruths
+                ]
+
+          else
+            Html.text ""
+        , if more then
             Html.button [ A.type_ "button", class "ws-older", E.onClick LoadOlder ] [ Html.text "Earlier" ]
 
           else
@@ -3723,6 +4270,17 @@ rowKey i row =
         Handover m ->
             "h-" ++ String.fromInt m.id
 
+        TruthLine m _ ->
+            "t-" ++ String.fromInt m.id
+
+
+{-| Every message row says which message it is (`data-msg-id`), so a
+link to one message can find its row.
+-}
+msgId : Message -> Html.Attribute msg
+msgId m =
+    A.attribute "data-msg-id" (String.fromInt m.id)
+
 
 rowView : Model -> Row -> Html Msg
 rowView model row =
@@ -3731,13 +4289,16 @@ rowView model row =
             Html.div [ class "ws-day" ] [ Html.span [] [ Html.text label ] ]
 
         Quiet m ->
-            Html.p [ class "ws-quiet", classList [ ( "is-new", Set.member m.id model.arrived ) ] ] (Text.view m.body)
+            Html.p [ class "ws-quiet", msgId m, classList [ ( "is-new", Set.member m.id model.arrived ) ] ] (Text.view m.body)
 
         CardRow m ->
             cardView model m
 
         Handover m ->
             handoverView model m
+
+        TruthLine m t ->
+            T.lineView (lineConfig model) { messageId = m.id } t
 
         Group g ->
             Html.div
@@ -3777,8 +4338,53 @@ rowView model row =
                             ++ [ Html.span [ class "ws-time" ] [ Html.text (clock model.zone g.at) ] ]
                     )
                 , Html.div [ class "ws-group-body" ]
-                    (List.map (messageView model) g.messages)
+                    (List.concatMap (\m -> [ messageView model m, citedFor model m ]) g.messages)
                 ]
+
+
+{-| How the thread's truth pieces read and act: where a truth's page and
+its correction thread are, the time, whether the reader may dispute (a
+role-holder may), the "Wrong?" being asked.
+-}
+lineConfig : Model -> T.LineConfig Msg
+lineConfig model =
+    { href = \id -> pathTo model (Route.Truth id)
+    , thread = \id -> pathTo model (Route.Thread id)
+    , correction = correctionHref model
+    , now = model.now
+    , mayDispute = model.role == "owner" || model.role == "member"
+    , ask = model.ask
+    , onWrong = Wrong
+    , askConfig = { onReason = AskReason, onSend = AskSend, onCancel = AskCancel }
+    }
+
+
+{-| The truths an agent's message used, under it.
+-}
+citedFor : Model -> Message -> Html Msg
+citedFor model m =
+    if m.cites == [] then
+        Html.text ""
+
+    else
+        let
+            line =
+                lineConfig model
+        in
+        T.citedView
+            { href = line.href
+            , thread = line.thread
+            , correction = line.correction
+            , now = line.now
+            , mayDispute = line.mayDispute
+            , ask = model.ask
+            , onWrong = Wrong
+            , askConfig = line.askConfig
+            , open = Set.member m.id model.citesOpen
+            , onToggle = ToggleCites m.id
+            }
+            { messageId = m.id }
+            m.cites
 
 
 avatar : List W.Named -> Author -> Html msg
@@ -3848,7 +4454,7 @@ on a touch screen; its room is kept either way, so nothing moves).
 -}
 messageView : Model -> Message -> Html Msg
 messageView model m =
-    Html.div [ class "ws-msg-row", classList [ ( "is-picked", model.reacting == Just m.id ) ] ]
+    Html.div [ class "ws-msg-row", msgId m, classList [ ( "is-picked", model.reacting == Just m.id ) ] ]
         [ Html.div
             [ class "ws-msg"
             , classList [ ( "is-new", Set.member m.id model.arrived ), ( "is-aside", m.aside ) ]
@@ -4081,6 +4687,7 @@ handoverView model m =
     in
     Html.div
         [ class "ws-handover"
+        , msgId m
         , classList [ ( "is-new", Set.member m.id model.arrived ) ]
         , id ("ws-handover-" ++ String.fromInt m.id)
         ]
@@ -4129,6 +4736,7 @@ cardView model m =
             in
             Html.article
                 [ class "ws-card"
+                , msgId m
                 , classList [ ( "is-new", Set.member m.id model.arrived ), ( "is-" ++ card.state, True ), ( "is-picked", model.reacting == Just m.id ) ]
                 , id ("ws-card-" ++ String.fromInt m.id)
                 ]
@@ -4384,7 +4992,18 @@ footView model =
                 [ Html.textarea
                     [ id "ws-input"
                     , class "ws-input"
-                    , A.placeholder "Message"
+                    , A.placeholder
+                        (case model.current |> Maybe.andThen .correction of
+                            Just c ->
+                                if c.truth.state == "disputed" then
+                                    "Say why, in your own words"
+
+                                else
+                                    "Message"
+
+                            Nothing ->
+                                "Message"
+                        )
                     , A.value model.draft
                     , A.rows (clamp 1 6 (List.length (String.lines model.draft)))
                     , A.attribute "enterkeyhint" "send"

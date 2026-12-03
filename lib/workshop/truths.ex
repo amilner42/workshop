@@ -495,6 +495,35 @@ defmodule Workshop.Truths do
   def person_may?(_act, _role, _user_id, _disputer), do: false
 
   @doc """
+  What a person (`user_id`, `role`) may do with a truth now, as the
+  people's doors decide it (`person_may?/4`, `may_leave?/2`, the
+  own-builder rule of a confirmation, the open dispute's opener): `%{confirm,
+  dispute, dismiss, keep, withdraw, pin, unpin, retire}`. The client
+  draws only what this says; the doors still decide (a dispute's day's
+  budget and the seven days after a keep are theirs alone).
+  """
+  def people_may(t, user_id, role) do
+    disputer = Map.get(t, :disputer)
+    own_builder? = role == "member" and is_binary(user_id) and t.agent_user_id == user_id
+    open? = t.state == "disputed" and Map.get(t, :correction_thread_id) != nil
+    mine? = is_binary(disputer) and disputer == user_id
+
+    %{
+      confirm:
+        person_may?(:confirm, role, user_id, disputer) and may_leave?(:confirm, t.state) and
+          not own_builder?,
+      dispute: person_may?(:dispute, role, user_id, disputer) and may_leave?(:dispute, t.state),
+      dismiss: person_may?(:dismiss, role, user_id, disputer) and t.flags != [],
+      keep: open? and role == "owner" and not mine?,
+      withdraw: open? and mine? and person_may?(:keep, role, user_id, disputer),
+      pin:
+        person_may?(:pin, role, user_id, disputer) and may_leave?(:pin, t.state) and not t.pinned,
+      unpin: person_may?(:unpin, role, user_id, disputer) and t.pinned,
+      retire: person_may?(:retire, role, user_id, disputer) and may_leave?(:retire, t.state)
+    }
+  end
+
+  @doc """
   Whether an agent may change a truth (tag it, link from it, replace or
   retire it): the deployer any; a builder only one it wrote itself
   (`agent_id` its own) and never a pinned one.

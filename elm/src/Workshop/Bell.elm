@@ -91,6 +91,10 @@ type alias Item =
     , card : Bool
     , note : Bool
     , excerpt : String
+
+    -- A truth's entry (`kind` "truth"): what happened, `disputed`,
+    -- `flagged`, `resolved` or `pin_dropped`; Nothing for any other
+    , event : Maybe String
     }
 
 
@@ -403,9 +407,10 @@ itemDecoder =
         (D.oneOf [ D.field "card" D.bool, D.succeed False ])
         |> D.andThen
             (\item ->
-                D.map2 item
+                D.map3 item
                     (D.oneOf [ D.field "note" D.bool, D.succeed False ])
                     (D.oneOf [ D.field "excerpt" D.string, D.succeed "" ])
+                    (D.oneOf [ D.field "event" (D.nullable D.string), D.succeed Nothing ])
             )
 
 
@@ -560,6 +565,34 @@ groups entries =
     ( fresh, read ++ List.drop entries.first entries.items )
 
 
+{-| An entry's disc: speech bubbles for a note someone left the reader, a
+rocket for a card waiting, a truth's event (a warning for one disputed or
+flagged, a check for one corrected, a pin for a pinned one replaced), else
+the agent's sparkles.
+-}
+avatarIcon : Item -> String
+avatarIcon item =
+    if item.note then
+        "chat-bubble-left-right"
+
+    else if item.card then
+        "rocket-launch"
+
+    else if item.kind == "truth" then
+        case item.event of
+            Just "resolved" ->
+                "check"
+
+            Just "pin_dropped" ->
+                "pin"
+
+            _ ->
+                "exclamation-triangle"
+
+    else
+        "sparkles"
+
+
 {-| One entry: the agent's disc (a rocket for a card waiting; speech
 bubbles for a note someone left the reader), the line,
 then when and the thread's title; while unread the row is tinted, its line
@@ -569,24 +602,13 @@ itemView : Int -> Item -> Html Msg
 itemView now item =
     Html.a
         [ class "ws-bell-item"
-        , classList [ ( "is-unread", item.unread ), ( "is-card", item.card ), ( "is-note", item.note ) ]
+        , classList [ ( "is-unread", item.unread ), ( "is-card", item.card ), ( "is-note", item.note ), ( "is-truth", item.kind == "truth" ) ]
         , href item.path
         , attribute "data-kind" item.kind
         , attribute "data-subject" item.subject
         ]
         [ Html.span [ class "ws-bell-av", attribute "aria-hidden" "true" ]
-            [ Icon.icon
-                (if item.note then
-                    "chat-bubble-left-right"
-
-                 else if item.card then
-                    "rocket-launch"
-
-                 else
-                    "sparkles"
-                )
-                Icon.S16
-            ]
+            [ Icon.icon (avatarIcon item) Icon.S16 ]
         , Html.span [ class "ws-bell-words" ]
             [ Html.span [ class "ws-bell-line" ] [ Html.text item.line ]
 

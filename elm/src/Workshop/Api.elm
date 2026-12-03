@@ -27,6 +27,7 @@ module Workshop.Api exposing
     , fetchAll
     , fetchThread
     , fetchThreads
+    , listingDecoder
     , markRead
     , messageDecoder
     , moveThread
@@ -61,6 +62,7 @@ import Json.Decode as D exposing (Decoder)
 import Json.Encode as E
 import Workshop.Config exposing (Config)
 import Workshop.Http as Api
+import Workshop.Truth as Truth
 
 
 {-| An agent's status line. `agent`: the builder that set it (`Nothing`:
@@ -97,6 +99,10 @@ type alias Thread =
     -- The reader pinned it for themselves (people's list, and a thread's
     -- answer); nobody else's
     , pinned : Bool
+
+    -- The truth it corrects, as the server names it (`truth_id`: a
+    -- correction thread's own column); Nothing for any other thread
+    , truthId : Maybe Int
     }
 
 
@@ -190,6 +196,12 @@ type alias Message =
     , reactions : List Reaction
     , refs : List ThreadRef
     , handoverRef : Maybe String
+
+    -- A `truth` or `dispute` line's truth as it is now, and the truths an
+    -- agent cited on it (docs/workshop.md, "The wire: people"); nothing
+    -- from a server before truths or with them off
+    , truth : Maybe Truth.Truth
+    , cites : List Truth.Cite
     }
 
 
@@ -255,6 +267,10 @@ type alias Listing =
     , threads : List Thread
     , more : Maybe String
     , people : List Named
+
+    -- The knowledge base is on (`truths: "on"`); off, or a server before
+    -- it: no Knowledge tab and no truth pieces
+    , truthsOn : Bool
     }
 
 
@@ -267,6 +283,10 @@ type alias ThreadPage =
     , more : Bool
     , people : List Named
     , reactionKinds : List ReactionKind
+
+    -- A correction thread's truth, its dispute and pointers (null for
+    -- any other thread, and while truths are off)
+    , correction : Maybe Truth.Correction
     }
 
 
@@ -304,7 +324,12 @@ threadDecoder =
                                 (D.oneOf [ D.field "messages" D.int, D.succeed 0 ])
                                 (D.oneOf [ D.field "releases" D.int, D.succeed 0 ])
                                 (D.oneOf [ D.field "participants" (D.list personDecoder), D.succeed [] ])
-                                |> D.andThen (\withFacts -> D.map withFacts (D.oneOf [ D.field "pinned" D.bool, D.succeed False ]))
+                                |> D.andThen
+                                    (\withFacts ->
+                                        D.map2 withFacts
+                                            (D.oneOf [ D.field "pinned" D.bool, D.succeed False ])
+                                            (D.oneOf [ D.field "truth_id" (D.nullable D.int), D.succeed Nothing ])
+                                    )
                         )
             )
 
@@ -389,10 +414,29 @@ messageDecoder =
                     (D.oneOf [ D.field "reactions" (D.list reactionDecoder), D.succeed [] ])
                     |> D.andThen
                         (\withReactions ->
-                            D.map2 withReactions
+                            D.map4 withReactions
                                 (D.oneOf [ D.field "refs" (D.list threadRefDecoder), D.succeed [] ])
                                 (D.oneOf [ D.field "handover_ref" (D.nullable D.string), D.succeed Nothing ])
+                                (D.oneOf [ D.field "truth" Truth.maybeTruthDecoder, D.succeed Nothing ])
+                                (D.oneOf [ D.field "cites" Truth.citesDecoder, D.succeed [] ])
                         )
+            )
+
+
+{-| A field a newer server adds: its default only when it is absent (a
+present field of the wrong shape still fails).
+-}
+optionalField : String -> Decoder a -> a -> Decoder a
+optionalField name decoder default =
+    D.maybe (D.field name D.value)
+        |> D.andThen
+            (\present ->
+                case present of
+                    Just _ ->
+                        D.field name decoder
+
+                    Nothing ->
+                        D.succeed default
             )
 
 
@@ -476,17 +520,22 @@ fetchAll config before toMsg =
 
 fetchList : Config -> String -> (Result Api.Error Listing -> msg) -> Cmd msg
 fetchList config query toMsg =
-    Api.get config
-        (config.apiBase ++ query)
-        (D.map6 Listing
-            (D.field "role" D.string)
-            (D.field "me" D.string)
-            shortcutsDecoder
-            (D.field "threads" (D.list threadDecoder))
-            (D.oneOf [ D.field "more" (D.nullable D.string), D.succeed Nothing ])
-            peopleDecoder
-        )
-        toMsg
+    Api.get config (config.apiBase ++ query) listingDecoder toMsg
+
+
+{-| A page of the list. `truths` (`"on"` or `"off"`; absent from a server
+before the knowledge base) says whether the Knowledge tab is drawn.
+-}
+listingDecoder : Decoder Listing
+listingDecoder =
+    D.map6 Listing
+        (D.field "role" D.string)
+        (D.field "me" D.string)
+        shortcutsDecoder
+        (D.field "threads" (D.list threadDecoder))
+        (D.oneOf [ D.field "more" (D.nullable D.string), D.succeed Nothing ])
+        peopleDecoder
+        |> D.andThen (\l -> D.map l (optionalField "truths" (D.map ((==) "on") D.string) False))
 
 
 {-| A thread's newest page, or the page before message `before`.
@@ -518,9 +567,10 @@ fetchThread config id before toMsg =
             (D.oneOf [ D.field "more" D.bool, D.succeed False ])
             |> D.andThen
                 (\page ->
-                    D.map2 page
+                    D.map3 page
                         peopleDecoder
                         (D.oneOf [ D.field "reactions" (D.list reactionKindDecoder), D.succeed [] ])
+                        (D.oneOf [ D.field "correction" Truth.maybeCorrectionDecoder, D.succeed Nothing ])
                 )
         )
         toMsg

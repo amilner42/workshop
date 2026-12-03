@@ -35,7 +35,7 @@ bo =
 
 thread : Int -> List W.Named -> Int -> Int -> W.Thread
 thread n people messages releases =
-    { id = n, title = "T" ++ String.fromInt n, lastMessageMs = 1000 * n, lastMessageId = n, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = messages, releases = releases, participants = people, pinned = False }
+    { id = n, title = "T" ++ String.fromInt n, lastMessageMs = 1000 * n, lastMessageId = n, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = messages, releases = releases, participants = people, pinned = False, truthId = Nothing }
 
 
 listed : List W.Thread -> Page.Model
@@ -44,7 +44,7 @@ listed threads =
         ( model, _ ) =
             Page.init Config.defaults Route.Inbox
     in
-    step (GotListing (Ok { role = "owner", me = "a1b2", shortcuts = [], threads = threads, more = Nothing, people = [ ann, bo ] })) model
+    step (GotListing (Ok { role = "owner", me = "a1b2", shortcuts = [], threads = threads, more = Nothing, people = [ ann, bo ], truthsOn = False })) model
 
 
 step : Msg -> Page.Model -> Page.Model
@@ -179,8 +179,8 @@ suite =
                 let
                     open =
                         Tuple.first (Page.init Config.defaults (Route.Thread 1))
-                            |> step (GotListing (Ok { role = "owner", me = "a1b2", shortcuts = [], threads = [ thread 1 [ bo ] 1 0 ], more = Nothing, people = [ ann, bo ] }))
-                            |> step (GotThread (Ok { role = "owner", me = "a1b2", thread = thread 1 [ bo ] 1 0, shortcuts = [], messages = [], more = False, people = [ ann, bo ], reactionKinds = [] }))
+                            |> step (GotListing (Ok { role = "owner", me = "a1b2", shortcuts = [], threads = [ thread 1 [ bo ] 1 0 ], more = Nothing, people = [ ann, bo ], truthsOn = False }))
+                            |> step (GotThread (Ok { role = "owner", me = "a1b2", thread = thread 1 [ bo ] 1 0, shortcuts = [], messages = [], more = False, people = [ ann, bo ], reactionKinds = [], correction = Nothing }))
                             |> step (DraftChanged "@b")
 
                     hueOf q =

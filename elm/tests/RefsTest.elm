@@ -29,17 +29,17 @@ ann =
 
 message : Int -> String -> List W.ThreadRef -> Message
 message n body refs =
-    { id = n, threadId = 7, kind = "text", author = ann, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = refs, handoverRef = Nothing }
+    { id = n, threadId = 7, kind = "text", author = ann, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = refs, handoverRef = Nothing, truth = Nothing, cites = [] }
 
 
 thread : Int -> String -> Int -> Bool -> W.Thread
 thread n title at archived =
-    { id = n, title = title, lastMessageMs = at, lastMessageId = n, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = archived, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False }
+    { id = n, title = title, lastMessageMs = at, lastMessageId = n, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = archived, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False, truthId = Nothing }
 
 
 listing : List W.Thread -> W.Listing
 listing threads =
-    { role = "owner", me = "ann", shortcuts = [], threads = threads, more = Nothing, people = [ { id = "ann", name = "Ann" }, { id = "bo", name = "Bo" } ] }
+    { role = "owner", me = "ann", shortcuts = [], threads = threads, more = Nothing, people = [ { id = "ann", name = "Ann" }, { id = "bo", name = "Bo" } ], truthsOn = False }
 
 
 {-| Thread 7 open for Ann, the list holding the open threads, and the
@@ -55,7 +55,7 @@ opened messages =
             [ thread 7 "here" 9000 False, thread 12 "upload-retry-button" 8000 False, thread 15 "dark-mode-contrast" 7000 False ]
     in
     model
-        |> step (GotThread (Ok { role = "owner", me = "ann", thread = thread 7 "here" 9000 False, shortcuts = [], messages = messages, more = False, people = [ { id = "ann", name = "Ann" }, { id = "bo", name = "Bo" } ], reactionKinds = [] }))
+        |> step (GotThread (Ok { role = "owner", me = "ann", thread = thread 7 "here" 9000 False, shortcuts = [], messages = messages, more = False, people = [ { id = "ann", name = "Ann" }, { id = "bo", name = "Bo" } ], reactionKinds = [], correction = Nothing }))
         |> step (GotListing (Ok (listing open)))
         |> step (DraftChanged "#")
         |> step (GotRefThreads (Ok (listing (open ++ [ thread 21 "old-upload-test" 9500 True, thread 3 "Upload sound" 100 False ]))))

@@ -54,7 +54,8 @@ defmodule Workshop.Truths.Store do
   coalesce((SELECT array_agg(g.tag ORDER BY g.tag) FROM workshop_truth_tags g WHERE g.truth_id = t.id), '{}'),
   (SELECT d.thread_id FROM workshop_truth_disputes d WHERE d.truth_id = t.id AND d.state = 'open'),
   t.author_person::text, t.asked_message_id, t.builder_cites,
-  (SELECT count(DISTINCT c.thread_id) FROM workshop_truth_cites c WHERE c.truth_id = t.id AND c.by_kind = 'deployer')
+  (SELECT count(DISTINCT c.thread_id) FROM workshop_truth_cites c WHERE c.truth_id = t.id AND c.by_kind = 'deployer'),
+  (SELECT d.opened_by::text FROM workshop_truth_disputes d WHERE d.truth_id = t.id AND d.state = 'open')
   """
 
   defp truth_map([
@@ -90,7 +91,8 @@ defmodule Workshop.Truths.Store do
          agent_user_id,
          asked_message_id,
          builder_cites,
-         deployer_threads
+         deployer_threads,
+         disputer
        ]) do
     %{
       id: id,
@@ -123,6 +125,8 @@ defmodule Workshop.Truths.Store do
       deployer_threads: deployer_threads,
       tags: tags || [],
       correction_thread_id: correction_thread_id,
+      # The person who opened its open dispute (nil: none, or the deployer's)
+      disputer: disputer,
       flags: []
     }
   end
@@ -1258,6 +1262,17 @@ defmodule Workshop.Truths.Store do
   defp state_sql("live"), do: live_sql()
   defp state_sql("disputed"), do: "t.state = 'disputed'"
   defp state_sql("ended"), do: "t.state IN ('replaced', 'retired')"
+
+  # A builder's live truth no owner has confirmed.
+  defp state_sql("unreviewed"),
+    do: "#{live_sql()} AND t.author_kind = 'builder' AND t.reviewed_at IS NULL"
+
+  # Disputed, or live with an open flag.
+  defp state_sql("flagged"),
+    do:
+      "(t.state = 'disputed' OR (#{live_sql()} AND EXISTS " <>
+        "(SELECT 1 FROM workshop_truth_disputes d WHERE d.truth_id = t.id AND d.state = 'flagged')))"
+
   defp state_sql(_), do: "TRUE"
 
   @doc """

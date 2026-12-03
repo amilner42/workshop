@@ -130,8 +130,30 @@ defmodule Workshop.Truths.Wire do
       {"ended_at_ms", t.ended_ms},
       {"retired_reason", t.retired_reason},
       {"flags", Enum.map(t.flags, &flag_json/1)},
-      {"reads", reads_json(t)}
+      {"reads", reads_json(t)},
+      # The open dispute's correction thread (null: none open).
+      {"correction_thread_id", if(t.state == "disputed", do: Map.get(t, :correction_thread_id))}
     ])
+  end
+
+  @doc """
+  A truth for one person (`{user_id, role}`): people's shape and what
+  this reader may do with it now (`may`, `Workshop.Truths.people_may/3`).
+  """
+  def people_truth_json(t, {user_id, role}) do
+    %Jason.OrderedObject{values: values} = truth_json(t, :people)
+    may = Truths.people_may(t, user_id, role)
+
+    object(
+      values ++
+        [
+          {"may",
+           object(
+             for k <- [:confirm, :dispute, :dismiss, :keep, :withdraw, :pin, :unpin, :retire],
+                 do: {Atom.to_string(k), Map.fetch!(may, k)}
+           )}
+        ]
+    )
   end
 
   defp reads_json(t) do
@@ -221,7 +243,10 @@ defmodule Workshop.Truths.Wire do
         {"author", author_json(t)}
       ])
 
-  @doc "A cited truth on people's wire: `{id, line, state, author, created_at_ms, confirmed_at_ms}`."
+  @doc """
+  A cited truth on people's wire: `{id, line, state, author,
+  created_at_ms, confirmed_at_ms, confirmed, reviewed}`.
+  """
   def cite_json(t) do
     object([
       {"id", t.id},
@@ -229,7 +254,9 @@ defmodule Workshop.Truths.Wire do
       {"state", t.state},
       {"author", author_json(t)},
       {"created_at_ms", t.created_ms},
-      {"confirmed_at_ms", t.confirmed_ms}
+      {"confirmed_at_ms", t.confirmed_ms},
+      {"confirmed", confirmed_json(t)},
+      {"reviewed", reviewed?(t)}
     ])
   end
 
@@ -341,15 +368,19 @@ defmodule Workshop.Truths.Wire do
     end
   end
 
-  @doc "People's read of a thread: on a correction thread `{truth, dispute, links_out, links_in}`."
-  def people_correction(thread_id) do
+  @doc """
+  People's read of a thread: on a correction thread `{truth, dispute,
+  links_out, links_in}`, the truth with what this reader (`{user_id,
+  role}`) may do.
+  """
+  def people_correction(thread_id, reader) do
     with true <- Truths.on?(),
          truth_id when is_integer(truth_id) <- Map.get(Store.corrections([thread_id]), thread_id),
          %{} = t <- Store.get(truth_id) do
       dispute = Store.dispute_of_thread(thread_id)
 
       object([
-        {"truth", truth_json(t)},
+        {"truth", people_truth_json(t, reader)},
         {"dispute", dispute && dispute_json(dispute)},
         {"links_out", Enum.map(Store.links_out(t.id), &people_link_json/1)},
         {"links_in", Enum.map(Store.links_in(t.id), &people_link_json/1)}

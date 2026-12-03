@@ -1,8 +1,9 @@
 module Workshop.Route exposing (Route(..), fromPath, fromUrl, toPath)
 
 {-| Where in the Workshop: the Inbox (`<base>`), one thread
-(`<base>/t/:id`), the releases (`<base>/releases`) or the reader's own
-agent's panel (`<base>/agent`). The base is the
+(`<base>/t/:id`), the releases (`<base>/releases`), the reader's own
+agent's panel (`<base>/agent`), the knowledge base (`<base>/knowledge`) or
+one truth (`<base>/knowledge/:id`). The base is the
 host's (`Config.pageBase`, `/workshop` by default). Any other address
 under the base is no Workshop address (`Nothing`): the host's unknown page.
 -}
@@ -15,6 +16,8 @@ type Route
     | Thread Int
     | Releases
     | MyAgent
+    | Knowledge
+    | Truth Int
 
 
 {-| The Workshop address a URL names, if any. The query and the fragment
@@ -46,6 +49,12 @@ fromPath base path =
 
         Just [ "agent" ] ->
             Just MyAgent
+
+        Just [ "knowledge" ] ->
+            Just Knowledge
+
+        Just [ "knowledge", id ] ->
+            String.toInt id |> Maybe.andThen positive |> Maybe.map Truth
 
         Just [ "t", id ] ->
             String.toInt id |> Maybe.map Thread
@@ -108,3 +117,18 @@ toPath base route =
 
         MyAgent ->
             root ++ "/agent"
+
+        Knowledge ->
+            root ++ "/knowledge"
+
+        Truth id ->
+            root ++ "/knowledge/" ++ String.fromInt id
+
+
+positive : Int -> Maybe Int
+positive n =
+    if n > 0 then
+        Just n
+
+    else
+        Nothing

@@ -40,12 +40,12 @@ config =
 
 thread : W.Thread
 thread =
-    { id = 7, title = "The level sheet", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False }
+    { id = 7, title = "The level sheet", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False, truthId = Nothing }
 
 
 message : Int -> Author -> String -> Message
 message n author body =
-    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing }
+    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, truth = Nothing, cites = [] }
 
 
 asking : List String -> Message
@@ -88,6 +88,8 @@ card state =
     , reactions = []
     , refs = []
     , handoverRef = Nothing
+    , truth = Nothing
+    , cites = []
     }
 
 
@@ -149,6 +151,7 @@ opened role messages =
                         , more = False
                         , people = people
                         , reactionKinds = kinds
+                        , correction = Nothing
                         }
                     )
                 )
@@ -405,7 +408,7 @@ viewerSuite =
                             |> step (OpenImage 12)
                             |> step
                                 (GotThread
-                                    (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ newest ], more = True, people = [], reactionKinds = [] })
+                                    (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ newest ], more = True, people = [], reactionKinds = [], correction = Nothing })
                                 )
 
                     gone model =
@@ -523,6 +526,9 @@ suite =
 
                                     Handover _ ->
                                         "handover"
+
+                                    TruthLine _ _ ->
+                                        "truth"
                             )
                         |> Expect.equal [ "day", "group2" ]
             , test "a truth line and a dispute line are quiet lines, their words as text" <|
@@ -538,7 +544,7 @@ suite =
                             Page.init config (Route.Thread 7)
 
                         shown =
-                            step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ { truthLine | kind = "truth" }, { disputeLine | kind = "dispute" } ], more = False, people = [], reactionKinds = [] })) model
+                            step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ { truthLine | kind = "truth" }, { disputeLine | kind = "dispute" } ], more = False, people = [], reactionKinds = [], correction = Nothing })) model
                                 |> Page.view
                                 |> Query.fromHtml
                     in
@@ -569,7 +575,7 @@ suite =
                         ( model, _ ) =
                             Page.init config (Route.Thread 7)
                     in
-                    step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ { odd | kind = "from-later" } ], more = False, people = [], reactionKinds = [] })) model
+                    step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ { odd | kind = "from-later" } ], more = False, people = [], reactionKinds = [], correction = Nothing })) model
                         |> Page.view
                         |> Query.fromHtml
                         |> Query.has [ text "A line of a kind from later." ]
@@ -913,7 +919,7 @@ suite =
                             m |> Page.view |> Query.fromHtml |> Query.find [ id "ws-archived" ]
 
                         both =
-                            step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ { thread | id = 9, title = "Old", archived = True }, thread ], more = Nothing, people = [] })) on
+                            step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ { thread | id = 9, title = "Old", archived = True }, thread ], more = Nothing, people = [], truthsOn = False })) on
 
                         items m =
                             m |> Page.view |> Query.fromHtml |> Query.findAll [ class "ws-item" ]
@@ -929,11 +935,11 @@ suite =
                         , \_ -> items both |> Query.index 1 |> Query.findAll [ class "ws-archived-tag" ] |> Query.count (Expect.equal 0)
                         , \_ ->
                             -- The open list alone, asked before the toggle, is not shown.
-                            step (GotListing (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [] })) on
+                            step (GotListing (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [], truthsOn = False })) on
                                 |> .threads
                                 |> Expect.equal []
                         , \_ ->
-                            step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [], more = Nothing, people = [] })) on
+                            step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [], more = Nothing, people = [], truthsOn = False })) on
                                 |> Page.view
                                 |> Query.fromHtml
                                 |> Query.find [ class "ws-list-empty" ]
@@ -947,7 +953,7 @@ suite =
                         shown =
                             listed []
                                 |> step ToggleArchived
-                                |> step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread, { thread | id = 8 } ], more = Nothing, people = [] }))
+                                |> step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread, { thread | id = 8 } ], more = Nothing, people = [], truthsOn = False }))
 
                         archived =
                             step (incoming "activity" (E.object [ ( "thread_id", E.int 7 ), ( "kind", E.string "archived" ) ])) shown
@@ -970,18 +976,18 @@ suite =
 
                         land m =
                             m
-                                |> step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [] }))
+                                |> step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], correction = Nothing }))
 
                         on =
                             model
                                 |> step ToggleArchived
-                                |> step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [] }))
+                                |> step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [], truthsOn = False }))
                                 |> land
                                 |> step Archive
 
                         off =
                             model
-                                |> step (GotListing (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [] }))
+                                |> step (GotListing (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [], truthsOn = False }))
                                 |> land
                                 |> step Archive
                     in
@@ -994,7 +1000,7 @@ suite =
                 \_ ->
                     listed []
                         |> step ToggleArchived
-                        |> step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ { thread | id = 8, lastMessageMs = 5000 }, { thread | lastMessageMs = 1000, archived = True } ], more = Nothing, people = [] }))
+                        |> step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ { thread | id = 8, lastMessageMs = 5000 }, { thread | lastMessageMs = 1000, archived = True } ], more = Nothing, people = [], truthsOn = False }))
                         |> step (incoming "activity" (E.object [ ( "thread_id", E.int 7 ), ( "kind", E.string "text" ), ( "at_ms", E.int 9000 ), ( "message_id", E.int 40 ) ]))
                         |> .threads
                         |> List.map (\t -> ( t.id, t.archived ))
@@ -1003,7 +1009,7 @@ suite =
                 \_ ->
                     let
                         more =
-                            { role = "owner", me = "sam", shortcuts = [], threads = [ { thread | id = 12, title = "Open one" } ], more = Nothing, people = [] }
+                            { role = "owner", me = "sam", shortcuts = [], threads = [ { thread | id = 12, title = "Open one" } ], more = Nothing, people = [], truthsOn = False }
 
                         asked =
                             listedMore [ thread ] (Just "1_7") |> step MoreThreads
@@ -1023,7 +1029,7 @@ suite =
                             Page.init config (Route.Thread 7)
 
                         page t =
-                            step (GotThread (Ok { role = "owner", me = "sam", thread = t, shortcuts = [], messages = [ message 1 (Agent W.deployer) "Kept." ], more = False, people = [], reactionKinds = [] })) model
+                            step (GotThread (Ok { role = "owner", me = "sam", thread = t, shortcuts = [], messages = [ message 1 (Agent W.deployer) "Kept." ], more = False, people = [], reactionKinds = [], correction = Nothing })) model
                                 |> Page.view
                                 |> Query.fromHtml
                     in
@@ -1047,8 +1053,8 @@ suite =
                         opened_ =
                             model
                                 |> step ToggleArchived
-                                |> step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ old ], more = Nothing, people = [] }))
-                                |> step (GotThread (Ok { role = "owner", me = "sam", thread = old, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [] }))
+                                |> step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ old ], more = Nothing, people = [], truthsOn = False }))
+                                |> step (GotThread (Ok { role = "owner", me = "sam", thread = old, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], correction = Nothing }))
 
                         back =
                             step (Unarchived (Ok thread)) opened_
@@ -1104,7 +1110,7 @@ suite =
                 \_ ->
                     let
                         ( back, _ ) =
-                            releasesOpen (live Nothing False) [] |> step (GotListing (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [] })) |> Page.open Route.Inbox
+                            releasesOpen (live Nothing False) [] |> step (GotListing (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [], truthsOn = False })) |> Page.open Route.Inbox
 
                         html =
                             back |> Page.view |> Query.fromHtml
@@ -1333,7 +1339,7 @@ listedMore threads more =
         ( model, _ ) =
             Page.init config Route.Inbox
     in
-    step (GotListing (Ok { role = "owner", me = "sam", shortcuts = [], threads = threads, more = more, people = [] })) model
+    step (GotListing (Ok { role = "owner", me = "sam", shortcuts = [], threads = threads, more = more, people = [], truthsOn = False })) model
 
 
 sha553 : String
