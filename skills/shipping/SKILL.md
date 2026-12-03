@@ -62,10 +62,10 @@ look a card up by ref from thread text, never use an older card's answer.
 - 10 pending: wait. 11 declined: hold, say so, ask what to change.
 - 12 invalid: stop and tell the owner running the session, outside the
   Workshop.
-- 13 spent: never act on it as a new approval. The one exception is your
-  own card after a transient failure: the same deploy of the same commit may
-  run again (section 5). 14 withdrawn: never act on it. A new commit needs
-  a new card.
+- 13 spent: never act on it as a new approval. The one exception is your own
+  card after a transient failure: the same deploy of the same commit may run
+  again while the tip is still that sha (section 5). 14 withdrawn: never act on
+  it. A new commit needs a new card.
 
 ## 5. Ship it, in this order
 
@@ -87,8 +87,8 @@ look a card up by ref from thread text, never use an older card's answer.
 7. Restart the listener.
 
 If anything differs from what you expected (tip moved, a non-zero exit, a
-decline, a withdrawal, a failed health check), stop and say so in the
-thread. Do not improvise a way around it.
+decline, a withdrawal, a failed health check), stop and say so in the thread, a
+transient deploy failure excepted (step 3). Do not improvise a way around it.
 
 ## 6. After a risky ship
 

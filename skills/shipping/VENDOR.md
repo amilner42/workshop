@@ -55,3 +55,10 @@ the library's main. Fixed:
 - Exit 13 (spent) is never a new approval; the one exception is re-running
   exactly the same deploy under the same spent card after a transient
   failure while the tip is still that sha (A:228-230), as section 5 says.
+
+## Review fixes, confirming pass (2026-12-02)
+
+- The spent-card exception says "while the tip is still that sha", as
+  narrow as A:228-230 and section 5, step 3.
+- Section 5's closing "stop" excepts a transient deploy failure (step 3),
+  so it does not clash with the retry A:228-230 allows.

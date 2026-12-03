@@ -48,3 +48,8 @@ the library's main. Fixed:
   owner decides, and a deletion is its own carded production write
   (A:206-210).
 - Description: "plan or ship a migration".
+
+## Review fixes, confirming pass (2026-12-02)
+
+- The "Do not" line on destructive statements carries the same exception
+  as section 3: exactly as an owner's card names it.

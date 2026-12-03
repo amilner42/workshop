@@ -102,7 +102,8 @@ deleting it is itself a production write, on its own card.
 
 - Let a build agent, a reviewer or a builder-kind session reach production.
 - Write without an owner's tapped card naming the exact change.
-- Run a destructive statement on a product table.
+- Run a destructive statement on a product table, except exactly as an
+  owner's card names it.
 - Restore a shared database to get tooling data back.
 - Ship a migration whose contact outside its tables you have not listed.
 - Trust a "down" migration as the rollback.
