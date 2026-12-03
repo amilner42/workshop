@@ -68,6 +68,8 @@ defmodule Workshop.Migration do
 
   use Ecto.Migration
 
+  require Logger
+
   alias Workshop.Migration.Shape
 
   @current 8
@@ -101,7 +103,7 @@ defmodule Workshop.Migration do
   made before the library, and `adopt/1` checks them first.
   """
   def up(opts \\ []) do
-    to = Keyword.get(opts, :version, @current)
+    to = version!(opts, @current)
     timeout = lock_timeout!(opts)
     settle()
 
@@ -120,14 +122,25 @@ defmodule Workshop.Migration do
           transactional!("up/1")
           set_lock_timeout(timeout)
 
-          for v <- (from + 1)..to//1 do
-            # v1's one-owner index is left out when v2 (which drops it)
-            # runs in the same call: the host's users table is not indexed
-            # only to be unindexed.
-            if v == 1,
-              do: Workshop.Migrations.V1.up(one_owner_index: to < 2),
-              else: module(v).up()
+          versions = (from + 1)..to//1
+
+          # The Workshop's own tables first, version by version.
+          for v <- versions do
+            case v do
+              1 -> Workshop.Migrations.V1.tables()
+              2 -> :later
+              v -> module(v).up()
+            end
           end
+
+          # Last, just before the stamp and the commit: the statements that
+          # take ACCESS EXCLUSIVE on the host's users table (v1's role column
+          # and check, v2's index drop), so that lock is held for as short a
+          # time as the transaction allows. Nothing in v3.. depends on them.
+          # v1's one-owner index is left out when v2 (which drops it) runs in
+          # the same call: users is not indexed only to be unindexed.
+          if 1 in versions, do: Workshop.Migrations.V1.users(one_owner_index: to < 2)
+          if 2 in versions, do: Workshop.Migrations.V2.up()
 
           record(to)
         end
@@ -148,8 +161,11 @@ defmodule Workshop.Migration do
   allowed unless it is unique. `users.workshop_role` is `text`, nullable,
   with no default, with v1's check `users_workshop_role_known`; v1's
   one-owner index, where it is there, is v1's. No table a later version
-  makes exists yet. Anything else on `users` is the host's and not looked
-  at.
+  makes exists yet. Types are compared with their modifiers and invalid
+  indexes are refused. Nothing outside the v1 tables is tied to them: no
+  other table's foreign key into them, no trigger of the host's, no rule,
+  no row level security (views that read them are allowed and named in a
+  warning). Anything else on `users` is the host's and not looked at.
 
   When they match, the only statement is the version stamp (the comment on
   `workshop_threads`). When they do not, raises
@@ -173,6 +189,15 @@ defmodule Workshop.Migration do
         :ok
 
       :unversioned ->
+        views = Shape.views(repo())
+
+        view_note =
+          if views == [],
+            do: "",
+            else:
+              "\nViews that read these tables (allowed; they only read): " <>
+                Enum.join(views, ", ")
+
         case Shape.diff(repo()) do
           [] ->
             transactional!("adopt/1")
@@ -180,15 +205,22 @@ defmodule Workshop.Migration do
             # At once, not queued: an up/1 in the same host migration then
             # reads version 1.
             repo().query!(stamp_sql(1), [])
+
+            if views != [],
+              do: Logger.warning("Workshop.Migration.adopt/1: adopted." <> view_note)
+
             :ok
 
           diff ->
             raise ShapeError,
                   "Workshop.Migration.adopt/1 refused: the tables here are not the Workshop's " <>
-                    "version 1, so nothing was changed.\n" <>
+                    "version 1, or something outside them is tied to them, so nothing was " <>
+                    "changed.\n" <>
                     Shape.format(diff) <>
-                    "\nBring them to v1's shape with a migration of the host's own, then adopt " <>
-                    "again (docs/host.md, \"Adopting tables you already have\")."
+                    view_note <>
+                    "\nBring them to v1's shape, and remove what ties other tables to them, " <>
+                    "with a migration of the host's own, then adopt again (docs/host.md, " <>
+                    "\"Adopting tables you already have\")."
         end
     end
   end
@@ -208,15 +240,17 @@ defmodule Workshop.Migration do
   Options: `version:`, `drop_data:`, `lock_timeout:` as in `up/1`.
   """
   def down(opts \\ []) do
-    to = Keyword.get(opts, :version, 1)
+    to = version!(opts, 1)
     timeout = lock_timeout!(opts)
     settle()
     from = migrated_version()
 
     if from >= to do
-      if Keyword.get(opts, :drop_data) != true, do: refuse_if_data!(from, to)
       transactional!("down/1")
       set_lock_timeout(timeout)
+      # Locked before counting, inside the transaction: nobody writes what
+      # is counted between the count and the drop.
+      if Keyword.get(opts, :drop_data) != true, do: refuse_if_data!(from, to)
 
       for v <- from..to//-1 do
         # v2's down only restores v1's one-owner index (and refuses while
@@ -333,10 +367,11 @@ defmodule Workshop.Migration do
   defp losses(8), do: [{:table, "workshop_pins"}]
 
   defp refuse_if_data!(from, to) do
+    losses = from..to//-1 |> Enum.flat_map(&losses/1) |> Enum.uniq()
+    lock_for_count(losses)
+
     found =
-      from..to//-1
-      |> Enum.flat_map(&losses/1)
-      |> Enum.uniq()
+      losses
       |> Enum.map(&{&1, held(&1)})
       |> Enum.filter(fn {_, n} -> n > 0 end)
 
@@ -357,6 +392,29 @@ defmodule Workshop.Migration do
     end
   end
 
+  # The Workshop's tables the down will drop or alter are locked ACCESS
+  # EXCLUSIVE (it would take that lock anyway). The host's users table is
+  # locked SHARE: the lightest lock that stops every write (so no role is
+  # granted between the count and the drop) while its reads go on. Held to
+  # the end of the transaction, like every lock.
+  defp lock_for_count(losses) do
+    tables =
+      losses
+      |> Enum.map(fn
+        {:table, t} -> t
+        {:rows, t, _, _} -> t
+      end)
+      |> Enum.uniq()
+      |> Enum.filter(&relation?/1)
+
+    {users, workshop} = Enum.split_with(tables, &(&1 == "users"))
+
+    for t <- Enum.sort(workshop),
+        do: repo().query!("LOCK TABLE #{t} IN ACCESS EXCLUSIVE MODE", [])
+
+    for t <- users, do: repo().query!("LOCK TABLE #{t} IN SHARE MODE", [])
+  end
+
   defp rows(1), do: "row"
   defp rows(_), do: "rows"
 
@@ -371,14 +429,14 @@ defmodule Workshop.Migration do
   end
 
   defp relation?(table) do
-    [[found]] = repo().query!("SELECT to_regclass($1) IS NOT NULL", ["public." <> table]).rows
+    [[found]] = repo().query!("SELECT to_regclass($1) IS NOT NULL", [table]).rows
     found
   end
 
   defp column?(table, column) do
     repo().query!(
-      "SELECT 1 FROM information_schema.columns " <>
-        "WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2",
+      "SELECT 1 FROM pg_attribute " <>
+        "WHERE attrelid = to_regclass($1) AND attname = $2 AND NOT attisdropped",
       [table, column]
     ).rows != []
   end
@@ -388,7 +446,19 @@ defmodule Workshop.Migration do
     n
   end
 
-  # ---- locks and the transaction ----
+  # ---- options, locks and the transaction ----
+
+  defp version!(opts, default) do
+    case Keyword.get(opts, :version, default) do
+      v when is_integer(v) and v >= 1 and v <= @current ->
+        v
+
+      other ->
+        raise ArgumentError,
+              "version must be an integer from 1 to #{@current} (this release's newest), " <>
+                "not #{inspect(other)}; nothing was changed"
+    end
+  end
 
   defp lock_timeout!(opts) do
     case Keyword.get(opts, :lock_timeout, "5s") do

@@ -108,6 +108,7 @@ defmodule Workshop.Migrations.V7 do
     DO $$
     BEGIN
       IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_messages_author'
+                       AND conrelid = to_regclass('workshop_messages')
                        AND pg_get_constraintdef(oid) LIKE '%move%') THEN
         ALTER TABLE workshop_messages DROP CONSTRAINT IF EXISTS workshop_messages_author,
           ADD CONSTRAINT workshop_messages_author CHECK (#{@author_v7});
@@ -147,7 +148,8 @@ defmodule Workshop.Migrations.V7 do
     execute("""
     DO $$
     BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '#{name}') THEN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '#{name}'
+                       AND conrelid = to_regclass('#{table}')) THEN
         ALTER TABLE #{table} ADD CONSTRAINT #{name} CHECK (#{check});
       END IF;
     END $$

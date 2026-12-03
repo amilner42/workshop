@@ -208,11 +208,13 @@ defmodule Workshop.MigrationSafetyTest do
   defp ecto_own?(sql),
     do: sql =~ "schema_migrations" or String.downcase(sql) in ["begin", "commit", "rollback"]
 
-  @write ~r/\b(?:INSERT\s+INTO|(?<!ON\s)UPDATE|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:ONLY\s+)?"?(?:public"?\."?)?([A-Za-z_][A-Za-z0-9_]*)/i
+  @write ~r/\b(?:INSERT\s+INTO|(?<!ON\s)UPDATE|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?|MERGE\s+INTO)\s+(?:ONLY\s+)?"?(?:public"?\."?)?([A-Za-z_][A-Za-z0-9_]*)/i
+
+  @copy_from ~r/\bCOPY\s+"?(?:public"?\."?)?([A-Za-z_][A-Za-z0-9_]*)"?\s*(?:\([^)]*\))?\s+FROM\b/i
 
   defp writes_outside_workshop(statements) do
     for sql <- statements,
-        [_, table] <- Regex.scan(@write, sql),
+        [_, table] <- Regex.scan(@write, sql) ++ Regex.scan(@copy_from, sql),
         not String.starts_with?(table, "workshop_"),
         do: {table, sql}
   end
@@ -225,21 +227,21 @@ defmodule Workshop.MigrationSafetyTest do
 
   @role_check "workshop_role IS NULL OR workshop_role IN ('owner', 'member')"
 
-  @catalog_column "SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'workshop_role'"
-  @catalog_check "SELECT 1 FROM pg_constraint WHERE conname = 'users_workshop_role_known' AND conrelid = 'public.users'::regclass"
+  @catalog_column "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('users') AND attname = 'workshop_role' AND NOT attisdropped"
+  @catalog_check "SELECT 1 FROM pg_constraint WHERE conname = 'users_workshop_role_known' AND conrelid = to_regclass('users')"
 
-  # From an empty database to the newest version: the catalog is read,
-  # the column and its check are added in one statement (no one-owner
-  # index: v2 would drop it), and each new table's foreign keys reference
-  # users(id).
-  @users_from_empty [
-    @catalog_column,
-    @catalog_check,
-    "ALTER TABLE users ADD COLUMN workshop_role text, ADD CONSTRAINT users_workshop_role_known CHECK (#{@role_check})",
+  @alter_users "ALTER TABLE users ADD COLUMN workshop_role text, ADD CONSTRAINT users_workshop_role_known CHECK (#{@role_check})"
+  @drop_index ~s{DROP INDEX IF EXISTS "users_one_workshop_owner"}
+
+  # v1's tables, each with foreign keys to users(id): SHARE ROW EXCLUSIVE.
+  @v1_tables [
     ~s{CREATE TABLE IF NOT EXISTS "workshop_threads" ("id" bigserial, "title" text NOT NULL, "created_by" uuid, CONSTRAINT "workshop_threads_created_by_fkey" FOREIGN KEY ("created_by") REFERENCES "users"("id") ON DELETE SET NULL, "archived_at" timestamp, "last_message_at" timestamp NOT NULL, "status_state" text, "status_text" text, "status_at" timestamp, "inserted_at" timestamp NOT NULL, PRIMARY KEY ("id"))},
     ~s{CREATE TABLE IF NOT EXISTS "workshop_messages" ("id" bigserial, "thread_id" bigint NOT NULL, CONSTRAINT "workshop_messages_thread_id_fkey" FOREIGN KEY ("thread_id") REFERENCES "workshop_threads"("id") ON DELETE CASCADE, "author_kind" text NOT NULL, "user_id" uuid, CONSTRAINT "workshop_messages_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE SET NULL, "author_role" text, "kind" text NOT NULL, "body" text DEFAULT '' NOT NULL, "replies" text[] DEFAULT ARRAY[]::text[] NOT NULL, "approval_title" text, "approval_ref" text, "approval_state" text, "answered_by" uuid, CONSTRAINT "workshop_messages_answered_by_fkey" FOREIGN KEY ("answered_by") REFERENCES "users"("id") ON DELETE SET NULL, "answered_at" timestamp, "answered_role" text, "answer_of" bigint, CONSTRAINT "workshop_messages_answer_of_fkey" FOREIGN KEY ("answer_of") REFERENCES "workshop_messages"("id") ON DELETE SET NULL, "inserted_at" timestamp NOT NULL, "spent_at" timestamp, "withdrawn_at" timestamp, PRIMARY KEY ("id"))},
-    ~s{CREATE TABLE IF NOT EXISTS "workshop_reads" ("user_id" uuid, CONSTRAINT "workshop_reads_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "thread_id" bigint, CONSTRAINT "workshop_reads_thread_id_fkey" FOREIGN KEY ("thread_id") REFERENCES "workshop_threads"("id") ON DELETE CASCADE, "last_read_message_id" bigint NOT NULL, PRIMARY KEY ("user_id","thread_id"))},
-    ~s{DROP INDEX IF EXISTS "users_one_workshop_owner"},
+    ~s{CREATE TABLE IF NOT EXISTS "workshop_reads" ("user_id" uuid, CONSTRAINT "workshop_reads_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "thread_id" bigint, CONSTRAINT "workshop_reads_thread_id_fkey" FOREIGN KEY ("thread_id") REFERENCES "workshop_threads"("id") ON DELETE CASCADE, "last_read_message_id" bigint NOT NULL, PRIMARY KEY ("user_id","thread_id"))}
+  ]
+
+  # v3, v5, v7 and v8's tables, the same.
+  @later_tables [
     ~s{CREATE TABLE IF NOT EXISTS "workshop_tags" ("message_id" bigint, CONSTRAINT "workshop_tags_message_id_fkey" FOREIGN KEY ("message_id") REFERENCES "workshop_messages"("id") ON DELETE CASCADE, "user_id" uuid, CONSTRAINT "workshop_tags_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "written" text NOT NULL, PRIMARY KEY ("message_id","user_id"))},
     ~s{CREATE TABLE IF NOT EXISTS "workshop_reactions" ("message_id" bigint, CONSTRAINT "workshop_reactions_message_id_fkey" FOREIGN KEY ("message_id") REFERENCES "workshop_messages"("id") ON DELETE CASCADE, "user_id" uuid, CONSTRAINT "workshop_reactions_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "reaction" text NOT NULL, "inserted_at" timestamp NOT NULL, PRIMARY KEY ("message_id","user_id","reaction"))},
     ~s{CREATE TABLE IF NOT EXISTS "workshop_agents" ("id" bigserial, "kind" text NOT NULL, "user_id" uuid, CONSTRAINT "workshop_agents_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE SET NULL, "token_hash" bytea NOT NULL, "inserted_at" timestamp NOT NULL, "revoked_at" timestamp, PRIMARY KEY ("id"))},
@@ -250,9 +252,99 @@ defmodule Workshop.MigrationSafetyTest do
     ~s{CREATE TABLE IF NOT EXISTS "workshop_pins" ("user_id" uuid, CONSTRAINT "workshop_pins_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "thread_id" bigint, CONSTRAINT "workshop_pins_thread_id_fkey" FOREIGN KEY ("thread_id") REFERENCES "workshop_threads"("id") ON DELETE CASCADE, "pinned_at" timestamp NOT NULL, PRIMARY KEY ("user_id","thread_id"))}
   ]
 
-  # From the adopted reference shape to the newest version: v1 does not
-  # run; v2 drops the one-owner index; the later tables reference users(id).
-  @users_from_adopted Enum.drop(@users_from_empty, 6)
+  # From an empty database to the newest version: the catalog is read
+  # (at once, so first), the Workshop's tables are made, and only then,
+  # last before the stamp, the statements that take ACCESS EXCLUSIVE on
+  # users: the role column and its check in one statement (no one-owner
+  # index: v2 would drop it), and v2's drop (a no-op here).
+  @users_from_empty [@catalog_column, @catalog_check] ++
+                      @v1_tables ++ @later_tables ++ [@alter_users, @drop_index]
+
+  # From the adopted reference shape: v1 does not run; the later tables
+  # reference users(id), then v2 drops the one-owner index, last.
+  @users_from_adopted @later_tables ++ [@drop_index]
+
+  # v1's down, last in down(version: 1).
+  @users_down_v1 [
+    @drop_index,
+    "ALTER TABLE users DROP CONSTRAINT IF EXISTS users_workshop_role_known",
+    ~s{ALTER TABLE "users" DROP COLUMN IF EXISTS "workshop_role"}
+  ]
+
+  # down(version: 1) without drop_data: users locked SHARE before its
+  # count, then v1's down.
+  @users_down_counted [
+                        "LOCK TABLE users IN SHARE MODE",
+                        "SELECT count(*) FROM users WHERE workshop_role IS NOT NULL"
+                      ] ++ @users_down_v1
+
+  # Every DO block the migrations issue (empty database to v8), as text:
+  # each only adds a check to a Workshop table that has none of that name.
+  # No EXECUTE, nothing built at run time.
+  @do_blocks [
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_messages_author' AND conrelid = to_regclass('workshop_messages')) THEN ALTER TABLE workshop_messages ADD CONSTRAINT workshop_messages_author CHECK ((author_kind = 'user' AND kind IN ('text', 'answer')) OR (author_kind = 'agent' AND user_id IS NULL AND kind IN ('text', 'status', 'approval'))); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_messages_approval_state' AND conrelid = to_regclass('workshop_messages')) THEN ALTER TABLE workshop_messages ADD CONSTRAINT workshop_messages_approval_state CHECK (approval_state IS NULL OR approval_state IN ('pending', 'approved', 'declined', 'withdrawn')); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_releases_sha' AND conrelid = to_regclass('workshop_releases')) THEN ALTER TABLE workshop_releases ADD CONSTRAINT workshop_releases_sha CHECK (sha ~ '^[0-9a-f]{40}$'); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_releases_version' AND conrelid = to_regclass('workshop_releases')) THEN ALTER TABLE workshop_releases ADD CONSTRAINT workshop_releases_version CHECK (version ~ '^v[0-9]+$'); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_messages_aside' AND conrelid = to_regclass('workshop_messages')) THEN ALTER TABLE workshop_messages ADD CONSTRAINT workshop_messages_aside CHECK (NOT aside OR (author_kind = 'user' AND kind = 'text')); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_agents_kind' AND conrelid = to_regclass('workshop_agents')) THEN ALTER TABLE workshop_agents ADD CONSTRAINT workshop_agents_kind CHECK (kind IN ('builder')); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_agents_token_hash' AND conrelid = to_regclass('workshop_agents')) THEN ALTER TABLE workshop_agents ADD CONSTRAINT workshop_agents_token_hash CHECK (octet_length(token_hash) = 32); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_messages_author' AND conrelid = to_regclass('workshop_messages') AND pg_get_constraintdef(oid) LIKE '%handover%') THEN ALTER TABLE workshop_messages DROP CONSTRAINT IF EXISTS workshop_messages_author, ADD CONSTRAINT workshop_messages_author CHECK ((author_kind = 'user' AND kind IN ('text', 'answer')) OR (author_kind = 'agent' AND user_id IS NULL AND kind IN ('text', 'status', 'approval', 'handover'))); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_messages_agent' AND conrelid = to_regclass('workshop_messages')) THEN ALTER TABLE workshop_messages ADD CONSTRAINT workshop_messages_agent CHECK (agent_id IS NULL OR (author_kind = 'agent' AND kind IN ('text', 'status', 'handover'))); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_messages_handover' AND conrelid = to_regclass('workshop_messages')) THEN ALTER TABLE workshop_messages ADD CONSTRAINT workshop_messages_handover CHECK ((kind = 'handover') = (handover_ref IS NOT NULL) AND (kind <> 'handover' OR agent_id IS NOT NULL)); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_agent_prefs_route' AND conrelid = to_regclass('workshop_agent_prefs')) THEN ALTER TABLE workshop_agent_prefs ADD CONSTRAINT workshop_agent_prefs_route CHECK (route IN ('auto', 'mine', 'main')); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_agent_requests_state' AND conrelid = to_regclass('workshop_agent_requests')) THEN ALTER TABLE workshop_agent_requests ADD CONSTRAINT workshop_agent_requests_state CHECK (state IN ('pending', 'approved', 'declined', 'revealed', 'void')); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_agent_events_kind' AND conrelid = to_regclass('workshop_agent_events')) THEN ALTER TABLE workshop_agent_events ADD CONSTRAINT workshop_agent_events_kind CHECK (kind IN ('added', 'requested', 'approved', 'declined', 'removed', 'cancelled')); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_messages_author' AND conrelid = to_regclass('workshop_messages') AND pg_get_constraintdef(oid) LIKE '%move%') THEN ALTER TABLE workshop_messages DROP CONSTRAINT IF EXISTS workshop_messages_author, ADD CONSTRAINT workshop_messages_author CHECK ((author_kind = 'user' AND kind IN ('text', 'answer', 'move')) OR (author_kind = 'agent' AND user_id IS NULL AND kind IN ('text', 'status', 'approval', 'handover'))); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_messages_move' AND conrelid = to_regclass('workshop_messages')) THEN ALTER TABLE workshop_messages ADD CONSTRAINT workshop_messages_move CHECK (move_agent_id IS NULL OR kind = 'move'); END IF; END $$
+    """
+  ]
+
+  defp users_exclusive?(sql), do: sql =~ ~r/^ALTER TABLE "?users"? / or sql == @drop_index
+
+  # Once a statement takes ACCESS EXCLUSIVE on users, nothing follows it
+  # but more of the same and the version stamp.
+  defp assert_users_exclusive_last(statements) do
+    i = Enum.find_index(statements, &users_exclusive?/1)
+    assert i, "no statement takes ACCESS EXCLUSIVE on users"
+    tail = Enum.drop(statements, i)
+
+    assert Enum.all?(
+             tail,
+             &(users_exclusive?(&1) or
+                 &1 =~ ~r/^COMMENT ON TABLE public\.workshop_threads IS '\d+'$/)
+           ),
+           inspect(tail, pretty: true)
+  end
 
   test "every statement up/1 issues: no row written outside workshop_*, users named exactly as listed, host rows unchanged" do
     # From an empty database.
@@ -266,6 +358,12 @@ defmodule Workshop.MigrationSafetyTest do
     assert writes_outside_workshop(statements) == []
     refute Enum.any?(statements, &(&1 =~ "host_orders"))
     assert naming_users(statements) == @users_from_empty
+    assert_users_exclusive_last(statements)
+
+    assert Enum.filter(statements, &String.starts_with?(&1, "DO")) ==
+             Enum.map(@do_blocks, &String.trim/1)
+
+    refute Enum.any?(statements, &(&1 =~ ~r/\bEXECUTE\b/i))
     assert sums(db, "t.id, t.name") == before
     assert one(db, "SELECT count(*) FROM users WHERE workshop_role IS NOT NULL") == 0
 
@@ -292,6 +390,13 @@ defmodule Workshop.MigrationSafetyTest do
     assert writes_outside_workshop(statements) == []
     refute Enum.any?(statements, &(&1 =~ "host_orders"))
     assert naming_users(statements) == @users_from_adopted
+    assert_users_exclusive_last(statements)
+
+    assert Enum.take(statements, -2) == [
+             @drop_index,
+             "COMMENT ON TABLE public.workshop_threads IS '8'"
+           ]
+
     assert sums(ref) == before
 
     # A refused down changes nothing either.
@@ -308,6 +413,71 @@ defmodule Workshop.MigrationSafetyTest do
     assert sums(ref) == before
   end
 
+  test "a call that stops at v2 still drops the one-owner index, last" do
+    {ref, _} = fresh("workshop_test_audit_v2")
+    reference(ref)
+    migrate(ref, fn -> Workshop.Migration.adopt() end)
+    statements = audit(fn -> migrate(ref, fn -> Workshop.Migration.up(version: 2) end) end)
+    assert naming_users(statements) == [@drop_index]
+    assert_users_exclusive_last(statements)
+
+    assert one(
+             ref,
+             "SELECT count(*) FROM pg_indexes WHERE indexname = 'users_one_workshop_owner'"
+           ) ==
+             0
+  end
+
+  test "the down paths: no row written outside workshop_*, users named exactly as listed, locks before counts" do
+    {db, _} = fresh("workshop_test_audit_down")
+    users(db)
+    seed_host(db)
+    migrate(db, fn -> Workshop.Migration.up(version: 8) end)
+    before = sums(db, "t.id, t.name")
+
+    # Counted (nothing held): every table locked before any count.
+    statements = audit(fn -> migrate_down(db, fn -> Workshop.Migration.down(version: 1) end) end)
+    assert version(db) == :none
+    assert writes_outside_workshop(statements) == []
+    refute Enum.any?(statements, &(&1 =~ "host_orders"))
+    assert naming_users(statements) == @users_down_counted
+
+    locks =
+      for {s, i} <- Enum.with_index(statements), String.starts_with?(s, "LOCK TABLE"), do: i
+
+    first_count = Enum.find_index(statements, &String.starts_with?(&1, "SELECT count(*)"))
+    assert length(locks) == 15
+    assert Enum.max(locks) < first_count
+    assert sums(db, "t.id, t.name") == before
+
+    # With drop_data: true over data: the same drops, no lock or count.
+    migrate(db, fn -> Workshop.Migration.up(version: 8) end)
+    q(db, "UPDATE users SET workshop_role = 'owner' WHERE name = 'person1'")
+
+    statements =
+      audit(fn ->
+        migrate_down(db, fn -> Workshop.Migration.down(version: 1, drop_data: true) end)
+      end)
+
+    assert version(db) == :none
+    assert writes_outside_workshop(statements) == []
+    refute Enum.any?(statements, &(&1 =~ "host_orders"))
+    assert naming_users(statements) == @users_down_v1
+    assert sums(db, "t.id, t.name") == before
+  end
+
+  test "the write audit sees MERGE, COPY FROM and writes inside a DO block" do
+    assert writes_outside_workshop([
+             "MERGE INTO users u USING x ON true WHEN MATCHED THEN DELETE"
+           ]) !=
+             []
+
+    assert writes_outside_workshop(["COPY host_orders (id) FROM STDIN"]) != []
+    assert writes_outside_workshop(["COPY workshop_pins FROM STDIN"]) == []
+    assert writes_outside_workshop(["COPY host_orders TO STDOUT"]) == []
+    assert writes_outside_workshop(["DO $$ BEGIN UPDATE users SET name = 'x'; END $$"]) != []
+  end
+
   test "v1 over a users table that already holds the role column and its check issues no DDL on users" do
     {db, _} = fresh("workshop_test_audit_role_there")
     users(db)
@@ -322,7 +492,62 @@ defmodule Workshop.MigrationSafetyTest do
     users_ddl = naming_users(statements) -- [@catalog_column, @catalog_check]
 
     refute Enum.any?(users_ddl, &String.starts_with?(&1, "ALTER TABLE users")), inspect(users_ddl)
-    assert users_ddl == Enum.drop(@users_from_empty, 3)
+    assert users_ddl == @v1_tables ++ @later_tables ++ [@drop_index]
+  end
+
+  test "a decoy schema's same-named objects never make a check be skipped" do
+    {db, _} = fresh("workshop_test_decoy_schema")
+    users(db)
+    q(db, "CREATE SCHEMA decoy")
+    q(db, "CREATE TABLE decoy.users (id uuid PRIMARY KEY, workshop_role text)")
+
+    q(
+      db,
+      "ALTER TABLE decoy.users ADD CONSTRAINT users_workshop_role_known CHECK (#{@role_check})"
+    )
+
+    q(db, "CREATE UNIQUE INDEX users_one_workshop_owner ON decoy.users (workshop_role)")
+    q(db, "CREATE TABLE decoy.workshop_messages (kind text)")
+
+    for name <-
+          ~w(workshop_messages_author workshop_messages_approval_state workshop_messages_aside workshop_messages_agent workshop_messages_handover workshop_messages_move) do
+      q(db, "ALTER TABLE decoy.workshop_messages ADD CONSTRAINT #{name} CHECK (true)")
+    end
+
+    q(db, "CREATE TABLE decoy.workshop_releases (sha text)")
+    q(db, "ALTER TABLE decoy.workshop_releases ADD CONSTRAINT workshop_releases_sha CHECK (true)")
+
+    migrate(db, fn -> Workshop.Migration.up(version: 1) end)
+    migrate(db, fn -> Workshop.Migration.up(version: 8) end)
+
+    {lib, _} = fresh("workshop_test_decoy_lib")
+    users(lib)
+    migrate(lib, fn -> Workshop.Migration.up(version: 1) end)
+    migrate(lib, fn -> Workshop.Migration.up(version: 8) end)
+
+    assert public_shape(db) == public_shape(lib)
+  end
+
+  defp public_shape(pid) do
+    %{
+      columns:
+        q(pid, """
+        SELECT table_name, column_name, udt_name, is_nullable, column_default
+          FROM information_schema.columns WHERE table_schema = 'public'
+         ORDER BY table_name, ordinal_position
+        """),
+      constraints:
+        q(pid, """
+        SELECT c.relname, k.conname, pg_get_constraintdef(k.oid) FROM pg_constraint k
+          JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public' ORDER BY 1, 2
+        """),
+      indexes:
+        q(
+          pid,
+          "SELECT tablename, indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1, 2"
+        )
+    }
   end
 
   # ---- adopt ----
@@ -409,7 +634,8 @@ defmodule Workshop.MigrationSafetyTest do
         "ALTER TABLE workshop_messages DROP COLUMN withdrawn_at"
       )
 
-    assert message =~ "  workshop_messages:\n    missing column withdrawn_at timestamp null"
+    assert message =~
+             "  workshop_messages:\n    missing column withdrawn_at timestamp without time zone null"
   end
 
   test "adopt refuses a wrong type, with the diff" do
@@ -420,7 +646,91 @@ defmodule Workshop.MigrationSafetyTest do
       )
 
     assert message =~
-             "  workshop_threads:\n    column title: expected title text not null, found title varchar not null"
+             "  workshop_threads:\n    column title: expected title text not null, found title character varying(200) not null"
+  end
+
+  test "adopt compares full types, modifiers included" do
+    message =
+      drifted(
+        "workshop_test_adopt_typmod",
+        "ALTER TABLE workshop_messages ALTER COLUMN answered_at TYPE timestamp(3)"
+      )
+
+    assert message =~
+             "column answered_at: expected answered_at timestamp without time zone null, " <>
+               "found answered_at timestamp(3) without time zone null"
+  end
+
+  test "adopt refuses an invalid index" do
+    message =
+      drifted("workshop_test_adopt_invalid", [
+        "CREATE INDEX host_files_by_size ON workshop_files (size)",
+        "UPDATE pg_index SET indisvalid = false " <>
+          "WHERE indexrelid = 'public.host_files_by_size'::regclass"
+      ])
+
+    assert message =~
+             "  workshop_files:\n    index host_files_by_size is invalid (an interrupted build)"
+  end
+
+  test "adopt refuses a host table's foreign key into a Workshop table" do
+    message =
+      drifted(
+        "workshop_test_adopt_fk_in",
+        "ALTER TABLE host_orders ADD COLUMN thread_id bigint " <>
+          "REFERENCES workshop_threads(id) ON DELETE CASCADE"
+      )
+
+    assert message =~
+             "  workshop_threads:\n    foreign key host_orders_thread_id_fkey on public.host_orders references it"
+
+    assert message =~ "a delete here could reach that table's rows"
+  end
+
+  test "adopt refuses a trigger, a rule and row level security on a Workshop table" do
+    message =
+      drifted("workshop_test_adopt_hooks", [
+        "CREATE FUNCTION host_touch() RETURNS trigger LANGUAGE plpgsql AS " <>
+          "$$ BEGIN UPDATE host_orders SET note = 'touched'; RETURN NEW; END $$",
+        "CREATE TRIGGER host_on_message AFTER INSERT ON workshop_messages " <>
+          "FOR EACH ROW EXECUTE FUNCTION host_touch()",
+        "CREATE RULE host_on_release AS ON DELETE TO workshop_releases DO ALSO " <>
+          "DELETE FROM host_orders",
+        "ALTER TABLE workshop_reads ENABLE ROW LEVEL SECURITY",
+        "CREATE POLICY host_own_reads ON workshop_reads USING (true)"
+      ])
+
+    assert message =~ "  workshop_messages:\n    trigger host_on_message: not the library's"
+    assert message =~ "  workshop_releases:\n    rule host_on_release: not the library's"
+    assert message =~ "    row level security is enabled"
+    assert message =~ "    row level security policy host_own_reads"
+  end
+
+  test "adopt allows a view that reads the Workshop's tables, and names it" do
+    {db, _} = fresh("workshop_test_adopt_view")
+    reference(db)
+    q(db, "CREATE VIEW host_thread_titles AS SELECT id, title FROM workshop_threads")
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        migrate(db, fn -> Workshop.Migration.adopt() end)
+      end)
+
+    assert version(db) == "1"
+
+    assert log =~
+             "Views that read these tables (allowed; they only read): public.host_thread_titles"
+
+    # And it is named in a refusal too.
+    {two, _} = fresh("workshop_test_adopt_view_refused")
+    reference(two)
+    q(two, "CREATE VIEW host_thread_titles AS SELECT id, title FROM workshop_threads")
+    q(two, "ALTER TABLE workshop_messages DROP COLUMN spent_at")
+
+    error =
+      assert_raise ShapeError, fn -> migrate(two, fn -> Workshop.Migration.adopt() end) end
+
+    assert error.message =~ "public.host_thread_titles"
   end
 
   test "adopt refuses a missing constraint, with the diff" do
@@ -446,6 +756,7 @@ defmodule Workshop.MigrationSafetyTest do
 
     assert message =~ "  users:\n    missing constraint users_workshop_role_known CHECK"
     assert message =~ "  workshop_files:\n    extra column caption text null"
+    refute message =~ "Views that read"
     assert message =~ "    extra unique index workshop_files_caption: CREATE UNIQUE INDEX"
     assert message =~ "  workshop_reads:\n    missing constraint workshop_reads_user_id_fkey"
 
@@ -552,6 +863,27 @@ defmodule Workshop.MigrationSafetyTest do
     migrate(empty, fn -> Workshop.Migration.up(version: 8) end)
     migrate_down(empty, fn -> Workshop.Migration.down(version: 1) end)
     assert version(empty) == :none
+  end
+
+  test "a version out of range is refused before anything" do
+    {db, _} = fresh("workshop_test_version_range")
+    users(db)
+    migrate(db, fn -> Workshop.Migration.up(version: 8) end)
+
+    for bad <- [0, -1, 9, "1", nil] do
+      error =
+        assert_raise ArgumentError, fn ->
+          migrate_down(db, fn -> Workshop.Migration.down(version: bad) end)
+        end
+
+      assert error.message =~ "version must be an integer from 1 to 8"
+
+      assert_raise ArgumentError, fn ->
+        migrate(db, fn -> Workshop.Migration.up(version: bad) end)
+      end
+    end
+
+    assert version(db) == "8"
   end
 
   # ---- locks ----

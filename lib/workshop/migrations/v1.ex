@@ -37,17 +37,18 @@ defmodule Workshop.Migrations.V1 do
 
   @role_check "workshop_role IS NULL OR workshop_role IN ('owner', 'member')"
 
-  def up, do: up(one_owner_index: true)
+  def up do
+    tables()
+    users(one_owner_index: true)
+  end
 
   @doc """
-  `one_owner_index: false` leaves out the one-owner index, for a run that
-  goes on to v2 (which drops it) in the same migration: the host's `users`
-  is then never indexed only to be unindexed. The shape at v2 and after is
-  the same either way.
+  The Workshop's own v1 tables (no statement on `users` but their foreign
+  keys to it). `Workshop.Migration.up/1` runs these first and `users/1`
+  last, so the ACCESS EXCLUSIVE lock on `users` is taken just before the
+  commit.
   """
-  def up(opts) do
-    users(Keyword.fetch!(opts, :one_owner_index))
-
+  def tables do
     create_if_not_exists table(:workshop_threads, primary_key: false) do
       add :id, :bigserial, primary_key: true
       add :title, :text, null: false
@@ -178,17 +179,22 @@ defmodule Workshop.Migrations.V1 do
     end
   end
 
-  # The host's users table: the catalog is read first, and a statement is
-  # issued only for what is missing, so a users table that already holds
-  # the role column, its check (and the index) sees no DDL and no lock.
-  # When both are missing they are added in one statement: one lock, one
-  # check of the (all null) column.
-  defp users(one_owner_index) do
-    column? = exists?("SELECT 1 FROM information_schema.columns
-       WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'workshop_role'")
+  @doc """
+  The host's users table: the catalog is read first, and a statement is
+  issued only for what is missing, so a users table that already holds
+  the role column, its check (and the index) sees no DDL and no lock.
+  When both are missing they are added in one statement: one lock, one
+  check of the (all null) column. `one_owner_index: false` leaves out the
+  one-owner index, for a run that goes on to v2 (which drops it): users is
+  then never indexed only to be unindexed. The catalog is read for the
+  `users` that `to_regclass` resolves, never another schema's.
+  """
+  def users(opts) do
+    column? = exists?("SELECT 1 FROM pg_attribute
+       WHERE attrelid = to_regclass('users') AND attname = 'workshop_role' AND NOT attisdropped")
 
     check? = exists?("SELECT 1 FROM pg_constraint
-       WHERE conname = 'users_workshop_role_known' AND conrelid = 'public.users'::regclass")
+       WHERE conname = 'users_workshop_role_known' AND conrelid = to_regclass('users')")
 
     case {column?, check?} do
       {true, true} ->
@@ -207,9 +213,9 @@ defmodule Workshop.Migrations.V1 do
     end
 
     # One owner at most: the one account whose tap approves.
-    if one_owner_index and
-         not exists?("SELECT 1 FROM pg_indexes
-            WHERE schemaname = 'public' AND indexname = 'users_one_workshop_owner'") do
+    if Keyword.fetch!(opts, :one_owner_index) and
+         not exists?("SELECT 1 FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
+            WHERE x.indrelid = to_regclass('users') AND i.relname = 'users_one_workshop_owner'") do
       create unique_index(:users, [:workshop_role],
                where: "workshop_role = 'owner'",
                name: :users_one_workshop_owner
@@ -224,7 +230,8 @@ defmodule Workshop.Migrations.V1 do
     execute("""
     DO $$
     BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '#{name}') THEN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '#{name}'
+                       AND conrelid = to_regclass('#{table}')) THEN
         ALTER TABLE #{table} ADD CONSTRAINT #{name} CHECK (#{check});
       END IF;
     END $$
