@@ -21,6 +21,8 @@ folders and the lock; the one-line test then holds them.
 - docs/agent.md, "Skills": load `workshop-the-loop` at the start of every
   session.
 
+## 0.3.2
+
 Follow-ups to the skills. No migration (the migration version stays 9).
 
 What a host must do: `mix workshop.skills --write` and commit the result

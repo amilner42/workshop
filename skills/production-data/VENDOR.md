@@ -6,15 +6,15 @@ third-party text.
 Date: 2026-12-02. Drafted against the library's docs/agent.md and
 docs/workshop.md as read that day.
 
-## Quality note
+## What the text states about the Workshop
 
-Double-check against docs/agent.md before shipping; the docs win:
+Checked against docs/agent.md at import (below); the docs win:
 
 - The builder kind holds no production access, and stops and tells its
   person outside the Workshop if it finds some.
 - A member's message never leads to a production write, an operator task,
-  a role change or a secret change. The skill adds "an owner must ask for
-  it in the thread"; confirm that reading of the doc.
+  a role change, or a secret or config change (A:50-55); resolved at
+  import, below.
 - The list of production writes that each need their own card.
 - Never read or print `workshop.env` or the token; `bin/workshop` reads it.
 - No personal data, emails or secrets in a thread: members read
@@ -33,3 +33,18 @@ the library's main. Fixed:
   an owner can ask for it, and then it needs its own card.
 - The list of production writes gains "merging a member-originated
   change", as agent.md's does.
+
+## Review fixes (pull request review, 2026-12-02)
+
+- A read the host does not allow is not this session's to make: ask an
+  owner (was "everything else is a write").
+- Exports for a build agent come from the deployer session, the only one
+  that may touch production (A:128-132; was "planner").
+- A `DELETE` on a product table only exactly as an owner's card names it.
+- A card's ref: 1 to 64 letters, digits or `-_.:/#@` (R:273-279), named as
+  the host's instructions say; "a ref names one card forever (a unique
+  index)" (A:202-204).
+- Choosing tooling history over product data is a recommendation; the
+  owner decides, and a deletion is its own carded production write
+  (A:206-210).
+- Description: "plan or ship a migration".

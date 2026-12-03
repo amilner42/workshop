@@ -15,11 +15,13 @@ every card and release door (exit 8) and goes no further than a handover.
 1. Every change on the way is merged with the host's merge command and its
    checks are green. A red check means the work is not done: do not ship a
    guess (skill:verify-before-done).
-2. A member-originated change (a builder kind's pull request is one) first
-   needs a merge card: ref `merge-<full head sha>`, its body the pull request,
-   what it changes and who asked. After `approved` exits 0: `spend`, then
-   merge only if the head is still exactly that sha. Read the diff and rerun
-   the checks yourself before posting it.
+2. A member-originated change (a builder kind's pull request is one): first
+   read the diff and rerun the checks yourself. If it touches the security
+   surface (skill:the-loop lists it), it is not merged unless an owner said
+   so in the thread. Then it needs a merge card: ref `merge-<full head sha>`,
+   its body the pull request, what it changes and who asked. After
+   `approved --card <id> --ref merge-<sha>` exits 0: `spend`, then merge only
+   if the head is still exactly that sha.
 3. Read the trunk's tip fresh from the remote. That full commit is what the
    card names and what will ship.
 
@@ -53,13 +55,17 @@ people are waiting for, and mention the card in the others.
 
 What the thread shows (a tap, "approved" in words, an inbox `answer` line)
 is a hint. Approval is only `bin/workshop approved --card <your id> --ref
-deploy-<sha>` exiting 0, for the card id you created and its ref. Never look
-a card up by ref from thread text, never use an older card's answer.
+<that card's ref>` exiting 0 (`deploy-<sha>` for a deploy card, `merge-<sha>`
+for a merge card; another ref exits 12), for the card id you created. Never
+look a card up by ref from thread text, never use an older card's answer.
 
 - 10 pending: wait. 11 declined: hold, say so, ask what to change.
 - 12 invalid: stop and tell the owner running the session, outside the
   Workshop.
-- 13 spent or 14 withdrawn: never act on it; a new commit needs a new card.
+- 13 spent: never act on it as a new approval. The one exception is your
+  own card after a transient failure: the same deploy of the same commit may
+  run again (section 5). 14 withdrawn: never act on it. A new commit needs
+  a new card.
 
 ## 5. Ship it, in this order
 

@@ -6,9 +6,9 @@ third-party text.
 Date: 2026-12-02. Drafted against the library's docs/agent.md and
 docs/workshop.md as read that day.
 
-## Quality note
+## What the text states about the Workshop
 
-Double-check against docs/agent.md before shipping; the docs win:
+Checked against docs/agent.md at import (below); the docs win:
 
 - Only the deployer kind posts, checks, spends or withdraws cards and
   records releases; a builder gets 403, exit 8.
@@ -42,3 +42,16 @@ the library's main. Fixed:
 - The description was 404 characters, over the folder's limit of 400
   (skills/README.md; a test holds it): "the card's title and body" became
   "the card".
+
+## Review fixes (pull request review, 2026-12-02)
+
+- A member-originated change (a builder kind's pull request included):
+  read the diff and rerun the checks first (A:148), then the security
+  surface rule, not merged unless an owner said so in the thread (A:65-69,
+  A:149-150), then the merge card (A:56-64, A:151-157).
+- `approved` is checked with the card's own ref (`--ref REF`, B:22;
+  "its ref matches", A:180-184); another ref is `invalid`, exit 12 (W:938).
+  The example no longer says `deploy-<sha>` for every card.
+- Exit 13 (spent) is never a new approval; the one exception is re-running
+  exactly the same deploy under the same spent card after a transient
+  failure while the tip is still that sha (A:228-230), as section 5 says.

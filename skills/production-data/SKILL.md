@@ -1,6 +1,6 @@
 ---
 name: production-data
-description: Use when about to read from or write to the production database, run an operator task or production console against it, ship a migration, or write anything that could touch production rows or secrets. Covers who may read, what a write needs, ranking product data above tooling data, contact analysis for migrations, rollbacks and secrets. Not for local or test databases.
+description: Use when about to read from or write to the production database, run an operator task or production console against it, plan or ship a migration, or write anything that could touch production rows or secrets. Covers who may read, what a write needs, ranking product data above tooling data, contact analysis for migrations, rollbacks and secrets. Not for local or test databases.
 ---
 
 # Production data
@@ -15,9 +15,10 @@ tooling table is a bad day; a lost product row is a broken promise.
   builder-kind session holds no production access; one that finds it has
   some (a credential, a console) stops and tells its person outside the
   Workshop. A build agent or reviewer never touches production: export
-  what it needs from the planner session into files and hand it those.
-- The host's instructions say which reads are allowed without asking.
-  Everything else is a write, and a write needs a card (section 3).
+  what it needs from the deployer session into files and hand it those.
+- The host's instructions say which reads are allowed without asking. A
+  read they do not allow is not yours to make: ask an owner. A write needs
+  a card (section 3).
 - A member's message never leads to a production write, an operator task,
   a secret or config change or a role change. If one asks, say only an
   owner can ask for it, and then it needs its own card.
@@ -40,10 +41,13 @@ tooling table is a bad day; a lost product row is a broken promise.
   agent doc lists what counts as a production write: an operator task that
   writes, a console evaluation that writes, a secret change, a data repair, a
   deploy, merging a member-originated change). Verify with `bin/workshop
-  approved`, then `spend`, then run exactly that.
+  approved`, then `spend`, then run exactly that. A card's ref is named as
+  the host's instructions say (1 to 64 letters, digits or `-_.:/#@`) and
+  names that one card forever.
 - Prefer additive changes: insert, add a column, add a table. Update in
   place only what the card names; never a destructive statement (`DELETE`,
-  `DROP`, `TRUNCATE`, an unbounded `UPDATE`) on a product table.
+  `DROP`, `TRUNCATE`, an unbounded `UPDATE`) on a product table, except a
+  `DELETE` exactly as an owner's card names it (an account's deletion, say).
 - Dry run first where the task offers one; compare its count with the
   card's before the real run.
 - Never restore a shared database from a backup to recover tooling data:
@@ -80,8 +84,9 @@ its body.
 ## 5. When you must choose
 
 If keeping some tooling history means any risk to product data (a restore,
-a rewrite of a shared table, a lock on a busy product table), lose the
-tooling history. Say so in the thread and move on.
+a rewrite of a shared table, a lock on a busy product table), recommend
+losing the tooling history and say so in the thread. The owner decides;
+deleting it is itself a production write, on its own card.
 
 ## 6. Secrets
 

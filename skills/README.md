@@ -27,7 +27,8 @@ loosen them, and are written here, from practice. **Stack skills** are
 technology know-how (PostgreSQL, Ecto, Phoenix, Elm, accessibility,
 debugging) that holds in any app on that stack, whether or not it carries
 the Workshop; several adapt checked third-party material. An agent starts
-every session with `the-loop`, which points at the rest.
+every session working through the Workshop with `the-loop`, which points
+at the rest.
 
 ## The rules of this folder
 

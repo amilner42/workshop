@@ -11,9 +11,11 @@ first, let them pick, then build to the picked image.
 
 ## 1. Make mocks from the real thing
 
-- Start from the real app where you can: a temporary local change on a
-  scratch branch that is never merged, or a static page styled with the
-  host's real tokens, fonts and shared pieces (skill:frontend-components).
+- Start from the real app where you can: a temporary local change to it,
+  made by a build agent on a scratch branch never merged to the trunk
+  (skill:briefing-a-builder), or a static page outside the product code,
+  which the planner may make itself, styled with the host's real tokens,
+  fonts and shared pieces (skill:frontend-components).
   A mock in another style lies about the result.
 - Fill it with real-looking content at realistic extremes: the largest
   number a real account has, an empty state, a long name, a single item,
@@ -36,16 +38,16 @@ first, let them pick, then build to the picked image.
 
 Post them in the thread: `bin/workshop send --thread T --text "..." --image
 a.png --image b.png` (up to ten; the Workshop's docs give the limits). Use
-`--reply` choices for the options so a pick is one tap. A pick is a choice of
-design, not an approval to ship.
+`--reply` choices (up to four, each at most 40 characters) for the options so a
+pick is one tap. A pick is a choice of design, not an approval to ship.
 
 ## 3. Iterate in small rounds
 
 - Change only what the person asked to change; repost the whole set so the
   current version is always one message.
-- Expect "less text". In the interface: one short sentence that lands, no
-  explanation of how it works; mechanics live behind a tap. Cut words before
-  adding any.
+- Try less text first; it is a default worth trying, not a rule. In the
+  interface: one short sentence that lands, no explanation of how it works;
+  mechanics live behind a tap. Cut words before adding any.
 - When a person corrects a mock, say in one line what changed.
 - Keep the rounds small and quick; three quick rounds beat one long one.
 
@@ -63,9 +65,11 @@ Real data breaks designs that mocks did not. A chart that looked right on
 invented numbers flattened to a line on a real account whose one value
 dwarfed the rest. After the release:
 
-- Open the live page with the heaviest real case you can reach (the
-  largest account, the longest list, the oldest data) at phone size.
-- If it breaks, say so in the thread and fix it; do not wait to be told.
+- Open the live page with the heaviest real case you may read (the host's
+  instructions say what you may read): the largest account, the longest
+  list, the oldest data, at phone size.
+- If it breaks, say so in the thread; do not wait to be told. The fix is a
+  new change through the loop, with its own card (skill:the-loop).
 - Say what you could not look at (an account you may not open, a size you
   did not try).
 
