@@ -39,9 +39,25 @@ ink). Nothing else: no new port, no overlay, no Config field.
 - **Live**: the lobby's truth line restates lines and citations at once;
   **the bell** marks a truth's entry by what happened.
 - **The people's wire** gains, additively: `truths` (`"on"` or `"off"`)
-  on every list answer; `state=unreviewed` and `state=flagged` on `GET
-  truths`; `confirmed` and `reviewed` on a cited truth; `event` on a
-  truth's bell entry (docs/workshop.md, "The wire: people", "The bell").
+  on every list answer; `truth_id` on every thread of people's list, a
+  thread read and a dispute's answer (the thread's own column: which
+  truth it corrects, null otherwise); `correction_thread_id` and `may`
+  (what this reader may do, from the rules the doors enforce) on a
+  person's truth; `state=unreviewed` and `state=flagged` on `GET truths`;
+  `confirmed`, `reviewed` and `confirmed_at_ms` on a cited truth; `event`
+  on a truth's bell entry (docs/workshop.md, "The wire: people", "The
+  bell"). The agent's wire is unchanged.
+- **`wrong-<number>` is kept for correction threads**: refused as a
+  rename (422) and never taken as a new thread's title, by an agent or a
+  person (docs/workshop.md, "Thread names").
+- **The client draws what the server says**: actions from `may`,
+  correction threads from `truth_id`, never a title or a name; Confirm on
+  Verify these re-confirms what still holds; a builder's truth always
+  carries its author and "unreviewed"; live changes patch rows in place
+  ("N new or changed · Show" for the rest); reason boxes close on Escape
+  and give the focus back; a broken truth on a message reads as absent;
+  bidirectional and invisible characters are not drawn in a truth's
+  words. The gallery and `bin/gallery` stay out of the hex package.
 - **A dev-only gallery** (`elm/gallery`, `bin/gallery`) draws every
   surface from fixtures in light and dark; `bin/check-client` compiles it.
 

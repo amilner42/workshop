@@ -1128,14 +1128,21 @@ a.ws-truth-state:focus-visible { outline: 2px solid var(--focus-ring); outline-o
   margin: 6px 0 4px 24px; padding: 10px 12px; border: 1px solid var(--ws-line); border-radius: var(--round-lg);
   background: var(--ws-panel); display: flex; flex-direction: column; gap: 6px;
 }
+.ws-ask-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .ws-ask-label { font-size: var(--fs-sm); font-weight: 700; color: var(--fg); }
+/* Characters left, near the limit: its room kept (no shift as it shows). */
+.ws-ask-left { flex: none; min-width: 7ch; text-align: right; font-size: var(--fs-xs); color: var(--ws-muted); font-variant-numeric: tabular-nums; }
 .ws-ask-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .ws-ask-input {
-  flex: 1 1 100%; min-width: 0; height: 36px; box-sizing: border-box; padding: 0 10px; font: inherit; font-size: 16px;
+  width: 100%; min-width: 0; height: 36px; box-sizing: border-box; padding: 0 10px; font: inherit; font-size: 16px;
   color: var(--fg); background: var(--ws-field); border: 1px solid var(--ws-line); border-radius: var(--round-md);
 }
 .ws-ask-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; border-color: var(--border-strong); }
-.ws-ask-error { margin: 0; min-height: 1.4em; font-size: var(--fs-sm); line-height: 1.4; color: var(--fg-error); }
+/* The refusal's room: two lines (the server's longest sentence at 320px),
+   so it appears without moving what follows. */
+.ws-ask-error { margin: 0; min-height: 2.8em; font-size: var(--fs-sm); line-height: 1.4; color: var(--fg-error); }
+/* At a phone's width the longest refusal takes three lines: their room. */
+@media (max-width: 400px) { .ws-ask-error { min-height: 4.2em; } }
 .ws-ask-note { margin: 0; font-size: var(--fs-xs); color: var(--ws-muted); }
 .ws-agent-btn.is-busy, .ws-agent-btn[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .ws-kn .ws-ask { margin-left: 0; }
@@ -1171,7 +1178,9 @@ a.ws-truth-state:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .ws-strip.is-open .ws-ico-chevron-down { transform: rotate(180deg); }
 .ws-strip-list { list-style: none; margin: 0; padding: 0; }
 .ws-strip-item { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 6px 0 14px; border-top: 1px solid var(--ws-line); }
-.ws-strip-line { flex: 1 1 auto; min-width: 0; padding: 8px 0; font-size: var(--fs-sm); color: var(--fg); text-decoration: none; overflow-wrap: anywhere; }
+.ws-strip-line { flex: 1 1 auto; min-width: 0; padding: 8px 0; display: flex; flex-direction: column; gap: 1px; font-size: var(--fs-sm); color: var(--fg); text-decoration: none; overflow-wrap: anywhere; }
+.ws-strip-by { font-size: var(--fs-xs); color: var(--ws-muted); }
+.ws-strip-error { margin: 0; padding: 10px 14px; font-size: var(--fs-sm); color: var(--fg-error); }
 .ws-strip-line:hover { text-decoration: underline; }
 .ws-strip-unpin {
   flex: none; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--round-md);
@@ -1198,9 +1207,15 @@ a.ws-truth-state:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .ws-correction-links dt { color: var(--ws-muted); }
 .ws-correction-links dd { margin: 0; overflow-wrap: anywhere; }
 .ws-correction-links a, .ws-kn-pointer a { color: var(--link); }
-.ws-correction-foot { flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; }
-.ws-correction-foot .ws-hold.is-busy { opacity: 0.6; }
-.ws-correction-error { flex-basis: 100%; margin: 0; min-height: 1.3em; font-size: var(--fs-xs); color: var(--fg-error); text-align: right; }
+/* The foot keeps the card's 48px: a refusal stands beside the button, in
+   the same height (two lines at most at 320px), so nothing grows. */
+.ws-correction-foot { flex-wrap: nowrap; justify-content: flex-end; }
+.ws-correction-foot .ws-hold { flex: none; }
+.ws-correction-foot .ws-hold.is-busy { opacity: 0.6; cursor: progress; }
+.ws-correction-error {
+  flex: 1 1 auto; min-width: 0; margin: 0; font-size: var(--fs-xs); line-height: 16px; max-height: 32px; overflow: hidden;
+  color: var(--fg-error); text-align: right;
+}
 
 /* A correction thread's row in the list; a truth's bell entry. */
 .ws-archived-tag.is-correction { display: inline-flex; align-items: center; gap: 4px; color: var(--ws-warn-fg); }
@@ -1220,6 +1235,13 @@ a.ws-truth-state:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .ws-kn-input { flex: 1; min-width: 0; height: 100%; border: 0; padding: 0; background: transparent; font: inherit; font-size: 16px; color: var(--fg); outline: none; }
 .ws-kn-input::placeholder { color: var(--ws-hint); }
 .ws-kn-tags { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; min-height: 34px; align-items: center; }
+/* A row that scrolls sideways (the tags, the five lists): its last 24px
+   fade, so a cut item says more are there; its end scrolls clear. */
+.ws-scroll-row {
+  -webkit-mask-image: linear-gradient(to right, var(--fg) calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to right, var(--fg) calc(100% - 24px), transparent);
+  padding-right: 24px; box-sizing: border-box; scroll-padding-inline: 24px;
+}
 .ws-kn-tags::-webkit-scrollbar { display: none; }
 .ws-kn-tag { flex: none; }
 .ws-tabs.is-sub {
@@ -1229,8 +1251,17 @@ a.ws-truth-state:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .ws-tabs.is-sub .ws-tab { flex: none; height: 40px; padding: 0 8px; font: inherit; font-size: var(--fs-sm); font-weight: 700; background: none; border: 0; cursor: pointer; color: var(--fg-muted); }
 .ws-tabs.is-sub .ws-tab.is-on { color: var(--fg-strong); }
 .ws-kn-panel { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.ws-kn-note { margin: 0; font-size: var(--fs-xs); color: var(--ws-muted); }
-.ws-kn-notice { margin: 0; min-height: 1.3em; font-size: var(--fs-xs); color: var(--fg-error); }
+/* The tab's note, and on the same line (its room kept) "N new or changed"
+   when the lobby told of changes the list has no row for. */
+.ws-kn-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin: 0; font-size: var(--fs-xs); color: var(--ws-muted); }
+.ws-kn-note-words { min-width: 0; }
+.ws-kn-fresh { flex: none; min-height: 28px; font-size: var(--fs-xs); }
+.ws-kn-fresh:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; border-radius: var(--round-sm); }
+.ws-kn-fresh.is-room { width: 0; }
+.ws-kn-refused { margin: 6px 0 0; font-size: var(--fs-xs); color: var(--fg-error); }
+.ws-kn-card .ws-kn-refused { min-height: 1.4em; }
+.ws-kn-more { display: flex; flex-direction: column; align-items: center; }
+.ws-kn-more-error { margin: 0; min-height: 1.4em; font-size: var(--fs-xs); color: var(--fg-error); }
 .ws-kn-skel { height: 58px; margin: 6px 0; }
 .ws-kn-card-skel { height: 220px; margin: 0; }
 .ws-kn-empty { margin-top: 12vh; }
@@ -1257,11 +1288,11 @@ a.ws-truth-state:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .ws-kn-card { max-width: none; margin: 0; }
 .ws-kn-card-state { display: inline-flex; align-items: center; gap: 8px; }
 .ws-kn-chip {
-  flex: none; font-family: var(--family-pixel); font-size: 8px; letter-spacing: 0.08em; padding: 4px 6px 3px; border-radius: var(--round-sm);
+  flex: none; font-family: var(--family-pixel); font-size: var(--fs-xs); letter-spacing: 0.08em; padding: 4px 6px 3px; border-radius: var(--round-sm);
   background: var(--surface-sunken); color: var(--ws-muted);
 }
 .ws-kn-chip.is-live { background: var(--success-soft); color: var(--success-fg); }
-.ws-kn-chip.is-disputed { color: var(--ws-warn-fg); }
+.ws-kn-chip.is-disputed, .ws-kn-chip.is-unreviewed { color: var(--ws-warn-fg); }
 .ws-kn-pinned-word { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); font-weight: 600; color: var(--ws-muted); }
 .ws-kn-use { margin: 0 0 8px; font-size: var(--fs-sm); color: var(--fg-secondary); overflow-wrap: anywhere; }
 .ws-kn-use strong { color: var(--fg); }
@@ -1273,8 +1304,14 @@ a.ws-truth-state:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 }
 .ws-kn-provenance dt { color: var(--ws-muted); }
 .ws-kn-provenance dd { margin: 0; color: var(--fg); overflow-wrap: anywhere; }
+/* A phone: each label over its value, so the values keep the width. */
+@media (max-width: 400px) {
+  .ws-kn-provenance { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .ws-kn-provenance dt { margin-top: 8px; font-size: var(--fs-xs); }
+  .ws-kn-provenance dt:first-child { margin-top: 0; }
+}
 .ws-kn-section { padding: 12px 14px; border: 1px solid var(--ws-line); border-radius: var(--round-xl); background: var(--ws-panel); min-width: 0; }
-.ws-kn-eyebrow { margin: 0 0 8px; font-family: var(--family-pixel); font-size: 9px; font-weight: 400; letter-spacing: 0.08em; color: var(--ws-muted); }
+.ws-kn-eyebrow { margin: 0 0 8px; font-family: var(--family-pixel); font-size: var(--fs-xs); font-weight: 400; letter-spacing: 0.08em; color: var(--ws-muted); }
 .ws-kn-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-sm); }
 .ws-kn-section .ws-agent-actions { margin-top: 10px; }
 .ws-kn-flag-who { font-weight: 700; color: var(--fg); }
@@ -1292,3 +1329,10 @@ a.ws-kn-step-line { text-decoration: line-through; }
 @media (prefers-reduced-motion: reduce) {
   .ws-cited-toggle .ws-ico, .ws-strip-toggle .ws-ico-chevron-down { transition: none; }
 }
+/* Three tabs, the gear and the plus on one line at 320px. */
+@media (max-width: 360px) {
+  .ws-list-head { gap: 0; padding-left: 0; padding-right: 2px; }
+  .ws-list-head .ws-tab { padding: 0 7px; gap: 5px; }
+  .ws-list-head .ws-icon-btn { width: 40px; }
+}
+.ws-kn-standing .ws-truth-state { white-space: nowrap; }

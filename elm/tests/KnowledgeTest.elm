@@ -58,7 +58,7 @@ bo =
 
 thread : Int -> String -> Thread
 thread id title =
-    { id = id, title = title, lastMessageMs = now, lastMessageId = 1, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Just ann.id, starterAgent = Nothing, messages = 1, releases = 0, participants = [], pinned = False }
+    { id = id, title = title, lastMessageMs = now, lastMessageId = 1, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Just ann.id, starterAgent = Nothing, messages = 1, releases = 0, participants = [], pinned = False, truthId = Nothing }
 
 
 correctionThread : Thread
@@ -67,7 +67,7 @@ correctionThread =
         t =
             thread 305 "wrong-40"
     in
-    { t | startedBy = Nothing }
+    { t | startedBy = Nothing, truthId = Just 40 }
 
 
 listing : String -> String -> Bool -> W.Listing
@@ -98,6 +98,35 @@ truth id line =
     , retiredReason = Nothing
     , flags = []
     , reads = 3
+    , correctionThread = Nothing
+    , may = Nothing
+    }
+
+
+{-| What the server's `may` says for these fixtures: an owner `u-ann`, a
+member `u-bo` whose own agent is "Bo's agent".
+-}
+withMay : String -> String -> Truth -> Truth
+withMay role me t =
+    let
+        isLive =
+            t.state == "active"
+
+        disputed =
+            t.state == "disputed"
+    in
+    { t
+        | may =
+            Just
+                { confirm = isLive && not (role == "member" && t.author.name == "Bo's agent" && me == bo.id)
+                , dispute = isLive
+                , dismiss = t.flags /= []
+                , keep = disputed && role == "owner" && me /= bo.id
+                , withdraw = disputed && me == bo.id
+                , pin = role == "owner" && isLive && not t.pinned
+                , unpin = role == "owner" && t.pinned
+                , retire = role == "owner" && (isLive || disputed)
+                }
     }
 
 
@@ -122,7 +151,7 @@ saved id t =
 
 cite : Truth -> T.Cite
 cite t =
-    { id = t.id, line = t.line, state = t.state, author = t.author, createdAt = t.createdAt, confirmed = t.confirmed, reviewed = t.reviewed }
+    { id = t.id, line = t.line, state = t.state, author = t.author, createdAt = t.createdAt, confirmed = t.confirmed, reviewed = t.reviewed, confirmedAt = t.confirmedAt }
 
 
 step : Page.Msg -> Page.Model -> Page.Model
@@ -220,6 +249,8 @@ suite =
         , live
         , bell
         , routes
+        , review
+        , msgIds
         ]
 
 
@@ -551,7 +582,7 @@ rowTruths =
 knowledgeOf : String -> String -> Page.Model
 knowledgeOf role me =
     start Route.Knowledge role me True
-        |> step (KnowledgeMsg (Knowledge.GotList 1 (Ok { truths = rowTruths, tags = [ ( "deploy", 1 ), ( "ui", 3 ) ], more = Just 50 })))
+        |> step (KnowledgeMsg (Knowledge.GotList 1 (Ok { truths = List.map (withMay role me) rowTruths, tags = [ ( "deploy", 1 ), ( "ui", 3 ) ], more = Just 50 })))
 
 
 knowledgeTab : Test
@@ -606,7 +637,7 @@ knowledgeTab =
                         , Query.has [ id "ws-kn-confirm-45" ]
                         , Query.findAll [ id "ws-kn-confirm-43" ] >> Query.count (Expect.equal 0)
                         ]
-        , test "a member confirms only what nobody has, and never their own agent's" <|
+        , test "a member: Confirm only where the server's may says (never their own agent's), and only while nobody has" <|
             \_ ->
                 knowledgeOf "member" bo.id
                     |> html
@@ -619,19 +650,20 @@ knowledgeTab =
             \_ ->
                 knowledgeOf "owner" ann.id
                     |> step (KnowledgeMsg (Knowledge.Act 42 "confirm"))
-                    |> step (KnowledgeMsg (Knowledge.Acted 42 (Ok (truth 42 "Short phones keep the main layout." |> (\t -> { t | confirmed = Just { days = 0, byRole = "owner" }, reviewed = True })))))
+                    |> step (KnowledgeMsg (Knowledge.Acted 42 (Ok (truth 42 "Short phones keep the main layout." |> withMay "owner" ann.id |> (\t -> { t | confirmed = Just { days = 0, byRole = "owner" }, reviewed = True, confirmedAt = Just now })))))
                     |> html
                     |> Expect.all
                         [ Query.findAll [ id "ws-kn-confirm-42" ] >> Query.count (Expect.equal 0)
-                        , Query.find [ id "ws-kn-row-42" ] >> Query.has [ text "confirmed today" ]
+                        , Query.find [ id "ws-kn-row-42" ] >> Query.has [ text "confirmed just now" ]
                         ]
-        , test "a refused confirm is the server's sentence" <|
+        , test "a refused confirm is the server's sentence, on the row that was used" <|
             \_ ->
                 knowledgeOf "member" bo.id
                     |> step (KnowledgeMsg (Knowledge.Act 42 "confirm"))
                     |> step (KnowledgeMsg (Knowledge.Acted 42 (Err (Api.ApiError { code = "own_agent", message = "Not your own agent's truth." }))))
                     |> html
-                    |> Query.find [ class "ws-kn-notice" ]
+                    |> Query.find [ id "ws-kn-row-42" ]
+                    |> Query.find [ id "ws-kn-refused-42" ]
                     |> Query.has [ text "Not your own agent's truth." ]
         , test "each tab is its own list (its note), and a list asked before the tab changed is not drawn" <|
             \_ ->
@@ -697,7 +729,7 @@ storyOf t =
 paged : String -> String -> Truth -> Page.Model
 paged role me t =
     start (Route.Truth t.id) role me True
-        |> step (KnowledgeMsg (Knowledge.GotStory t.id (Ok (storyOf t))))
+        |> step (KnowledgeMsg (Knowledge.GotStory t.id (Ok (storyOf (withMay role me t)))))
 
 
 flagged : Truth
@@ -739,7 +771,7 @@ truthPage =
                 paged "owner" ann.id flagged
                     |> html
                     |> Expect.all
-                        (List.map (\i -> Query.has [ id i ]) [ "ws-truth-confirm", "ws-truth-wrong", "ws-truth-unpin", "ws-truth-retire" ])
+                        (List.map (\i -> Query.has [ id i ]) [ "ws-truth-confirm", "ws-wrong-page-17", "ws-truth-unpin", "ws-truth-retire" ])
         , test "an owner, unpinned: Pin" <|
             \_ ->
                 paged "owner" ann.id { flagged | pinned = False }
@@ -751,7 +783,7 @@ truthPage =
                     |> html
                     |> Expect.all
                         [ Query.has [ id "ws-truth-confirm" ]
-                        , Query.has [ id "ws-truth-wrong" ]
+                        , Query.has [ id "ws-wrong-page-17" ]
                         , Query.findAll [ id "ws-truth-unpin" ] >> Query.count (Expect.equal 0)
                         , Query.findAll [ id "ws-truth-retire" ] >> Query.count (Expect.equal 0)
                         ]
@@ -782,7 +814,7 @@ truthPage =
                     |> html
                     |> Expect.all
                         [ Query.find [ id "ws-truth-card" ] >> Query.has [ class "is-struck", text "REPLACED", text "#212" ]
-                        , Query.findAll [ id "ws-truth-wrong" ] >> Query.count (Expect.equal 0)
+                        , Query.findAll [ id "ws-wrong-page-17" ] >> Query.count (Expect.equal 0)
                         , Query.findAll [ id "ws-truth-retire" ] >> Query.count (Expect.equal 0)
                         ]
         , test "Retire asks for a reason inline, and says when it is missing" <|
@@ -791,7 +823,7 @@ truthPage =
                     |> step (KnowledgeMsg Knowledge.StartRetire)
                     |> step (KnowledgeMsg Knowledge.RetireSend)
                     |> html
-                    |> Query.find [ id "ws-retire" ]
+                    |> Query.find [ id "ws-ask-retire" ]
                     |> Query.has [ text "Why does it end?", text "Say why it is retired." ]
         , test "a truth that is not there" <|
             \_ ->
@@ -818,7 +850,7 @@ correctionOf outcome state =
 
 inCorrection : String -> String -> T.Correction -> Page.Model
 inCorrection role me c =
-    opened role me correctionThread [ message 1 (Person { id = bo.id, name = "Bo", role = Just "member" }) "Changed." ] (Just c)
+    opened role me correctionThread [ message 1 (Person { id = bo.id, name = "Bo", role = Just "member" }) "Changed." ] (Just { c | truth = withMay role me c.truth })
 
 
 correction : Test
@@ -1099,4 +1131,284 @@ routes =
                     |> Tuple.first
                     |> html
                     |> Expect.all [ Query.findAll [ id "ws-knowledge" ] >> Query.count (Expect.equal 0), Query.find [ id "ws-tab-inbox" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-selected" "true") ] ]
+        ]
+
+
+
+-- EVERY ROW SAYS ITS MESSAGE
+
+
+msgIds : Test
+msgIds =
+    test "every message row says its message: a truth line and a dispute line carry data-msg-id" <|
+        \_ ->
+            let
+                d =
+                    message 8 (Agent W.deployer) "Bo says a truth used here is wrong (#305)."
+            in
+            opened "member" bo.id (thread 7 "R") [ saved 6 (truth 42 "A"), { d | kind = "dispute" } ] Nothing
+                |> html
+                |> Expect.all
+                    [ Query.find [ id "ws-truth-6" ] >> Query.has [ attribute (Html.Attributes.attribute "data-msg-id" "6") ]
+                    , Query.find [ class "ws-quiet" ] >> Query.has [ attribute (Html.Attributes.attribute "data-msg-id" "8"), text "Bo says a truth used here is wrong (#305)." ]
+                    ]
+
+
+
+-- THE REVIEW'S FIXES
+
+
+review : Test
+review =
+    describe "after review"
+        [ test "H1: a correction thread is the server's truth_id, never its title: no starter and wrong-12 is no badge" <|
+            \_ ->
+                let
+                    t =
+                        thread 9 "wrong-12"
+                in
+                Page.init config Route.Inbox
+                    |> Tuple.first
+                    |> step (GotListing (Ok { role = "owner", me = ann.id, shortcuts = [], threads = [ { t | startedBy = Nothing }, correctionThread ], more = Nothing, people = [], truthsOn = True }))
+                    |> html
+                    |> Expect.all
+                        [ Query.findAll [ class "is-correction" ] >> Query.count (Expect.equal 1)
+                        , Query.find [ class "is-correction" ] >> Query.has [ text "Correction" ]
+                        ]
+        , test "H1: being corrected links to the correction thread the truth names, else the server's truth_id" <|
+            \_ ->
+                [ ( truth 40 "L" |> in_ "disputed" |> (\t -> { t | correctionThread = Just 777 }), "/workshop/t/777" )
+                , ( truth 40 "L" |> in_ "disputed", "/workshop/t/305" )
+                , ( truth 41 "L" |> in_ "disputed", "/workshop/knowledge/41" )
+                ]
+                    |> List.map
+                        (\( t, path ) ->
+                            opened "member" bo.id (thread 7 "R") [ saved 5 t ] Nothing
+                                |> html
+                                |> Query.find [ id "ws-truth-5" ]
+                                |> Query.find [ class "ws-truth-state" ]
+                                |> Query.has [ attribute (Html.Attributes.href path) ]
+                        )
+                    |> List.map (\e -> \_ -> e)
+                    |> (\checks -> Expect.all checks ())
+        , test "H1: the thread read's truth_id is kept when a send answers without it" <|
+            \_ ->
+                [ W.threadDecoder ]
+                    |> List.map (\d -> D.decodeString d "{\"id\":1,\"title\":\"x\",\"last_message_ms\":1,\"last_message_id\":1,\"truth_id\":40}" |> Result.map .truthId)
+                    |> Expect.equal [ Ok (Just 40) ]
+        , test "H3: Verify these offers Confirm on a truth an owner reviewed, and shows confirmed just now after" <|
+            \_ ->
+                let
+                    verify =
+                        knowledgeOf "owner" ann.id
+                            |> step (KnowledgeMsg (Knowledge.PickTab Knowledge.Verify))
+                            |> step (KnowledgeMsg (Knowledge.GotList 2 (Ok { truths = List.map (withMay "owner" ann.id) rowTruths, tags = [], more = Nothing })))
+                in
+                Expect.all
+                    [ \m -> m |> html |> Query.has [ id "ws-kn-confirm-43" ]
+                    , \m ->
+                        m
+                            |> step (KnowledgeMsg (Knowledge.Act 43 "confirm"))
+                            |> step (KnowledgeMsg (Knowledge.Acted 43 (Ok (truth 43 "The gate command runs every suite." |> withMay "owner" ann.id |> (\t -> { t | confirmed = Just { days = 0, byRole = "owner" }, reviewed = True, confirmedAt = Just (now - 30000) })))))
+                            |> html
+                            |> Query.find [ id "ws-kn-row-43" ]
+                            |> Query.has [ text "confirmed just now", id "ws-kn-confirm-43" ]
+                    ]
+                    verify
+        , test "H3: the truth's page offers Confirm on any live truth the server says may be confirmed" <|
+            \_ ->
+                paged "owner" ann.id (flagged |> (\t -> { t | confirmed = Just { days = 9, byRole = "owner" }, reviewed = True }))
+                    |> html
+                    |> Query.has [ id "ws-truth-confirm" ]
+        , test "M1: a builder's truth says whose and unreviewed: rows, cited lines, the strip, the page's chip" <|
+            \_ ->
+                let
+                    kit =
+                        truth 46 "Kit wrote this." |> (\t -> { t | author = { kind = "builder", name = "Kit's agent" }, pinned = True })
+
+                    m =
+                        message 4 (Agent W.deployer) "Used it."
+                in
+                Expect.all
+                    [ \_ ->
+                        start Route.Knowledge "owner" ann.id True
+                            |> step (KnowledgeMsg (Knowledge.GotList 1 (Ok { truths = [ kit ], tags = [], more = Nothing })))
+                            |> html
+                            |> Query.find [ id "ws-kn-row-46" ]
+                            |> Query.has [ text "Kit's agent · read 3 · 4 min old · ", text "unreviewed" ]
+                    , \_ ->
+                        opened "owner" ann.id (thread 8 "S") [ { m | cites = [ cite kit ] } ] Nothing
+                            |> step (ToggleCites 4)
+                            |> html
+                            |> Query.find [ id "ws-cited-4" ]
+                            |> Query.has [ text "Kit's agent", text "unreviewed" ]
+                    , \_ ->
+                        start Route.Inbox "owner" ann.id True
+                            |> step (GotPinned (Ok [ kit ]))
+                            |> step NewThread
+                            |> step ToggleStrip
+                            |> html
+                            |> Query.find [ id "ws-strip-list" ]
+                            |> Query.has [ text "Kit's agent", text " · unreviewed" ]
+                    , \_ ->
+                        paged "owner" ann.id kit
+                            |> html
+                            |> Query.find [ id "ws-truth-card" ]
+                            |> Query.has [ text "LIVE", text "UNREVIEWED" ]
+                    ]
+                    ()
+        , test "M2: a change to a listed truth reads it again and patches its row in place; More's pages stay" <|
+            \_ ->
+                let
+                    base =
+                        knowledgeOf "owner" ann.id
+                            |> step (KnowledgeMsg Knowledge.More)
+                            |> step (KnowledgeMsg (Knowledge.GotMore 1 (Ok { truths = [ truth 90 "From page two." ], tags = [], more = Nothing })))
+
+                    lobby =
+                        Incoming (E.object [ ( "type", E.string "activity" ), ( "payload", E.object [ ( "kind", E.string "truth" ), ( "id", E.int 42 ), ( "state", E.string "disputed" ), ( "pinned", E.bool True ) ] ) ])
+
+                    patched =
+                        base
+                            |> step lobby
+                            |> step (KnowledgeMsg (Knowledge.GotOne 42 (Ok (storyOf (truth 42 "Short phones keep the main layout." |> in_ "disputed")))))
+                            |> html
+                in
+                Expect.all
+                    [ Query.findAll [ class "ws-kn-row" ] >> Query.count (Expect.equal 5)
+                    , Query.find [ id "ws-kn-row-42" ] >> Query.has [ class "is-struck", text "being corrected" ]
+                    , Query.has [ id "ws-kn-row-90" ]
+                    , Query.findAll [ id "ws-kn-fresh" ] >> Query.count (Expect.equal 0)
+                    ]
+                    patched
+        , test "M2: a truth the list has no row for is counted, shown only when asked" <|
+            \_ ->
+                let
+                    born =
+                        Incoming (E.object [ ( "type", E.string "activity" ), ( "payload", E.object [ ( "kind", E.string "truth" ), ( "id", E.int 99 ), ( "state", E.string "active" ), ( "pinned", E.bool False ) ] ) ])
+
+                    counted =
+                        knowledgeOf "owner" ann.id |> step born |> step born
+                in
+                Expect.all
+                    [ \m -> m |> html |> Query.find [ id "ws-kn-fresh" ] |> Query.has [ text "2 new or changed · Show" ]
+                    , \m -> m |> html |> Query.findAll [ class "ws-kn-row" ] |> Query.count (Expect.equal 4)
+                    , \m -> m |> step (KnowledgeMsg Knowledge.ShowFresh) |> html |> Query.findAll [ id "ws-kn-fresh" ] |> Query.count (Expect.equal 0)
+                    ]
+                    counted
+        , test "M3: Escape in the reason's box cancels it; its control has the id the focus returns to" <|
+            \_ ->
+                let
+                    asking =
+                        opened "member" bo.id (thread 7 "R") [ saved 6 (truth 42 "A") ] Nothing |> step (Wrong "m6" 42) |> html
+                in
+                Expect.all
+                    [ Query.find [ id "ws-ask-m6-42" ] >> Event.simulate (Event.custom "keydown" (E.object [ ( "key", E.string "Escape" ) ])) >> Event.expect AskCancel
+                    , Query.has [ id (T.wrongId "m6" 42) ]
+                    ]
+                    asking
+        , test "M3: the characters left show near the limit, in a room kept for them" <|
+            \_ ->
+                [ ( String.repeat 1700 "a", "" ), ( String.repeat 1900 "a", "100 left" ) ]
+                    |> List.map
+                        (\( words, left ) ->
+                            opened "member" bo.id (thread 7 "R") [ saved 6 (truth 42 "A") ] Nothing
+                                |> step (Wrong "m6" 42)
+                                |> step (AskReason words)
+                                |> html
+                                |> Query.find [ class "ws-ask-left" ]
+                                |> Query.has [ text left ]
+                        )
+                    |> List.map (\e -> \_ -> e)
+                    |> (\checks -> Expect.all checks ())
+        , test "M4: a malformed truth, cites or correction degrade to absent, never a failed read" <|
+            \_ ->
+                Expect.all
+                    [ \_ ->
+                        D.decodeValue W.messageDecoder (messageJson [ ( "truth", E.object [ ( "id", E.string "x" ) ] ), ( "cites", E.list identity [ E.object [ ( "id", E.int 1 ) ], E.object [ ( "id", E.int 2 ), ( "line", E.string "Kept." ), ( "state", E.string "active" ) ] ] ) ])
+                            |> Result.map (\m -> ( m.truth == Nothing, List.map .line m.cites ))
+                            |> Expect.equal (Ok ( True, [ "Kept." ] ))
+                    , \_ ->
+                        D.decodeValue W.messageDecoder (messageJson [ ( "cites", E.string "nope" ) ])
+                            |> Result.map .cites
+                            |> Expect.equal (Ok [])
+                    , \_ ->
+                        D.decodeValue T.maybeCorrectionDecoder (E.object [ ( "truth", E.int 3 ) ])
+                            |> Expect.equal (Ok Nothing)
+                    , \_ ->
+                        D.decodeValue T.truthDecoder (truthJson [ ( "reads", E.object [ ( "cites", E.int 2 ) ] ), ( "confirmed_by", E.object [ ( "name", E.string "Bo" ) ] ), ( "flags", E.list identity [ E.int 1 ] ), ( "may", E.object [ ( "confirm", E.bool True ) ] ) ])
+                            |> Result.map (\t -> ( t.reads, t.confirmedBy, Maybe.map .confirm t.may ))
+                            |> Expect.equal (Ok ( 2, Just { name = "Bo", role = "" }, Just True ))
+                    , \_ ->
+                        D.decodeValue W.messageDecoder (messageJson [ ( "truth", E.object [ ( "id", E.string "x" ) ] ) ])
+                            |> Result.map (\m -> Page.rows Time.utc now "u" [ m ] |> List.length)
+                            |> Expect.equal (Ok 2)
+                    ]
+                    ()
+        , test "L1: a failed pinned read, unpin and More say the server's sentence" <|
+            \_ ->
+                Expect.all
+                    [ \_ ->
+                        start Route.Inbox "owner" ann.id True
+                            |> step (GotPinned (Err Api.NetworkError))
+                            |> step NewThread
+                            |> html
+                            |> Query.find [ id "ws-strip-error" ]
+                            |> Query.has [ text "Lost the connection. Try again." ]
+                    , \_ ->
+                        start Route.Inbox "owner" ann.id True
+                            |> step (GotPinned (Ok [ truth 70 "A" |> (\t -> { t | pinned = True }) ]))
+                            |> step NewThread
+                            |> step (Unpin 70)
+                            |> step (Unpinned (Err (Api.ApiError { code = "changed", message = "That truth changed meanwhile." })))
+                            |> html
+                            |> Query.find [ id "ws-strip-error" ]
+                            |> Query.has [ text "That truth changed meanwhile." ]
+                    , \_ ->
+                        knowledgeOf "owner" ann.id
+                            |> step (KnowledgeMsg Knowledge.More)
+                            |> step (KnowledgeMsg (Knowledge.GotMore 1 (Err Api.NetworkError)))
+                            |> html
+                            |> Query.find [ id "ws-kn-more-error" ]
+                            |> Query.has [ text "Lost the connection. Try again." ]
+                    ]
+                    ()
+        , test "L2: Keep it stays busy until the thread is read again" <|
+            \_ ->
+                let
+                    c =
+                        correctionOf Nothing "disputed"
+
+                    kept =
+                        inCorrection "owner" ann.id c |> step Keep |> step (Kept (Ok c.truth))
+                in
+                Expect.all
+                    [ \m -> m |> html |> Query.find [ id "ws-keep" ] |> Query.has [ class "is-busy" ]
+                    , \m ->
+                        m
+                            |> step (GotThread (Ok { role = "owner", me = ann.id, thread = correctionThread, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], correction = Just c }))
+                            |> html
+                            |> Query.find [ id "ws-keep" ]
+                            |> Query.hasNot [ class "is-busy" ]
+                    ]
+                    kept
+        , test "L3: the client draws what the server's may says, no more (a member told they may pin sees Pin)" <|
+            \_ ->
+                start (Route.Truth 17) "member" bo.id True
+                    |> step (KnowledgeMsg (Knowledge.GotStory 17 (Ok (storyOf (flagged |> (\t -> { t | pinned = False, may = Just { confirm = False, dispute = False, dismiss = False, keep = False, withdraw = False, pin = True, unpin = False, retire = False } }))))))
+                    |> html
+                    |> Expect.all
+                        [ Query.has [ id "ws-truth-pin" ]
+                        , Query.findAll [ id "ws-truth-confirm" ] >> Query.count (Expect.equal 0)
+                        , Query.findAll [ id "ws-truth-dismiss" ] >> Query.count (Expect.equal 0)
+                        ]
+        , test "L5: a line's bidirectional and invisible characters are not drawn" <|
+            \_ ->
+                T.clean "Use \u{202E}evil\u{202C} \u{200B}words\u{2066}" |> Expect.equal "Use evil words"
+        , test "L6: a pinned row says so to a screen reader" <|
+            \_ ->
+                knowledgeOf "owner" ann.id |> html |> Query.find [ id "ws-kn-row-42" ] |> Query.find [ class "ws-sr-only" ] |> Query.has [ text "Pinned: " ]
+        , test "L6: the fourth list says what it lists" <|
+            \_ ->
+                knowledgeOf "owner" ann.id |> html |> Query.find [ id "ws-kn-tab-flagged" ] |> Query.has [ text "Disputed and flagged" ]
         ]

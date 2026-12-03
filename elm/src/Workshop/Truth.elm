@@ -11,6 +11,7 @@ module Workshop.Truth exposing
     , LineConfig
     , Link
     , Listing
+    , May
     , Story
     , StripConfig
     , Truth
@@ -19,8 +20,11 @@ module Workshop.Truth exposing
     , ageWords
     , askView
     , authorWords
+    , byBuilder
     , citeDecoder
     , citedView
+    , citesDecoder
+    , clean
     , confirmation
     , correctionDecoder
     , correctionView
@@ -31,11 +35,17 @@ module Workshop.Truth exposing
     , lineView
     , listingDecoder
     , mayConfirm
+    , mayOf
+    , maybeCorrectionDecoder
+    , maybeTruthDecoder
+    , reasonForm
     , retire
+    , standing
     , storyDecoder
     , storyFetch
     , stripView
     , truthDecoder
+    , wrongId
     )
 
 {-| The knowledge base as people read it (docs/workshop.md, "Truths", "The
@@ -121,6 +131,28 @@ type alias Truth =
     , retiredReason : Maybe String
     , flags : List Flag
     , reads : Int
+
+    -- The open dispute's correction thread (the server's; Nothing: none)
+    , correctionThread : Maybe Int
+
+    -- What this reader may do with it, as the server decides (`may`);
+    -- Nothing where the wire does not say (a thread's lines)
+    , may : Maybe May
+    }
+
+
+{-| What the reader may do with a truth now, as the server's doors decide
+it (`may` on the people's wire): the client draws only these.
+-}
+type alias May =
+    { confirm : Bool
+    , dispute : Bool
+    , dismiss : Bool
+    , keep : Bool
+    , withdraw : Bool
+    , pin : Bool
+    , unpin : Bool
+    , retire : Bool
     }
 
 
@@ -134,6 +166,7 @@ type alias Cite =
     , createdAt : Int
     , confirmed : Maybe Confirmed
     , reviewed : Bool
+    , confirmedAt : Maybe Int
     }
 
 
@@ -234,9 +267,62 @@ flagDecoder : Decoder Flag
 flagDecoder =
     D.map4 Flag
         (D.field "id" D.int)
-        (D.at [ "by", "name" ] D.string)
+        (D.oneOf [ D.at [ "by", "name" ] D.string, D.succeed "An agent" ])
         (D.field "reason" D.string)
         (optional "at_ms" D.int 0)
+
+
+{-| A list whose broken items are left out rather than failing it.
+-}
+tolerantList : Decoder a -> Decoder (List a)
+tolerantList item =
+    D.oneOf
+        [ D.list (D.oneOf [ D.map Just item, D.succeed Nothing ]) |> D.map (List.filterMap identity)
+        , D.succeed []
+        ]
+
+
+{-| How often agents read it: what the wire says of `cites`, `gets` and
+`finds`, each 0 when absent or not a number.
+-}
+readsDecoder : Decoder Int
+readsDecoder =
+    let
+        part name =
+            D.oneOf [ D.field name D.int, D.succeed 0 ]
+    in
+    D.oneOf [ D.map3 (\c g f -> c + g + f) (part "cites") (part "gets") (part "finds"), D.succeed 0 ]
+
+
+mayDecoder : Decoder May
+mayDecoder =
+    let
+        flag name =
+            D.oneOf [ D.field name D.bool, D.succeed False ]
+    in
+    D.map8 May (flag "confirm") (flag "dispute") (flag "dismiss") (flag "keep") (flag "withdraw") (flag "pin") (flag "unpin") (flag "retire")
+
+
+{-| A message's `truth`: a malformed or newer-shaped one is absent (the
+line then draws as its words), never a failed message.
+-}
+maybeTruthDecoder : Decoder (Maybe Truth)
+maybeTruthDecoder =
+    D.oneOf [ D.nullable truthDecoder, D.succeed Nothing ]
+
+
+{-| A message's `cites`: each one that cannot be read is left out.
+-}
+citesDecoder : Decoder (List Cite)
+citesDecoder =
+    tolerantList citeDecoder
+
+
+{-| A thread read's `correction`: one that cannot be read is absent.
+-}
+maybeCorrectionDecoder : Decoder (Maybe Correction)
+maybeCorrectionDecoder =
+    D.oneOf [ D.nullable correctionDecoder, D.succeed Nothing ]
 
 
 {-| A truth on people's wire. Its `flags` are the open flags with their
@@ -267,6 +353,8 @@ truthDecoder =
             , retiredReason = Nothing
             , flags = []
             , reads = 0
+            , correctionThread = Nothing
+            , may = Nothing
             }
         )
         (D.field "id" D.int)
@@ -292,39 +380,52 @@ truthDecoder =
                             , replaces = replaces
                         }
                     )
-                    (optional "confirmed" (D.nullable confirmedDecoder) Nothing)
+                    (D.oneOf [ D.field "confirmed" (D.nullable confirmedDecoder), D.succeed Nothing ])
                     (optional "reviewed" D.bool False)
-                    (optional "asked_in" (D.nullable (D.at [ "by", "name" ] D.string)) Nothing)
+                    (D.oneOf [ D.field "asked_in" (D.nullable (D.at [ "by", "name" ] D.string)), D.succeed Nothing ])
                     (optional "thread_id" (D.nullable D.int) Nothing)
                     (optional "created_at_ms" D.int 0)
                     (optional "confirmed_at_ms" (D.nullable D.int) Nothing)
-                    (optional "confirmed_by" (D.nullable (D.map2 (\n r -> { name = n, role = r }) (D.field "name" D.string) (D.field "role" D.string))) Nothing)
+                    (D.oneOf
+                        [ D.field "confirmed_by"
+                            (D.nullable
+                                (D.map2 (\n r -> { name = n, role = r })
+                                    (D.oneOf [ D.field "name" D.string, D.succeed "Someone" ])
+                                    (D.oneOf [ D.field "role" D.string, D.succeed "" ])
+                                )
+                            )
+                        , D.succeed Nothing
+                        ]
+                    )
                     (optional "replaces" (D.nullable D.int) Nothing)
             )
         |> D.andThen
             (\t ->
-                D.map5
-                    (\replacedBy ended reason flags reads ->
-                        { t | replacedBy = replacedBy, endedAt = ended, retiredReason = reason, flags = flags, reads = reads }
+                D.map7
+                    (\replacedBy ended reason flags reads correction may ->
+                        { t | replacedBy = replacedBy, endedAt = ended, retiredReason = reason, flags = flags, reads = reads, correctionThread = correction, may = may }
                     )
                     (optional "replaced_by" (D.nullable D.int) Nothing)
                     (optional "ended_at_ms" (D.nullable D.int) Nothing)
                     (optional "retired_reason" (D.nullable D.string) Nothing)
-                    (D.oneOf [ D.field "flags" (D.list flagDecoder), D.succeed [] ])
-                    (optional "reads" (D.map3 (\c g f -> c + g + f) (D.field "cites" D.int) (D.field "gets" D.int) (D.field "finds" D.int)) 0)
+                    (D.oneOf [ D.field "flags" (tolerantList flagDecoder), D.succeed [] ])
+                    (D.oneOf [ D.field "reads" readsDecoder, D.succeed 0 ])
+                    (D.oneOf [ D.field "correction_thread_id" (D.nullable D.int), D.succeed Nothing ])
+                    (D.oneOf [ D.field "may" (D.map Just mayDecoder), D.succeed Nothing ])
             )
 
 
 citeDecoder : Decoder Cite
 citeDecoder =
-    D.map7 Cite
+    D.map8 Cite
         (D.field "id" D.int)
         (D.field "line" D.string)
         (D.field "state" D.string)
-        (optional "author" whoDecoder { kind = "deployer", name = "Agent" })
+        (D.oneOf [ D.field "author" whoDecoder, D.succeed { kind = "deployer", name = "Agent" } ])
         (optional "created_at_ms" D.int 0)
-        (optional "confirmed" (D.nullable confirmedDecoder) Nothing)
-        (optional "reviewed" D.bool False)
+        (D.oneOf [ D.field "confirmed" (D.nullable confirmedDecoder), D.succeed Nothing ])
+        (D.oneOf [ D.field "reviewed" D.bool, D.succeed False ])
+        (D.oneOf [ D.field "confirmed_at_ms" (D.nullable D.int), D.succeed Nothing ])
 
 
 linkDecoder : Decoder Link
@@ -501,6 +602,33 @@ isLive t =
     t.state == "active"
 
 
+{-| A truth's words as they are drawn: the characters that can reorder or
+hide text (bidirectional controls, zero-width and invisible characters)
+left out, so a line cannot pass for another. The server stores what it
+stores; this is only what is shown.
+-}
+clean : String -> String
+clean words =
+    String.filter (\c -> not (hidden (Char.toCode c))) words
+
+
+hidden : Int -> Bool
+hidden code =
+    (code >= 0x200B && code <= 0x200F)
+        || (code >= 0x202A && code <= 0x202E)
+        || (code >= 0x2060 && code <= 0x2069)
+        || code
+        == 0xFEFF
+        || code
+        == 0xAD
+        || code
+        == 0x061C
+        || code
+        == 0x034F
+        || code
+        == 0x180E
+
+
 {-| "The agent" (the main agent), "Bo's agent" (a builder: the server's
 name) or "Starter".
 -}
@@ -511,16 +639,23 @@ authorWords who =
             "The agent"
 
         _ ->
-            who.name
+            clean who.name
+
+
+{-| Whether a builder wrote it: its text always goes with its author.
+-}
+byBuilder : { a | author : Who } -> Bool
+byBuilder t =
+    t.author.kind == "builder"
 
 
 {-| Where a truth stands with people: `unreviewed` (a builder's no owner
-has confirmed), `unconfirmed` (nobody has) or `confirmed` (with how long
-ago in `long`).
+has confirmed), `unconfirmed` (nobody has) or `confirmed`; with `long`,
+how long ago ("confirmed just now", "confirmed 3 h", "confirmed 9 d").
 -}
-confirmation : Bool -> { a | author : Who, confirmed : Maybe Confirmed, reviewed : Bool } -> ( String, String )
-confirmation long t =
-    if t.author.kind == "builder" && not t.reviewed then
+confirmation : Int -> Bool -> { a | author : Who, confirmed : Maybe Confirmed, reviewed : Bool, confirmedAt : Maybe Int } -> ( String, String )
+confirmation now long t =
+    if byBuilder t && not t.reviewed then
         ( "is-unreviewed", "unreviewed" )
 
     else
@@ -530,21 +665,26 @@ confirmation long t =
 
             Just c ->
                 ( "is-confirmed"
-                , if long then
-                    "confirmed " ++ daysWords c.days
+                , if not long then
+                    "confirmed"
+
+                  else if c.days >= 1 then
+                    "confirmed " ++ String.fromInt c.days ++ " d"
 
                   else
-                    "confirmed"
+                    case t.confirmedAt |> Maybe.map (ageWords now) of
+                        Just "" ->
+                            "confirmed today"
+
+                        Just "just now" ->
+                            "confirmed just now"
+
+                        Just words ->
+                            "confirmed " ++ words
+
+                        Nothing ->
+                            "confirmed today"
                 )
-
-
-daysWords : Int -> String
-daysWords days =
-    if days < 1 then
-        "today"
-
-    else
-        String.fromInt days ++ " d"
 
 
 {-| A truth's age: "just now", "4 min", "3 h", "12 d".
@@ -571,19 +711,124 @@ ageWords now at =
         String.fromInt (minutes // (24 * 60)) ++ " d"
 
 
-{-| Whether the reader may confirm it: a live truth, not confirmed by an
-owner yet (an owner) or by anyone yet (a member), and never a member's
-own builder's (the server says so too: 403 `own_agent`).
+{-| What the reader may do with a truth: the server's `may` where the wire
+says it; where it does not (a thread's lines), only what any role-holder
+may ask of a live truth (dispute it, confirm it), the doors deciding.
 -}
-mayConfirm : { role : String, myName : String } -> Truth -> Bool
-mayConfirm reader t =
-    isLive t
-        && (if reader.role == "owner" then
-                not t.reviewed
+mayOf : Truth -> May
+mayOf t =
+    case t.may of
+        Just m ->
+            m
 
-            else
-                t.confirmed == Nothing && t.author.name /= reader.myName ++ "'s agent"
-           )
+        Nothing ->
+            { confirm = isLive t, dispute = isLive t, dismiss = False, keep = False, withdraw = False, pin = False, unpin = False, retire = False }
+
+
+mayConfirm : Truth -> Bool
+mayConfirm t =
+    (mayOf t).confirm
+
+
+
+-- A REASON, INLINE ("Wrong?", Retire)
+
+
+{-| A short reason asked for in place (never a dialog): a labelled box,
+the send and Cancel, how many characters are left near the limit, and the
+server's refusal in a line kept for it (two lines' room, so nothing moves
+when it appears). Escape cancels; the page moves the focus in on open and
+back to the control that opened it.
+-}
+reasonForm :
+    { key : String
+    , label : String
+    , placeholder : String
+    , limit : Int
+    , value : String
+    , busy : Bool
+    , error : Maybe String
+    , send : String
+    , note : Maybe String
+    , onInput : String -> msg
+    , onSend : msg
+    , onCancel : msg
+    }
+    -> Html msg
+reasonForm f =
+    let
+        left =
+            f.limit - String.length f.value
+
+        escape =
+            E.preventDefaultOn "keydown"
+                (D.field "key" D.string
+                    |> D.andThen
+                        (\k ->
+                            if k == "Escape" then
+                                D.succeed ( f.onCancel, True )
+
+                            else
+                                D.fail "other"
+                        )
+                )
+    in
+    Html.form [ class "ws-ask", id ("ws-ask-" ++ f.key), E.onSubmit f.onSend, escape ]
+        [ Html.div [ class "ws-ask-head" ]
+            [ Html.label [ class "ws-ask-label", A.for ("ws-ask-input-" ++ f.key) ] [ Html.text f.label ]
+            , Html.span [ class "ws-ask-left", A.attribute "aria-live" "polite" ]
+                [ Html.text
+                    (if left <= f.limit // 10 then
+                        String.fromInt (max 0 left) ++ " left"
+
+                     else
+                        ""
+                    )
+                ]
+            ]
+        , Html.input
+            [ id ("ws-ask-input-" ++ f.key)
+            , class "ws-ask-input"
+            , A.value f.value
+            , A.maxlength f.limit
+            , A.placeholder f.placeholder
+            , A.attribute "autocomplete" "off"
+            , A.attribute "aria-describedby" ("ws-ask-error-" ++ f.key)
+            , A.attribute "aria-invalid"
+                (if f.error /= Nothing then
+                    "true"
+
+                 else
+                    "false"
+                )
+            , E.onInput f.onInput
+            ]
+            []
+        , Html.div [ class "ws-ask-row" ]
+            [ Html.button
+                [ A.type_ "submit"
+                , class "ws-agent-btn is-primary ws-ask-send"
+                , classList [ ( "is-busy", f.busy ) ]
+                , A.attribute "aria-disabled"
+                    (if f.busy then
+                        "true"
+
+                     else
+                        "false"
+                    )
+                ]
+                [ Html.text f.send ]
+            , Html.button [ A.type_ "button", class "ws-agent-btn", E.onClick f.onCancel ] [ Html.text "Cancel" ]
+            ]
+        , Html.p [ class "ws-ask-error", id ("ws-ask-error-" ++ f.key), A.attribute "role" "status" ]
+            [ Html.text (Maybe.withDefault "" f.error) ]
+        , case f.note of
+            Just words ->
+                Html.p [ class "ws-ask-note" ] [ Html.text words ]
+
+            Nothing ->
+                Html.text ""
+        ]
 
 
 
@@ -610,59 +855,43 @@ type alias AskConfig msg =
     }
 
 
-{-| The reason's box and its two buttons, under the truth. The error's
-line is always there (empty), so nothing moves when the server refuses.
+{-| The id of a "Wrong?" control (the focus comes back to it).
+-}
+wrongId : String -> Int -> String
+wrongId at truthId =
+    "ws-wrong-" ++ at ++ "-" ++ String.fromInt truthId
+
+
+{-| The reason's box, under the truth.
 -}
 askView : AskConfig msg -> Ask -> Html msg
 askView cfg ask =
-    let
-        key =
-            ask.at ++ "-" ++ String.fromInt ask.truthId
-    in
-    Html.form [ class "ws-ask", id ("ws-ask-" ++ key), E.onSubmit cfg.onSend ]
-        [ Html.label [ class "ws-ask-label", A.for ("ws-ask-input-" ++ key) ] [ Html.text "What is wrong with it?" ]
-        , Html.div [ class "ws-ask-row" ]
-            [ Html.input
-                [ id ("ws-ask-input-" ++ key)
-                , class "ws-ask-input"
-                , A.value ask.reason
-                , A.maxlength 2000
-                , A.placeholder "A short reason (optional)"
-                , A.attribute "autocomplete" "off"
-                , A.attribute "aria-describedby" ("ws-ask-error-" ++ key)
-                , E.onInput cfg.onReason
-                ]
-                []
-            , Html.button
-                [ A.type_ "submit"
-                , class "ws-agent-btn is-primary ws-ask-send"
-                , classList [ ( "is-busy", ask.busy ) ]
-                , A.attribute "aria-disabled"
-                    (if ask.busy then
-                        "true"
-
-                     else
-                        "false"
-                    )
-                ]
-                [ Html.text "Dispute" ]
-            , Html.button [ A.type_ "button", class "ws-agent-btn", E.onClick cfg.onCancel ] [ Html.text "Cancel" ]
-            ]
-        , Html.p [ class "ws-ask-error", id ("ws-ask-error-" ++ key), A.attribute "role" "status" ]
-            [ Html.text (Maybe.withDefault "" ask.error) ]
-        , Html.p [ class "ws-ask-note" ] [ Html.text "The agents stop reading it at once, and a thread opens to correct it." ]
-        ]
+    reasonForm
+        { key = ask.at ++ "-" ++ String.fromInt ask.truthId
+        , label = "What is wrong with it?"
+        , placeholder = "A short reason (optional)"
+        , limit = 2000
+        , value = ask.reason
+        , busy = ask.busy
+        , error = ask.error
+        , send = "Dispute"
+        , note = Just "The agents stop reading it at once, and a thread opens to correct it."
+        , onInput = cfg.onReason
+        , onSend = cfg.onSend
+        , onCancel = cfg.onCancel
+        }
 
 
 {-| The "Wrong?" control: it keeps its room whether it is offered or not,
 so a line never moves as its truth changes state.
 -}
-wrongButton : { offered : Bool, label : String, onWrong : msg, open : Bool } -> Html msg
+wrongButton : { offered : Bool, at : String, truthId : Int, label : String, onWrong : msg, open : Bool } -> Html msg
 wrongButton w =
     if w.offered then
         Html.button
             [ A.type_ "button"
             , class "ws-wrong"
+            , id (wrongId w.at w.truthId)
             , A.attribute "aria-label" ("Wrong? " ++ w.label)
             , A.attribute "aria-expanded"
                 (if w.open then
@@ -685,6 +914,7 @@ wrongButton w =
 
 type alias LineConfig msg =
     { href : Int -> String
+    , thread : Int -> String
     , correction : Int -> Maybe String
     , now : Int
     , mayDispute : Bool
@@ -695,17 +925,25 @@ type alias LineConfig msg =
 
 
 {-| What a truth that is no longer live says instead of its confirmation,
-and where it leads: being corrected (its correction thread, else its own
-page), replaced by another (that one's page), retired.
+and where it leads: being corrected (its correction thread, as the server
+names it, else its own page), replaced by another (that one's page),
+retired.
 -}
-endedWords : { href : Int -> String, correction : Int -> Maybe String } -> { a | id : Int, state : String } -> Maybe Int -> Maybe (Html msg)
-endedWords cfg t replacedBy =
+endedWords : { href : Int -> String, thread : Int -> String, correction : Int -> Maybe String } -> { a | id : Int, state : String } -> Maybe Int -> Maybe Int -> Maybe (Html msg)
+endedWords cfg t replacedBy correctionThread =
     case t.state of
         "disputed" ->
             Just
                 (Html.a
                     [ class "ws-truth-state is-disputed"
-                    , A.href (cfg.correction t.id |> Maybe.withDefault (cfg.href t.id))
+                    , A.href
+                        (case correctionThread of
+                            Just thread ->
+                                cfg.thread thread
+
+                            Nothing ->
+                                cfg.correction t.id |> Maybe.withDefault (cfg.href t.id)
+                        )
                     ]
                     [ Html.text "being corrected" ]
                 )
@@ -733,6 +971,22 @@ endedWords cfg t replacedBy =
 dot : Html msg
 dot =
     Html.span [ class "ws-truth-dot", A.attribute "aria-hidden" "true" ] [ Html.text " · " ]
+
+
+{-| Where it stands: its end (with its link) or its confirmation.
+-}
+standing : { href : Int -> String, thread : Int -> String, correction : Int -> Maybe String, now : Int } -> Bool -> Truth -> Html msg
+standing cfg long t =
+    case endedWords { href = cfg.href, thread = cfg.thread, correction = cfg.correction } t t.replacedBy t.correctionThread of
+        Just ended ->
+            ended
+
+        Nothing ->
+            let
+                ( stateClass, stateWords ) =
+                    confirmation cfg.now long t
+            in
+            Html.span [ class ("ws-truth-state " ++ stateClass) ] [ Html.text stateWords ]
 
 
 {-| A truth born in the thread (a `truth` line): a small mark, the line
@@ -766,36 +1020,26 @@ lineView cfg where_ t =
                 Nothing ->
                     "Saved"
 
-        ( stateClass, stateWords ) =
-            confirmation False t
-
-        status =
-            case endedWords { href = cfg.href, correction = cfg.correction } t t.replacedBy of
-                Just ended ->
-                    ended
-
-                Nothing ->
-                    Html.span [ class ("ws-truth-state " ++ stateClass) ] [ Html.text stateWords ]
-
         meta =
             [ Html.span [ class "ws-truth-verb" ] [ Html.text verb ] ]
                 ++ List.concatMap (\w -> [ dot, Html.text w ])
-                    ([ authorWords t.author ] ++ t.tags ++ List.filter ((/=) "") [ ageWords cfg.now t.createdAt ])
-                ++ [ dot, status ]
+                    ([ authorWords t.author ] ++ List.map clean t.tags ++ List.filter ((/=) "") [ ageWords cfg.now t.createdAt ])
+                ++ [ dot, standing { href = cfg.href, thread = cfg.thread, correction = cfg.correction, now = cfg.now } False t ]
     in
     Html.div
         [ class "ws-truth"
         , classList [ ( "is-struck", not (isLive t) ) ]
         , id ("ws-truth-" ++ String.fromInt where_.messageId)
         , A.attribute "data-truth" (String.fromInt t.id)
+        , A.attribute "data-msg-id" (String.fromInt where_.messageId)
         ]
         [ Html.div [ class "ws-truth-row" ]
             [ Html.span [ class "ws-truth-mark", A.attribute "aria-hidden" "true" ] [ Icon.icon "bookmark-solid" Icon.S16 ]
             , Html.div [ class "ws-truth-main" ]
-                [ Html.a [ class "ws-truth-line", A.href (cfg.href t.id) ] [ Html.text t.line ]
+                [ Html.a [ class "ws-truth-line", A.href (cfg.href t.id) ] [ Html.text (clean t.line) ]
                 , Html.p [ class "ws-truth-meta" ] meta
                 ]
-            , wrongButton { offered = cfg.mayDispute && isLive t, label = t.line, onWrong = cfg.onWrong at t.id, open = asking /= Nothing }
+            , wrongButton { offered = cfg.mayDispute && isLive t, at = at, truthId = t.id, label = clean t.line, onWrong = cfg.onWrong at t.id, open = asking /= Nothing }
             ]
         , case asking of
             Just a ->
@@ -812,6 +1056,7 @@ lineView cfg where_ t =
 
 type alias CitedConfig msg =
     { href : Int -> String
+    , thread : Int -> String
     , correction : Int -> Maybe String
     , now : Int
     , mayDispute : Bool
@@ -825,8 +1070,8 @@ type alias CitedConfig msg =
 
 {-| The truths an agent message used: one quiet row, "Used 3 truths" (and
 "· 1 being corrected" when one is), a disclosure that opens to a line
-each (its age and where it stands, "Wrong?"). The row keeps its height
-open or shut; the list opens under it.
+each (who wrote it when a builder did, its age and where it stands,
+"Wrong?"). The row keeps its height open or shut; the list opens under it.
 -}
 citedView : CitedConfig msg -> { messageId : Int } -> List Cite -> Html msg
 citedView cfg where_ cites =
@@ -857,29 +1102,38 @@ citedView cfg where_ cites =
                             )
 
                 ( stateClass, stateWords ) =
-                    confirmation True c
+                    confirmation cfg.now True c
 
                 status =
-                    case endedWords { href = cfg.href, correction = cfg.correction } c Nothing of
+                    case endedWords { href = cfg.href, thread = cfg.thread, correction = cfg.correction } c Nothing Nothing of
                         Just ended ->
                             ended
 
                         Nothing ->
                             Html.span [ class ("ws-truth-state " ++ stateClass) ] [ Html.text stateWords ]
+
+                parts =
+                    (if byBuilder c then
+                        [ Html.text (authorWords c.author) ]
+
+                     else
+                        []
+                    )
+                        ++ (if ageWords cfg.now c.createdAt == "" then
+                                []
+
+                            else
+                                [ Html.text (ageWords cfg.now c.createdAt) ]
+                           )
+                        ++ [ status ]
             in
             Html.li [ class "ws-cited-item", classList [ ( "is-struck", not (isLive c) ) ], A.attribute "data-truth" (String.fromInt c.id) ]
                 [ Html.div [ class "ws-truth-row" ]
                     [ Html.div [ class "ws-truth-main" ]
-                        [ Html.a [ class "ws-truth-line", A.href (cfg.href c.id) ] [ Html.text c.line ]
-                        , Html.p [ class "ws-truth-meta" ]
-                            (if ageWords cfg.now c.createdAt == "" then
-                                [ status ]
-
-                             else
-                                [ Html.text (ageWords cfg.now c.createdAt), dot, status ]
-                            )
+                        [ Html.a [ class "ws-truth-line", A.href (cfg.href c.id) ] [ Html.text (clean c.line) ]
+                        , Html.p [ class "ws-truth-meta" ] (List.intersperse dot parts)
                         ]
-                    , wrongButton { offered = cfg.mayDispute && isLive c, label = c.line, onWrong = cfg.onWrong at c.id, open = asking /= Nothing }
+                    , wrongButton { offered = cfg.mayDispute && isLive c, at = at, truthId = c.id, label = clean c.line, onWrong = cfg.onWrong at c.id, open = asking /= Nothing }
                     ]
                 , case asking of
                     Just a ->
@@ -946,21 +1200,29 @@ type alias StripConfig msg =
     , owner : Bool
     , onUnpin : Int -> msg
     , busy : Maybe Int
+    , error : Maybe String
     }
 
 
 {-| Over a new thread: "The agent reads 12 truths first", a disclosure
-opening to the pinned lines (an owner may unpin each). Nothing while none
-is pinned.
+opening to the pinned lines (an owner may unpin each; a builder's says
+whose, and that it is unreviewed while it is). Nothing while none is
+pinned, unless reading them failed (then the server's sentence).
 -}
 stripView : StripConfig msg -> List Truth -> Html msg
 stripView cfg pinned =
     let
         n =
             List.length pinned
+
+        errorLine =
+            Html.p [ class "ws-strip-error", id "ws-strip-error", A.attribute "role" "status" ] [ Html.text (Maybe.withDefault "" cfg.error) ]
     in
-    if n == 0 then
+    if n == 0 && cfg.error == Nothing then
         Html.text ""
+
+    else if n == 0 then
+        Html.section [ class "ws-strip", id "ws-strip", A.attribute "aria-label" "Always read" ] [ errorLine ]
 
     else
         Html.section [ class "ws-strip", id "ws-strip", classList [ ( "is-open", cfg.open ) ], A.attribute "aria-label" "Always read" ]
@@ -998,13 +1260,27 @@ stripView cfg pinned =
                     (List.map
                         (\t ->
                             Html.li [ class "ws-strip-item", classList [ ( "is-struck", not (isLive t) ) ] ]
-                                [ Html.a [ class "ws-strip-line", A.href (cfg.href t.id) ] [ Html.text t.line ]
+                                [ Html.a [ class "ws-strip-line", A.href (cfg.href t.id) ]
+                                    [ Html.span [ class "ws-strip-words-line" ] [ Html.text (clean t.line) ]
+                                    , if byBuilder t then
+                                        Html.span [ class "ws-strip-by" ]
+                                            [ Html.text (authorWords t.author)
+                                            , if t.reviewed then
+                                                Html.text ""
+
+                                              else
+                                                Html.span [ class "ws-truth-state is-unreviewed" ] [ Html.text " · unreviewed" ]
+                                            ]
+
+                                      else
+                                        Html.text ""
+                                    ]
                                 , if cfg.owner then
                                     Html.button
                                         [ A.type_ "button"
                                         , class "ws-strip-unpin"
                                         , id ("ws-unpin-" ++ String.fromInt t.id)
-                                        , A.attribute "aria-label" ("Unpin " ++ t.line)
+                                        , A.attribute "aria-label" ("Unpin " ++ clean t.line)
                                         , A.attribute "data-tip" "Unpin"
                                         , A.disabled (cfg.busy == Just t.id)
                                         , E.onClick (cfg.onUnpin t.id)
@@ -1017,6 +1293,11 @@ stripView cfg pinned =
                         )
                         pinned
                     )
+
+              else
+                Html.text ""
+            , if cfg.error /= Nothing then
+                errorLine
 
               else
                 Html.text ""
@@ -1043,7 +1324,9 @@ type alias CorrectionConfig msg =
 {-| What a correction thread is about, at its top: the truth (struck,
 "Withheld from agents" while it is disputed), who disputed it and when,
 where it came from, its pointers, and how it ends: Keep it (an owner), or
-Withdraw (the person who disputed it). Resolved, the stamp says how.
+Withdraw (the person who disputed it), as the server's `may` says.
+Resolved, the stamp says how. A refusal stands beside the button, in the
+foot's own height.
 -}
 correctionView : CorrectionConfig msg -> Correction -> Html msg
 correctionView cfg c =
@@ -1054,21 +1337,28 @@ correctionView cfg c =
         open =
             t.state == "disputed"
 
-        disputer =
-            c.dispute |> Maybe.andThen .openedId
-
-        mine =
-            disputer /= Nothing && disputer == Just cfg.me
-
         keepLabel =
-            if mine then
-                Just "Withdraw"
+            case t.may of
+                Just may ->
+                    if may.withdraw then
+                        Just "Withdraw"
 
-            else if cfg.role == "owner" then
-                Just "Keep it"
+                    else if may.keep then
+                        Just "Keep it"
 
-            else
-                Nothing
+                    else
+                        Nothing
+
+                Nothing ->
+                    -- A server before `may`: as its doors decide.
+                    if (c.dispute |> Maybe.andThen .openedId) == Just cfg.me then
+                        Just "Withdraw"
+
+                    else if cfg.role == "owner" then
+                        Just "Keep it"
+
+                    else
+                        Nothing
 
         from =
             case t.threadId of
@@ -1085,9 +1375,15 @@ correctionView cfg c =
         provenance =
             from
                 ++ [ Html.text (authorWords t.author) ]
+                ++ (if byBuilder t && not t.reviewed then
+                        [ dot, Html.span [ class "ws-truth-state is-unreviewed" ] [ Html.text "unreviewed" ] ]
+
+                    else
+                        []
+                   )
                 ++ (case t.askedBy of
                         Just name ->
-                            [ dot, Html.text ("asked in a message by " ++ name) ]
+                            [ dot, Html.text ("asked in a message by " ++ clean name) ]
 
                         Nothing ->
                             []
@@ -1144,7 +1440,7 @@ correctionView cfg c =
                 ]
             , Html.span [ class "ws-time" ] [ Html.text ("#" ++ String.fromInt t.id) ]
             ]
-        , Html.h3 [ class "ws-correction-line" ] [ Html.a [ A.href (cfg.href t.id) ] [ Html.text t.line ] ]
+        , Html.h3 [ class "ws-correction-line" ] [ Html.a [ A.href (cfg.href t.id) ] [ Html.text (clean t.line) ] ]
         , if open then
             Html.p [ class "ws-withheld" ] [ Icon.icon "lock-closed" Icon.S12, Html.text "Withheld from agents" ]
 
@@ -1154,7 +1450,7 @@ correctionView cfg c =
             Just d ->
                 Html.p [ class "ws-correction-meta" ]
                     [ Html.text "Disputed by "
-                    , Html.strong [] [ Html.text d.openedName ]
+                    , Html.strong [] [ Html.text (clean d.openedName) ]
                     , Html.text
                         (if ageWords cfg.now d.at == "" then
                             ""
@@ -1175,7 +1471,7 @@ correctionView cfg c =
                 (List.concatMap
                     (\( label, l ) ->
                         [ Html.dt [] [ Html.text label ]
-                        , Html.dd [] [ Html.a [ A.href (cfg.href l.id) ] [ Html.text (Maybe.withDefault ("#" ++ String.fromInt l.id) l.line) ] ]
+                        , Html.dd [] [ Html.a [ A.href (cfg.href l.id) ] [ Html.text (Maybe.map clean l.line |> Maybe.withDefault ("#" ++ String.fromInt l.id)) ] ]
                         ]
                     )
                     pointers
@@ -1188,21 +1484,28 @@ correctionView cfg c =
                     ]
 
                 Nothing ->
-                    [ case keepLabel of
+                    [ Html.p [ class "ws-correction-error", id "ws-correction-error", A.attribute "role" "status" ] [ Html.text (Maybe.withDefault "" cfg.error) ]
+                    , case keepLabel of
                         Just label ->
                             Html.button
                                 [ A.type_ "button"
                                 , class "ws-hold"
                                 , id "ws-keep"
                                 , classList [ ( "is-busy", cfg.busy ) ]
-                                , A.disabled cfg.busy
+                                , A.attribute "aria-disabled"
+                                    (if cfg.busy then
+                                        "true"
+
+                                     else
+                                        "false"
+                                    )
+                                , A.attribute "aria-describedby" "ws-correction-error"
                                 , E.onClick cfg.onKeep
                                 ]
                                 [ Html.text label ]
 
                         Nothing ->
                             Html.p [ class "ws-card-wait" ] [ Html.text "Say why below; the agent proposes the fix." ]
-                    , Html.p [ class "ws-correction-error", A.attribute "role" "status" ] [ Html.text (Maybe.withDefault "" cfg.error) ]
                     ]
             )
         ]

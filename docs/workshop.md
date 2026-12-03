@@ -482,6 +482,14 @@ with hyphens, `dark-mode-contrast`; docs/agent.md), and people rename
 it as they like; a name is any title `Workshop.Rules.check_title/1` allows
 (one line, at most 80 characters).
 
+**`wrong-<number>` is kept for correction threads** (any case, trimmed;
+`Workshop.Rules.reserved_title?/1`): only the server names a thread so,
+when a dispute opens one. A title typed so is not taken (a new thread
+takes its words' title; words that are just `wrong-<number>` make "New
+thread"), and a rename to it, by an agent or a person, is refused, 422,
+"wrong-<number> is kept for correction threads." A thread's truth is never
+read from its title anyway: people's reads say it (`truth_id`, below).
+
 **People's names win.** A thread remembers whether a person has named it
 (`named`): a title typed when making it, or a rename (`POST
 threads/:id/title`: the thread's maker or an owner, as before). The
@@ -1251,7 +1259,25 @@ Under `path`, a role-holder's only (404 for anybody else):
 | `POST truths/:id/pin`, `/unpin` | an owner; thirty pinned at most (422 `pinned_full`). `{truth}` |
 | `POST truths/:id/retire` | `{reason}`; an owner. `{truth}` |
 
-A truth on people's wire is the agents' shape, but `flags` is the list of open flags with their reasons (`[{id, by, reason, at_ms}]`), `asked_in` is `{message_id, by: {id, name}}` ("asked in a message by"; null when the agent named none) and `reads` also says `builder_cites`. A message gains `truth` (a
+A truth on people's wire is the agents' shape, but `flags` is the list of open flags with their reasons (`[{id, by, reason, at_ms}]`), `asked_in` is `{message_id, by: {id, name}}` ("asked in a message by"; null when the agent named none), `reads` also says `builder_cites`, and `correction_thread_id` names its open dispute's correction thread (null unless it is disputed).
+
+**What this reader may do** (`may`), on every answer that gives one person
+a truth (the list, the pinned set, a truth's story, every act's answer, a
+dispute's, and a correction thread's `correction.truth`): `{"confirm",
+"dispute", "dismiss", "keep", "withdraw", "pin", "unpin", "retire"}`, each
+true or false, from the rules the doors enforce
+(`Workshop.Truths.people_may/3`: the role's acts, the state a transition
+leaves, a member never confirming their own builder's truth, the open
+dispute's opener: `keep` is an owner's keep of someone else's dispute,
+`withdraw` the disputer's own). A client draws only these. The doors still
+decide what `may` cannot know ahead: a dispute's ten a day and the seven
+days after an owner kept it. A thread's lines (broadcast to everyone)
+carry no `may`.
+
+**Which truth a thread corrects** (`truth_id`): every thread on people's
+list answers, their thread read and a dispute's answer says it, from the
+thread's own column (null for any other thread). The agent's wire has no
+such key. A message gains `truth` (a
 `truth` or `dispute` line's truth, in full, now) and `cites` (each `{id,
 line, state, author, created_at_ms, confirmed_at_ms, confirmed,
 reviewed}`); its `author`

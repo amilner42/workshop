@@ -99,6 +99,10 @@ type alias Thread =
     -- The reader pinned it for themselves (people's list, and a thread's
     -- answer); nobody else's
     , pinned : Bool
+
+    -- The truth it corrects, as the server names it (`truth_id`: a
+    -- correction thread's own column); Nothing for any other thread
+    , truthId : Maybe Int
     }
 
 
@@ -320,7 +324,12 @@ threadDecoder =
                                 (D.oneOf [ D.field "messages" D.int, D.succeed 0 ])
                                 (D.oneOf [ D.field "releases" D.int, D.succeed 0 ])
                                 (D.oneOf [ D.field "participants" (D.list personDecoder), D.succeed [] ])
-                                |> D.andThen (\withFacts -> D.map withFacts (D.oneOf [ D.field "pinned" D.bool, D.succeed False ]))
+                                |> D.andThen
+                                    (\withFacts ->
+                                        D.map2 withFacts
+                                            (D.oneOf [ D.field "pinned" D.bool, D.succeed False ])
+                                            (D.oneOf [ D.field "truth_id" (D.nullable D.int), D.succeed Nothing ])
+                                    )
                         )
             )
 
@@ -408,8 +417,8 @@ messageDecoder =
                             D.map4 withReactions
                                 (D.oneOf [ D.field "refs" (D.list threadRefDecoder), D.succeed [] ])
                                 (D.oneOf [ D.field "handover_ref" (D.nullable D.string), D.succeed Nothing ])
-                                (optionalField "truth" (D.nullable Truth.truthDecoder) Nothing)
-                                (optionalField "cites" (D.list Truth.citeDecoder) [])
+                                (D.oneOf [ D.field "truth" Truth.maybeTruthDecoder, D.succeed Nothing ])
+                                (D.oneOf [ D.field "cites" Truth.citesDecoder, D.succeed [] ])
                         )
             )
 
@@ -561,7 +570,7 @@ fetchThread config id before toMsg =
                     D.map3 page
                         peopleDecoder
                         (D.oneOf [ D.field "reactions" (D.list reactionKindDecoder), D.succeed [] ])
-                        (optionalField "correction" (D.nullable Truth.correctionDecoder) Nothing)
+                        (D.oneOf [ D.field "correction" Truth.maybeCorrectionDecoder, D.succeed Nothing ])
                 )
         )
         toMsg

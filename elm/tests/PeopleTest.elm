@@ -51,7 +51,7 @@ message n author body =
 
 thread : W.Thread
 thread =
-    { id = 7, title = "Prompts", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False }
+    { id = 7, title = "Prompts", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False, truthId = Nothing }
 
 
 {-| The thread open for Sam (an owner), with the people and reactions the

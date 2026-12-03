@@ -28,7 +28,7 @@ bo =
 
 thread : Maybe W.ThreadAgent -> W.Thread
 thread agent =
-    { id = 7, title = "Bigger levels", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = agent, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False }
+    { id = 7, title = "Bigger levels", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = agent, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False, truthId = Nothing }
 
 
 message : Int -> Author -> String -> Message

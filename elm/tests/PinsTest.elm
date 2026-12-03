@@ -20,7 +20,7 @@ import Workshop.Route as Route
 
 thread : Int -> Int -> Bool -> Bool -> W.Thread
 thread n at pinned needsYou =
-    { id = n, title = "T" ++ String.fromInt n, lastMessageMs = at, lastMessageId = n, unread = 0, status = Nothing, needsYou = needsYou, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = pinned }
+    { id = n, title = "T" ++ String.fromInt n, lastMessageMs = at, lastMessageId = n, unread = 0, status = Nothing, needsYou = needsYou, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = pinned, truthId = Nothing }
 
 
 listed : Route.Route -> List W.Thread -> Page.Model

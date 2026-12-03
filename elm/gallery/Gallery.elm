@@ -8,7 +8,9 @@ is built by `bin/gallery`, and is opened from `elm/gallery/index.html`
 (`?s=<surface>&scheme=light|dark`).
 
 No request leaves it: the page's commands are dropped, so what it shows
-is only the fixtures below.
+is only the fixtures below. It answers a few presses itself, as the server
+would (Confirm, Wrong?'s Dispute, Keep it, Retire, a pin), so a state can
+be measured before and after it changes.
 
 -}
 
@@ -30,14 +32,78 @@ type alias Flags =
     { surface : String }
 
 
-main : Program Flags Flags ()
+type alias Model =
+    { surface : String
+    , page : Maybe Page.Model
+    }
+
+
+main : Program Flags Model Page.Msg
 main =
     Browser.element
-        { init = \flags -> ( flags, Cmd.none )
-        , update = \_ model -> ( model, Cmd.none )
-        , view = \flags -> Html.map (always ()) (surface flags.surface)
+        { init = \flags -> ( { surface = flags.surface, page = surface flags.surface }, Cmd.none )
+        , update = \msg model -> ( { model | page = Maybe.map (respond msg) model.page }, Cmd.none )
+        , view = view
         , subscriptions = \_ -> Sub.none
         }
+
+
+view : Model -> Html Page.Msg
+view model =
+    case ( model.page, model.surface ) of
+        ( Just p, _ ) ->
+            withBar bareBell (Page.view p)
+
+        ( Nothing, "08-bell" ) ->
+            Html.map (always Ignore) bellPanel
+
+        ( Nothing, _ ) ->
+            Html.div [ class "g-index" ]
+                [ Html.h1 [] [ Html.text "Knowledge pieces" ]
+                , Html.p [] [ Html.text "Pick a surface from the list." ]
+                ]
+
+
+{-| A press, then what the server would answer to it (no request leaves).
+-}
+respond : Page.Msg -> Page.Model -> Page.Model
+respond msg model =
+    let
+        pressed =
+            step msg model
+
+        refusal words =
+            Err (Api.ApiError { code = "refused", message = words })
+    in
+    case msg of
+        KnowledgeMsg (Knowledge.Act id "confirm") ->
+            case List.filter (\t -> t.id == id) allTruths |> List.head of
+                Just t ->
+                    step (KnowledgeMsg (Knowledge.Acted id (Ok { t | confirmed = Just { days = 0, byRole = "owner" }, reviewed = True, confirmedAt = Just now, confirmedBy = Just { name = "Ann", role = "owner" } }))) pressed
+
+                Nothing ->
+                    pressed
+
+        KnowledgeMsg (Knowledge.Act id "pin") ->
+            step (KnowledgeMsg (Knowledge.Acted id (refusal "Thirty truths are pinned at most; unpin one first."))) pressed
+
+        KnowledgeMsg Knowledge.AskSend ->
+            step (KnowledgeMsg (Knowledge.Disputed (refusal "An owner kept this truth against your dispute; you may dispute it again in 7 days."))) pressed
+
+        KnowledgeMsg Knowledge.RetireSend ->
+            step (KnowledgeMsg (Knowledge.Retired (refusal "That truth changed meanwhile; look again."))) pressed
+
+        AskSend ->
+            step (Disputed (refusal "An owner kept this truth against your dispute; you may dispute it again in 7 days.")) pressed
+
+        Keep ->
+            step (Kept (refusal "That truth is not being disputed any more; the thread says how it ended.")) pressed
+
+        Unpin id ->
+            step (Unpinned (refusal ("Truth #" ++ String.fromInt id ++ " changed meanwhile; look again."))) pressed
+
+        _ ->
+            pressed
 
 
 
@@ -80,12 +146,12 @@ bo =
 
 thread : Int -> String -> Thread
 thread id title =
-    { id = id, title = title, lastMessageMs = now - 10 * minute, lastMessageId = 1, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Just ann.id, starterAgent = Nothing, messages = 4, releases = 0, participants = [ ann ], pinned = False }
+    { id = id, title = title, lastMessageMs = now - 10 * minute, lastMessageId = 1, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Just ann.id, starterAgent = Nothing, messages = 4, releases = 0, participants = [ ann ], pinned = False, truthId = Nothing }
 
 
 threads : List Thread
 threads =
-    [ thread 305 "wrong-40" |> (\t -> { t | startedBy = Nothing, unread = 1, preview = Just { agent = False, authorId = Just bo.id, name = "Bo", text = "Cards stay two columns down to 360 now.", images = 0, card = Nothing } })
+    [ thread 305 "wrong-40" |> (\t -> { t | startedBy = Nothing, truthId = Just 40, unread = 1, preview = Just { agent = False, authorId = Just bo.id, name = "Bo", text = "Cards stay two columns down to 360 now.", images = 0, card = Nothing } })
     , thread 7 "Recipe privacy" |> (\t -> { t | preview = Just { agent = True, authorId = Nothing, name = "Agent", text = "Got it. Three saved.", images = 0, card = Nothing } })
     , thread 8 "Short-phone layout" |> (\t -> { t | lastMessageMs = now - 40 * minute, preview = Just { agent = True, authorId = Nothing, name = "Agent", text = "Kept the main page full width on short phones.", images = 0, card = Nothing } })
     , thread 9 "Photo upload sizes" |> (\t -> { t | lastMessageMs = now - 3 * 60 * minute, preview = Just { agent = True, authorId = Nothing, name = "Agent", text = "Shipped", images = 0, card = Nothing } })
@@ -121,6 +187,36 @@ truth id line tags =
     , retiredReason = Nothing
     , flags = []
     , reads = 0
+    , correctionThread = Nothing
+    , may = Nothing
+    }
+
+
+{-| What a reader may do with a truth, as the server's `may` would say it
+for these fixtures (an owner `u-ann`, a member `u-bo` whose agent is
+"Bo's agent").
+-}
+mayAs : String -> String -> Truth -> Truth
+mayAs role me t =
+    let
+        live =
+            t.state == "active"
+
+        disputed =
+            t.state == "disputed"
+    in
+    { t
+        | may =
+            Just
+                { confirm = live && not (role == "member" && t.author.name == "Bo's agent" && me == bo.id)
+                , dispute = live && (role == "owner" || role == "member")
+                , dismiss = t.flags /= []
+                , keep = disputed && role == "owner" && me /= bo.id
+                , withdraw = disputed && me == bo.id
+                , pin = role == "owner" && live && not t.pinned
+                , unpin = role == "owner" && t.pinned
+                , retire = role == "owner" && (live || disputed)
+                }
     }
 
 
@@ -170,7 +266,7 @@ truthLine id t at =
 
 cite : Truth -> T.Cite
 cite t =
-    { id = t.id, line = t.line, state = t.state, author = t.author, createdAt = t.createdAt, confirmed = t.confirmed, reviewed = t.reviewed }
+    { id = t.id, line = t.line, state = t.state, author = t.author, createdAt = t.createdAt, confirmed = t.confirmed, reviewed = t.reviewed, confirmedAt = t.confirmedAt }
 
 
 page : String -> String -> Thread -> List Message -> Maybe T.Correction -> W.ThreadPage
@@ -218,9 +314,9 @@ bareBell =
     Html.span [ class "ws-bell" ] []
 
 
-shown : Page.Model -> Html ()
+shown : Page.Model -> Maybe Page.Model
 shown model =
-    withBar bareBell (Html.map (always ()) (Page.view model))
+    Just model
 
 
 
@@ -287,6 +383,12 @@ pinnedSet =
     , "Every page works signed out."
     ]
         |> List.indexedMap (\i line -> truth (70 + i) line [] |> (\t -> { t | pinned = True }))
+        |> (\set -> set ++ [ truth 79 "Search ranks by saves, then by date." [] |> builder |> (\t -> { t | pinned = True }) ])
+
+
+allTruths : List Truth
+allTruths =
+    knowledgeTruths ++ [ pageTruth, disputedTruth ]
 
 
 strip : Bool -> String -> Page.Model
@@ -334,7 +436,7 @@ knowledge tab truths =
             else
                 ( step (KnowledgeMsg (Knowledge.PickTab tab)) base, 2 )
     in
-    picked |> step (KnowledgeMsg (Knowledge.GotList asked (Ok { truths = truths, tags = tagsOf, more = Nothing })))
+    picked |> step (KnowledgeMsg (Knowledge.GotList asked (Ok { truths = List.map (mayAs "owner" ann.id) truths, tags = tagsOf, more = Just 50 })))
 
 
 story : String -> String -> Truth -> Page.Model
@@ -355,7 +457,7 @@ story role me t =
             }
     in
     start (Route.Truth t.id) role me
-        |> step (KnowledgeMsg (Knowledge.GotStory t.id (Ok s)))
+        |> step (KnowledgeMsg (Knowledge.GotStory t.id (Ok { s | truth = mayAs role me s.truth })))
 
 
 pageTruth : Truth
@@ -378,14 +480,14 @@ correcting : String -> String -> Truth -> Maybe String -> Page.Model
 correcting role me t outcome =
     let
         c =
-            { truth = t
+            { truth = mayAs role me { t | correctionThread = Just 305 }
             , dispute = Just { id = 5, state = Maybe.withDefault "open" (Maybe.map (always "resolved") outcome), outcome = outcome, threadId = Just 305, openedKind = "user", openedId = Just bo.id, openedName = "Bo", reason = Just "Cards stay two columns down to 360 now.", at = now - minute, resolvedAt = Nothing }
             , linksOut = [ { id = 31, note = Nothing, by = "Agent", line = Just "Card grids switch to one column at 640px.", state = Just "active" } ]
             , linksIn = [ { id = 17, note = Nothing, by = "Agent", line = Just "Short phones keep the main layout.", state = Just "active" } ]
             }
 
         t305 =
-            thread 305 "wrong-40" |> (\th -> { th | startedBy = Nothing })
+            thread 305 "wrong-40" |> (\th -> { th | startedBy = Nothing, truthId = Just 40 })
 
         said =
             message 1 (person bo "member") "Cards stay two columns down to 360 now. Only the smallest phones stack." (now - minute)
@@ -407,7 +509,7 @@ correcting role me t outcome =
 
 disputedTruth : Truth
 disputedTruth =
-    truth 40 "Recipe cards stack under 640px wide." [ "ui" ] |> aged 12 |> read 4 |> (\t -> { t | state = "disputed", askedBy = Just "Bo", threadId = Just 8 })
+    truth 40 "Recipe cards stack under 640px wide." [ "ui" ] |> aged 12 |> read 4 |> (\t -> { t | state = "disputed", askedBy = Just "Bo", threadId = Just 8, correctionThread = Just 305 })
 
 
 asking : Maybe String -> Page.Model
@@ -471,7 +573,7 @@ bellPanel =
     withBar (Html.map (always ()) (Bell.view model)) (Html.map (always ()) (Page.view (start Route.Inbox "owner" ann.id)))
 
 
-surface : String -> Html ()
+surface : String -> Maybe Page.Model
 surface name =
     case name of
         "01b-born-line" ->
@@ -543,9 +645,6 @@ surface name =
         "07b-dispute-refused" ->
             shown (asking (Just "An owner kept this truth against your dispute; you may dispute it again in 7 days."))
 
-        "08-bell" ->
-            bellPanel
-
         "08-row" ->
             shown (start Route.Inbox "owner" ann.id)
 
@@ -558,7 +657,4 @@ surface name =
                 )
 
         _ ->
-            Html.div [ class "g-index" ]
-                [ Html.h1 [] [ Html.text "Knowledge pieces" ]
-                , Html.p [] [ Html.text "Pick a surface from the list." ]
-                ]
+            Nothing

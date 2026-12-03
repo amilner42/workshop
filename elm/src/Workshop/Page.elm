@@ -240,6 +240,7 @@ type alias Model =
     , pinnedTruths : List T.Truth
     , pinnedAsked : Bool
     , stripOpen : Bool
+    , stripError : Maybe String
     , citesOpen : Set Int
     , ask : Maybe T.Ask
     , keeping : Bool
@@ -357,18 +358,12 @@ knowledgeContext : Model -> Knowledge.Context
 knowledgeContext model =
     { config = model.config
     , role = model.role
-    , myName = myName model
     , now = model.now
     , zone = model.zone
     , threadTitle = threadTitle model
     , correction = correctionHref model
     , focus = workshopFocus
     }
-
-
-myName : Model -> String
-myName model =
-    model.people |> List.filter (\p -> p.id == model.me) |> List.head |> Maybe.map .name |> Maybe.withDefault ""
 
 
 knownThreads : Model -> List Thread
@@ -386,30 +381,23 @@ threadTitle model id =
         |> Maybe.map .title
 
 
-{-| A correction thread is nobody's (no starter) and titled
-`wrong-<truth id>` by the server for good (docs/workshop.md, "The
-correction flow"). The list does not name a thread's truth, so this is
-how the page knows one: a guess a person cannot make by renaming (a
-person's thread always has its starter).
+{-| A correction thread is one the server says corrects a truth (its
+`truth_id`, the thread's own column): never guessed from a title, so no
+thread an agent or a person names can pass for one.
 -}
 isCorrection : Thread -> Bool
 isCorrection t =
-    t.startedBy == Nothing && correctionOf t.title /= Nothing
+    t.truthId /= Nothing
 
 
-correctionOf : String -> Maybe Int
-correctionOf words =
-    if String.startsWith "wrong-" words then
-        String.dropLeft 6 words |> String.toInt
-
-    else
-        Nothing
-
-
+{-| The correction thread of a truth, among the threads this page knows,
+by the server's `truth_id` (a disputed truth's `correction_thread_id` is
+used first, where the wire carries it).
+-}
 correctionHref : Model -> Int -> Maybe String
 correctionHref model truthId =
     knownThreads model
-        |> List.filter (\t -> isCorrection t && correctionOf t.title == Just truthId)
+        |> List.filter (\t -> t.truthId == Just truthId)
         |> List.head
         |> Maybe.map (\t -> pathTo model (Route.Thread t.id))
 
@@ -506,6 +494,7 @@ initPlain config at =
             , keeping = False
             , keepError = Nothing
             , unpinning = Nothing
+            , stripError = Nothing
             }
     in
     ( model
@@ -966,6 +955,9 @@ updatePage msg model =
                     landed =
                         { model
                             | threadLoad = Ready
+
+                            -- A Keep it on its way waited for this read.
+                            , keeping = False
                             , role = page.role
                             , me = page.me
                             , shortcuts = page.shortcuts
@@ -1583,10 +1575,10 @@ updatePage msg model =
                     ( model, Cmd.none, NoOut )
 
         GotPinned (Ok truths) ->
-            ( { model | pinnedTruths = truths }, Cmd.none, NoOut )
+            ( { model | pinnedTruths = truths, stripError = Nothing }, Cmd.none, NoOut )
 
-        GotPinned (Err _) ->
-            ( model, Cmd.none, NoOut )
+        GotPinned (Err e) ->
+            ( { model | stripError = Just (Api.errorMessage e) }, Cmd.none, NoOut )
 
         ToggleStrip ->
             ( { model | stripOpen = not model.stripOpen }, Cmd.none, NoOut )
@@ -1601,6 +1593,13 @@ updatePage msg model =
         Unpinned result ->
             ( { model
                 | unpinning = Nothing
+                , stripError =
+                    case result of
+                        Ok _ ->
+                            Nothing
+
+                        Err e ->
+                            Just (Api.errorMessage e)
                 , pinnedTruths =
                     case result of
                         Ok t ->
@@ -1630,7 +1629,7 @@ updatePage msg model =
             case model.ask of
                 Just a ->
                     if a.at == at && a.truthId == truthId then
-                        ( { model | ask = Nothing }, Cmd.none, NoOut )
+                        ( { model | ask = Nothing }, workshopFocus (T.wrongId at truthId), NoOut )
 
                     else
                         asked at truthId model
@@ -1642,7 +1641,16 @@ updatePage msg model =
             ( { model | ask = Maybe.map (\a -> { a | reason = words }) model.ask }, Cmd.none, NoOut )
 
         AskCancel ->
-            ( { model | ask = Nothing }, Cmd.none, NoOut )
+            -- Cancel or Escape: the focus back on the "Wrong?" that opened it.
+            ( { model | ask = Nothing }
+            , case model.ask of
+                Just a ->
+                    workshopFocus (T.wrongId a.at a.truthId)
+
+                Nothing ->
+                    Cmd.none
+            , NoOut
+            )
 
         AskSend ->
             case model.ask of
@@ -1657,8 +1665,9 @@ updatePage msg model =
                     ( model, Cmd.none, NoOut )
 
         Disputed (Ok threadId) ->
-            -- The correction thread: the reader says why there.
-            ( { model | ask = Nothing }, Cmd.none, Go (pathTo model (Route.Thread threadId)) )
+            -- The correction thread: the reader says why there (the
+            -- composer takes the focus).
+            ( { model | ask = Nothing }, workshopFocus "ws-input", Go (pathTo model (Route.Thread threadId)) )
 
         Disputed (Err e) ->
             -- The server's refusal as its own sentence (ten a day; seven
@@ -1678,8 +1687,9 @@ updatePage msg model =
                     ( model, Cmd.none, NoOut )
 
         Kept (Ok _) ->
-            -- The thread again: its dispute resolved, its line.
-            ( { model | keeping = False }, refetch model, NoOut )
+            -- The thread again: its dispute resolved, its line. Keep it
+            -- stays busy until that read lands (`GotThread`).
+            ( model, refetch model, NoOut )
 
         Kept (Err e) ->
             ( { model | keeping = False, keepError = Just (Api.errorMessage e) }, Cmd.none, NoOut )
@@ -2025,6 +2035,15 @@ upsertThread thread threads =
             , messages = Maybe.map .messages old |> Maybe.withDefault thread.messages
             , releases = Maybe.map .releases old |> Maybe.withDefault thread.releases
             , participants = Maybe.map .participants old |> Maybe.withDefault thread.participants
+
+            -- Which truth it corrects, as the list's or a read's answer said.
+            , truthId =
+                case thread.truthId of
+                    Just t ->
+                        Just t
+
+                    Nothing ->
+                        Maybe.andThen .truthId old
             , preview =
                 case thread.preview of
                     Just p ->
@@ -4197,6 +4216,7 @@ logView model =
                     , owner = model.role == "owner"
                     , onUnpin = Unpin
                     , busy = model.unpinning
+                    , error = model.stripError
                     }
                     model.pinnedTruths
                 ]
@@ -4254,6 +4274,14 @@ rowKey i row =
             "t-" ++ String.fromInt m.id
 
 
+{-| Every message row says which message it is (`data-msg-id`), so a
+link to one message can find its row.
+-}
+msgId : Message -> Html.Attribute msg
+msgId m =
+    A.attribute "data-msg-id" (String.fromInt m.id)
+
+
 rowView : Model -> Row -> Html Msg
 rowView model row =
     case row of
@@ -4261,7 +4289,7 @@ rowView model row =
             Html.div [ class "ws-day" ] [ Html.span [] [ Html.text label ] ]
 
         Quiet m ->
-            Html.p [ class "ws-quiet", classList [ ( "is-new", Set.member m.id model.arrived ) ] ] (Text.view m.body)
+            Html.p [ class "ws-quiet", msgId m, classList [ ( "is-new", Set.member m.id model.arrived ) ] ] (Text.view m.body)
 
         CardRow m ->
             cardView model m
@@ -4321,6 +4349,7 @@ role-holder may), the "Wrong?" being asked.
 lineConfig : Model -> T.LineConfig Msg
 lineConfig model =
     { href = \id -> pathTo model (Route.Truth id)
+    , thread = \id -> pathTo model (Route.Thread id)
     , correction = correctionHref model
     , now = model.now
     , mayDispute = model.role == "owner" || model.role == "member"
@@ -4344,6 +4373,7 @@ citedFor model m =
         in
         T.citedView
             { href = line.href
+            , thread = line.thread
             , correction = line.correction
             , now = line.now
             , mayDispute = line.mayDispute
@@ -4424,7 +4454,7 @@ on a touch screen; its room is kept either way, so nothing moves).
 -}
 messageView : Model -> Message -> Html Msg
 messageView model m =
-    Html.div [ class "ws-msg-row", classList [ ( "is-picked", model.reacting == Just m.id ) ] ]
+    Html.div [ class "ws-msg-row", msgId m, classList [ ( "is-picked", model.reacting == Just m.id ) ] ]
         [ Html.div
             [ class "ws-msg"
             , classList [ ( "is-new", Set.member m.id model.arrived ), ( "is-aside", m.aside ) ]
@@ -4657,6 +4687,7 @@ handoverView model m =
     in
     Html.div
         [ class "ws-handover"
+        , msgId m
         , classList [ ( "is-new", Set.member m.id model.arrived ) ]
         , id ("ws-handover-" ++ String.fromInt m.id)
         ]
@@ -4705,6 +4736,7 @@ cardView model m =
             in
             Html.article
                 [ class "ws-card"
+                , msgId m
                 , classList [ ( "is-new", Set.member m.id model.arrived ), ( "is-" ++ card.state, True ), ( "is-picked", model.reacting == Just m.id ) ]
                 , id ("ws-card-" ++ String.fromInt m.id)
                 ]
