@@ -1,4 +1,4 @@
-module Workshop.SkillsPane exposing (Model, Msg(..), Skill, Summary, init, show, title, update, view)
+module Workshop.SkillsPane exposing (Model, Msg(..), Skill, Summary, columnView, detailView, init, show, title, update)
 
 {-| The library's skills, read only (`<pageBase>/skills` and
 `<pageBase>/skills/<name>`; docs/client.md, "Skills"): the list, each row
@@ -10,7 +10,7 @@ library's text at the host's version, and says so.
 -}
 
 import Html exposing (Html)
-import Html.Attributes as A exposing (class, id)
+import Html.Attributes as A exposing (class, classList, id)
 import Html.Events as E
 import Json.Decode as D
 import Workshop.Config exposing (Config)
@@ -163,32 +163,34 @@ matches query s =
     String.words (String.toLower query) |> List.all (\w -> String.contains w hay)
 
 
-{-| The pane: its head, then the list or a skill's page. `top` is drawn
-first inside the scrolling part (the Truths | Skills switch, when there
-is one).
+{-| The list column: the search, then a row a skill (the shown one
+selected).
 -}
-view : Config -> List (Html Msg) -> Model -> List (Html Msg)
-view config top model =
+columnView : Config -> Model -> List (Html Msg)
+columnView config model =
+    [ Html.div [ class "ws-col-body ws-kn-log", id "ws-skills" ]
+        [ Html.div [ class "ws-kn" ] (listView config model) ]
+    ]
+
+
+{-| The detail: the skill picked, read like a document, or what skills are.
+-}
+detailView : Config -> Model -> List (Html Msg)
+detailView config model =
     case model.shown of
         Nothing ->
-            [ Html.header [ class "ws-head ws-rel-head" ]
-                [ Html.div [ class "ws-head-main" ]
-                    [ Html.h2 [ class "ws-head-title ws-rel-title" ] [ Html.text "Skills" ]
-                    , Html.div [ class "ws-head-status" ]
-                        [ Html.span [ class "ws-head-quiet" ] [ Html.text "How the agents work, as the library writes it" ] ]
+            [ Html.div [ class "ws-pane-empty", id "ws-sk-pick" ]
+                [ Html.div [ class "ws-empty-words" ]
+                    [ Html.p [ class "ws-empty-title" ] [ Html.text "Pick a skill to read it" ]
+                    , Html.p [] [ Html.text "Skills are the procedures and know-how the agents load when a task calls for them, as the library writes them." ]
                     ]
-                , Html.span [ class "ws-icon-btn is-blank" ] []
-                ]
-            , Html.div [ class "ws-log ws-kn-log", id "ws-skills" ]
-                [ Html.div [ class "ws-kn" ]
-                    (top ++ listView config model)
                 ]
             ]
 
         Just name ->
-            [ Html.header [ class "ws-head ws-rel-head" ]
+            [ Html.header [ class "ws-head ws-detail-head" ]
                 [ Html.a
-                    [ class "ws-icon-btn ws-kn-back"
+                    [ class "ws-icon-btn ws-back ws-kn-back"
                     , id "ws-sk-back"
                     , A.href (Route.toPath config.pageBase Route.Skills)
                     , A.attribute "aria-label" "Skills"
@@ -199,10 +201,8 @@ view config top model =
                     [ Html.h2 [ class "ws-head-title ws-rel-title" ] [ Html.text name ]
                     , Html.div [ class "ws-head-status" ] [ Html.span [ class "ws-head-quiet" ] [ Html.text "Skill" ] ]
                     ]
-                , Html.span [ class "ws-icon-btn is-blank" ] []
                 ]
-            , Html.div [ class "ws-log ws-kn-log", id "ws-skills" ]
-                [ Html.div [ class "ws-kn" ] (top ++ pageView model) ]
+            , Html.div [ class "ws-log ws-detail-log", id "ws-sk-page" ] (pageView model)
             ]
 
 
@@ -241,15 +241,15 @@ listView config model =
                             [ Html.p [ class "ws-sk-none", id "ws-sk-none" ] [ Html.text "No skill matches." ] ]
 
                         else
-                            List.map (row config) shown
+                            List.map (row config model.shown) shown
                        )
                 )
     ]
 
 
-row : Config -> Summary -> Html Msg
-row config s =
-    Html.a [ class "ws-sk-row", id ("ws-sk-row-" ++ s.name), A.href (Route.toPath config.pageBase (Route.Skill s.name)) ]
+row : Config -> Maybe String -> Summary -> Html Msg
+row config shown s =
+    Html.a [ class "ws-sk-row", classList [ ( "is-selected", shown == Just s.name ) ], id ("ws-sk-row-" ++ s.name), A.href (Route.toPath config.pageBase (Route.Skill s.name)) ]
         [ Html.span [ class "ws-sk-name" ] [ Html.text s.name ]
         , Html.span [ class "ws-sk-desc" ] [ Html.text s.description ]
         ]
@@ -259,23 +259,25 @@ pageView : Model -> List (Html Msg)
 pageView model =
     case model.skill of
         Waiting ->
-            [ Html.div [ class "ws-skel ws-kn-skel" ] [], Html.div [ class "ws-skel ws-kn-skel" ] [] ]
+            [ Html.div [ class "ws-detail" ] [ Html.div [ class "ws-skel ws-kn-skel" ] [], Html.div [ class "ws-skel ws-kn-skel" ] [] ] ]
 
         Failed e ->
-            [ Html.p [ class "ws-kn-refused", id "ws-sk-error" ] [ Html.text e ] ]
+            [ Html.div [ class "ws-detail" ] [ Html.p [ class "ws-kn-refused", id "ws-sk-error" ] [ Html.text e ] ] ]
 
         Got ( version, s ) ->
-            [ Html.article [ class "ws-card ws-sk-card", id "ws-sk-card" ]
-                ([ Html.h3 [ class "ws-card-title ws-sk-title" ] [ Html.text s.name ]
-                 , Html.p [ class "ws-sk-use" ] [ Html.text s.description ]
-                 , Html.p [ class "ws-kn-note ws-sk-version", id "ws-sk-version" ]
-                    [ Html.text ("The library's text, version " ++ version ++ ". The agents load this app's own copy; this app's own instructions win where they differ.") ]
+            [ Html.article [ class "ws-detail ws-doc ws-sk-card", id "ws-sk-card" ]
+                ([ Html.header [ class "ws-doc-head" ]
+                    [ Html.h1 [ class "ws-doc-title ws-sk-title" ] [ Html.text s.name ]
+                    , Html.p [ class "ws-doc-lead ws-sk-use" ] [ Html.text s.description ]
+                    , Html.p [ class "ws-doc-meta ws-sk-version", id "ws-sk-version" ]
+                        [ Html.text ("The library's text, version " ++ version ++ ". The agents load this app's own copy; this app's own instructions win where they differ.") ]
+                    ]
                  , Html.div [ class "ws-md", id "ws-sk-body" ] (Markdown.view s.body)
                  ]
                     ++ List.map
                         (\r ->
                             Html.section [ class "ws-sk-ref" ]
-                                [ Html.h4 [ class "ws-sk-file" ] [ Html.text r.file ]
+                                [ Html.p [ class "ws-doc-meta ws-sk-file" ] [ Html.text r.file ]
                                 , Html.div [ class "ws-md" ] (Markdown.view r.text)
                                 ]
                         )
@@ -283,7 +285,7 @@ pageView model =
                     ++ [ Html.section [ class "ws-sk-sources" ]
                             [ Html.button
                                 [ A.type_ "button"
-                                , class "ws-link-btn ws-sk-sources-toggle"
+                                , class "ws-disclose ws-sk-sources-toggle"
                                 , id "ws-sk-sources-toggle"
                                 , A.attribute "aria-expanded"
                                     (if model.sourcesOpen then
@@ -300,7 +302,7 @@ pageView model =
                                 Html.div [ class "ws-sk-sources-body", id "ws-sk-sources" ]
                                     (List.concatMap
                                         (\f ->
-                                            [ Html.h4 [ class "ws-sk-file" ] [ Html.text f.file ]
+                                            [ Html.p [ class "ws-doc-meta ws-sk-file" ] [ Html.text f.file ]
                                             , Html.div [ class "ws-md" ] (Markdown.view f.text)
                                             ]
                                         )

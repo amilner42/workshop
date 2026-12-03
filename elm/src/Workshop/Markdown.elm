@@ -371,17 +371,18 @@ block : Block -> Html msg
 block b =
     case b of
         Heading level words ->
+            -- Under the page's own title: a document's # is the page's h2.
             (case level of
                 1 ->
-                    Html.h3
+                    Html.h2
 
                 2 ->
-                    Html.h4
+                    Html.h3
 
                 _ ->
-                    Html.h5
+                    Html.h4
             )
-                [ class "ws-md-h" ]
+                [ class ("ws-md-h is-h" ++ String.fromInt (min level 3)) ]
                 (drawn words)
 
         Paragraph words ->
@@ -409,7 +410,7 @@ block b =
             Html.pre [ class "ws-md-pre" ] [ Html.code [] [ Html.text code ] ]
 
         Table rows ->
-            Html.pre [ class "ws-md-pre is-table" ] [ Html.text rows ]
+            tableView rows
 
 
 drawn : String -> List (Html msg)
@@ -427,3 +428,49 @@ drawn words =
                     Html.strong [] [ Html.text s ]
         )
         (inlines words)
+
+
+{-| A table's rows as ruled rows of text cells (the `---` line left out;
+the first row a header). A row whose cells do not split cleanly is still
+words in a cell: nothing is ever HTML.
+-}
+tableView : String -> Html msg
+tableView rows =
+    let
+        cells line =
+            line
+                |> String.trim
+                |> (\l ->
+                        if String.startsWith "|" l then
+                            String.dropLeft 1 l
+
+                        else
+                            l
+                   )
+                |> (\l ->
+                        if String.endsWith "|" l then
+                            String.dropRight 1 l
+
+                        else
+                            l
+                   )
+                |> String.split "|"
+                |> List.map String.trim
+
+        rule line =
+            String.all (\c -> c == '|' || c == '-' || c == ':' || c == ' ') line
+
+        kept =
+            String.lines rows |> List.filter (not << rule)
+    in
+    case kept of
+        top :: body ->
+            Html.div [ class "ws-md-table-wrap" ]
+                [ Html.table [ class "ws-md-table" ]
+                    [ Html.thead [] [ Html.tr [] (List.map (\c -> Html.th [] (drawn c)) (cells top)) ]
+                    , Html.tbody [] (List.map (\l -> Html.tr [] (List.map (\c -> Html.td [] (drawn c)) (cells l))) body)
+                    ]
+                ]
+
+        [] ->
+            Html.text ""

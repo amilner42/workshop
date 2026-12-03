@@ -3,13 +3,14 @@ module Workshop.Knowledge exposing
     , Model
     , Msg(..)
     , Tab(..)
+    , columnView
+    , detailView
     , init
     , refresh
     , show
     , tabs
     , title
     , update
-    , view
     )
 
 {-| The Knowledge tab (`<pageBase>/knowledge`) and one truth's page
@@ -626,14 +627,30 @@ replace truth model =
 -- VIEW
 
 
-view : Context -> Model -> List (Html Msg)
-view ctx model =
+{-| The list column: the search, the tags, the five lists and the rows
+(the shown truth's row selected).
+-}
+columnView : Context -> Model -> List (Html Msg)
+columnView ctx model =
+    listPage ctx model
+
+
+{-| The detail: the truth picked, or what truths are and what to do.
+-}
+detailView : Context -> Model -> List (Html Msg)
+detailView ctx model =
     case model.truth of
         Just id ->
             truthPage ctx model id
 
         Nothing ->
-            listPage ctx model
+            [ Html.div [ class "ws-pane-empty ws-kn-empty-pane", id "ws-kn-pick" ]
+                [ Html.div [ class "ws-empty-words" ]
+                    [ Html.p [ class "ws-empty-title" ] [ Html.text "Pick a truth to read it" ]
+                    , Html.p [] [ Html.text "Truths are short facts the agents save from your threads and read before they work. Confirm the ones that still hold; say Wrong? to one that does not." ]
+                    ]
+                ]
+            ]
 
 
 href : Context -> Int -> String
@@ -657,15 +674,7 @@ listPage ctx model =
                 _ ->
                     []
     in
-    [ Html.header [ class "ws-head ws-rel-head" ]
-        [ Html.div [ class "ws-head-main" ]
-            [ Html.h2 [ class "ws-head-title ws-rel-title" ] [ Html.text "Knowledge" ]
-            , Html.div [ class "ws-head-status" ]
-                [ Html.span [ class "ws-head-quiet" ] [ Html.text "What the agents read, and how it holds up" ] ]
-            ]
-        , Html.span [ class "ws-icon-btn is-blank" ] []
-        ]
-    , Html.div [ class "ws-log ws-kn-log", id "ws-knowledge" ]
+    [ Html.div [ class "ws-col-body ws-kn-log", id "ws-knowledge" ]
         [ Html.div [ class "ws-kn" ]
             [ Html.form [ class "ws-kn-search", A.attribute "role" "search", E.onSubmit Searched ]
                 [ Html.label [ class "ws-sr-only", A.for "ws-kn-q" ] [ Html.text "Search truths" ]
@@ -952,7 +961,7 @@ row ctx model t =
                 Nothing ->
                     ""
     in
-    Html.li [ class "ws-kn-row", classList [ ( "is-struck", not (T.isLive t) ) ], id ("ws-kn-row-" ++ String.fromInt t.id) ]
+    Html.li [ class "ws-kn-row", classList [ ( "is-struck", not (T.isLive t) ), ( "is-selected", model.truth == Just t.id ) ], id ("ws-kn-row-" ++ String.fromInt t.id) ]
         [ Html.div [ class "ws-kn-row-top" ]
             [ Html.div [ class "ws-kn-main" ]
                 [ Html.a [ class "ws-kn-line", A.href (href ctx t.id) ]
@@ -1041,7 +1050,7 @@ truthPage : Context -> Model -> Int -> List (Html Msg)
 truthPage ctx model truthId =
     [ Html.header [ class "ws-head ws-kn-head" ]
         [ Html.a
-            [ class "ws-icon-btn ws-kn-back"
+            [ class "ws-icon-btn ws-back ws-kn-back"
             , id "ws-kn-back"
             , A.href (Route.toPath ctx.config.pageBase Route.Knowledge)
             , A.attribute "aria-label" "Knowledge"
