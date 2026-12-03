@@ -241,7 +241,7 @@ issues anything.
 | 7 | my agent: `workshop_presence`, `workshop_agent_prefs`, `workshop_agent_requests`, `workshop_agent_events`, `workshop_agent_event_reads`; `workshop_messages.routed` (default false: no row rewritten), `routed_agent_id`, `move_agent_id`; a person's `move` among their kinds (the author check relaxed again) and a check keeping `move_agent_id` to a move, validated as it is added (a scan of `workshop_messages` under its lock). `down(version: 7)` drops them, the moves with them, and puts the author check back |
 | 8 | personal pins: `workshop_pins` (`(user_id, thread_id)`, `pinned_at`; goes with the account and the thread). `down(version: 8)` drops it |
 | 9 | an owner's Telegram: `workshop_telegram` (`user_id` the key, `REFERENCES users(id) ON DELETE CASCADE`; the sealed bot token, the bot's username, the paired chat, the pairing code's keyed digest and expiry, the two switches, a problem; docs/workshop.md, "Telegram"). `down(version: 9)` drops it, and refuses while it holds a row |
-| 10 | truths, the knowledge base: `workshop_truths` (its `search` column generated, GIN-indexed), `workshop_truth_tags`, `workshop_truth_links`, `workshop_truth_cites`, `workshop_truth_disputes`, `workshop_truth_events`, `workshop_truth_event_reads`; `workshop_messages.truth_id` and `workshop_threads.truth_id` (nullable); the author check and v5's builder check relaxed (`truth` an agent's kind, `dispute` either's) and one new check (`truth_id` exactly on those two kinds), validated as it is added (a scan of `workshop_messages` under its lock). `down(version: 10)` deletes the `truth` and `dispute` lines, puts both checks back as v8 had them and drops the rest ("Truths (v10)") |
+| 10 | truths, the knowledge base: `workshop_truths` (its `search` column generated, GIN-indexed), `workshop_truth_tags`, `workshop_truth_links`, `workshop_truth_cites`, `workshop_truth_disputes`, `workshop_truth_events`, `workshop_truth_event_reads`; `workshop_messages.truth_id` and `workshop_threads.truth_id` (nullable); the author check and v5's builder check relaxed (`truth` an agent's kind, `dispute` either's) and one new check (`truth_id` exactly on those two kinds), validated as it is added (a scan of `workshop_messages` under its lock). `down(version: 10)` deletes the `truth` and `dispute` lines, puts both checks back as v9 had them and drops the rest ("Truths (v10)") |
 
 Each `down(version: N)` above first locks, then counts, what it would
 take away: a table's rows, the rows whose value in a dropped column is
@@ -313,7 +313,7 @@ means, and `adopt/1` is what a host wants.
   `users_one_workshop_owner` may be there (then it must be v1's, and
   valid) or already dropped (v2 drops it anyway). Nothing else on `users`
   is looked at: its other columns, indexes and constraints are the host's.
-- **No later table yet**: none of the tables v3, v5, v7, v8 and v9 make
+- **No later table yet**: none of the tables v3, v5, v7, v8, v9 and v10 make
   (`workshop_tags`, ..., `workshop_pins`) exists, since their
   `create_if_not_exists` would take a foreign table as made.
 - **Nothing outside ties itself to them.** Refused, by table: a foreign
@@ -402,14 +402,14 @@ statements run:
 | 9 | v7: `CREATE TABLE IF NOT EXISTS` for `workshop_presence`, `workshop_agent_prefs`, `workshop_agent_requests`, `workshop_agent_events`, `workshop_agent_event_reads` (four of them `REFERENCES "users"("id")`), their checks and indexes; `ALTER TABLE workshop_messages` adding `routed`, `routed_agent_id`, `move_agent_id`; the author check replaced and one new check, validated by passes over `workshop_messages` | (held) | my agent |
 | 10 | v8: `CREATE TABLE IF NOT EXISTS "workshop_pins"` (`REFERENCES "users"("id")`) | (held) | pins |
 | 11 | v9: `CREATE TABLE IF NOT EXISTS "workshop_telegram"` (`REFERENCES "users"("id") ON DELETE CASCADE`; a new, empty table: no scan of `users`) | (held) | an owner's Telegram |
-| 12 | v10: `CREATE TABLE IF NOT EXISTS` for `workshop_truths` (five references to `"users"("id")` in that one statement: `asked_by`, `confirmed_by`, `reviewed_by`, `pinned_by`, `ended_by`), `workshop_truth_tags`, `workshop_truth_links`, `workshop_truth_disputes` (`opened_by`, `resolved_by`), `workshop_truth_events` (`actor_id`), `workshop_truth_event_reads` (`user_id`), `workshop_truth_cites`, their checks and indexes; `ALTER TABLE` adding `workshop_messages.truth_id` and `workshop_threads.truth_id`; the author and builder checks replaced and one new check, validated by passes over `workshop_messages` | (held) | truths |
+| 12 | v10: `CREATE TABLE IF NOT EXISTS` for `workshop_truths` (six references to `"users"("id")` in that one statement: `author_person`, `asked_by`, `confirmed_by`, `reviewed_by`, `pinned_by`, `ended_by`), `workshop_truth_tags`, `workshop_truth_links` (`by_person`), `workshop_truth_disputes` (`opened_by`, `opened_person`, `resolved_by`), `workshop_truth_events` (`actor_id`, `actor_person`), `workshop_truth_event_reads` (`user_id`), `workshop_truth_cites`, their checks and indexes; `ALTER TABLE` adding `workshop_messages.truth_id` and `workshop_threads.truth_id`; the author and builder checks replaced and one new check, validated by passes over `workshop_messages` | (held) | truths |
 | 13 | the stamp `COMMENT ON TABLE public.workshop_threads IS '10'`, then the commit | all released at the commit | the version |
 
 So in one migration, **reads and writes of `users` wait from statement
 3 to the commit**: through the catalog changes on new, empty tables and
 on the Workshop's own (`ALTER TABLE` adding nullable columns or columns
 with constant defaults: no rewrite), and the passes over
-`workshop_messages` that validate v3's, v5's, v7's and v9's checks, whose
+`workshop_messages` that validate v3's, v5's, v7's and v10's checks, whose
 length grows with the Workshop's messages, never with `users`.
 `lock_timeout` bounds how long the migration waits for a lock, never how
 long it holds it.
@@ -527,7 +527,7 @@ Only that `users` table, and only:
   `DROP INDEX IF EXISTS`, first in its call (ACCESS EXCLUSIVE, no pass),
   as does `allow_several_owners/1`.
 - **Foreign keys to `users(id)`** from the Workshop's own new tables (v1:
-  three tables; v3, v5, v7, v8, v9: nine more; v10: four more tables, nine
+  three tables; v3, v5, v7, v8, v9: nine more; v10: five more tables, thirteen
   foreign keys): SHARE ROW EXCLUSIVE, no scan
   of `users`.
 - **Reads**: the catalog; `down/1`'s count (`SELECT count(*) FROM users
@@ -858,12 +858,15 @@ No new route, page, overlay or CSS: the doors are among
 `workshop_routes/1`'s (docs/workshop.md, "Truths"), and the page draws
 `truth` and `dispute` lines as quiet lines.
 
-**What v10 touches outside `workshop_*`**: four `CREATE TABLE` statements
-naming `users` (`workshop_truths`, `workshop_truth_disputes`,
-`workshop_truth_events`, `workshop_truth_event_reads`; nine foreign keys
-to `users(id)` among them: `asked_by`, `confirmed_by`, `reviewed_by`,
-`pinned_by`, `ended_by`, `opened_by`, `resolved_by`, `actor_id` and the
-event reads' `user_id`): SHARE ROW EXCLUSIVE on `users`, no scan, held to
+**What v10 touches outside `workshop_*`**: five `CREATE TABLE` statements
+naming `users` (`workshop_truths`, `workshop_truth_links`,
+`workshop_truth_disputes`, `workshop_truth_events`,
+`workshop_truth_event_reads`; thirteen foreign keys to `users(id)` among
+them: `author_person`, `asked_by`, `confirmed_by`, `reviewed_by`,
+`pinned_by`, `ended_by`, the pointer's `by_person`, `opened_by`,
+`opened_person`, `resolved_by`, `actor_id`, `actor_person` and the event
+reads' `user_id`; each `ON DELETE SET NULL` but the reads'
+`CASCADE`): SHARE ROW EXCLUSIVE on `users`, no scan, held to
 the commit, so writes to `users` wait for v10's length. No ACCESS
 EXCLUSIVE on `users`, and no statement names another host table.
 

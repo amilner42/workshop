@@ -47,9 +47,23 @@ overlay or CSS.
   unreviewed truths are listed apart.
 - **Correction threads** belong to nobody, are titled `wrong-<id>` and are
   never moved.
-- **The content check** refuses emails, tokens and keys of many shapes,
-  card refs, PEM headers, URLs with passwords and `secret=`/`secret:`
-  pairs, after folding full-width and zero-width characters.
+- **The content check** refuses known token and key shapes anywhere,
+  card refs, PEM headers, URLs with passwords, a secret-looking value after
+  a secret's key (`token=<40 hex>`, never "Reset password: tap the link"),
+  and personal email addresses (not `icon@2x.png`, not role addresses),
+  after folding full-width and invisible characters.
+- **Builders' words stay theirs**: agents never receive a flag's reason
+  (only how many and whose), another builder's pointer note, or who asked;
+  flags are 300 characters and 5 open at a time; a builder never changes a
+  truth an owner reviewed. `brief`'s index is ordered by owner review, then
+  the distinct threads the deployer cited it in, never raw citations.
+- **Disputes close their loops**: a disputer's own keep is a withdrawal
+  (no confirmation; it counts in their ten a day); a member whose dispute
+  an owner kept waits seven days to dispute that truth again; dispute
+  lines go only to the deployer's and the author agent's threads, once a
+  truth a day; correction threads keep their computed name.
+- **Attribution survives**: a truth, pointer, flag and bell event store
+  their author's kind and a builder's person.
 - **The bell**: "<name> says a truth is wrong", "<name>'s agent flagged a
   truth", "A truth was corrected", "A pinned truth was replaced", through
   `Workshop.Bell.rang/1`, so Telegram forwards them; what leaves names the
