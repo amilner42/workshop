@@ -266,6 +266,13 @@ defmodule Workshop.LibraryMigrationV8 do
   def down, do: Workshop.Migration.down(version: 8)
 end
 
+defmodule Workshop.LibraryMigrationV9 do
+  @moduledoc false
+  use Ecto.Migration
+  def up, do: Workshop.Migration.up(version: 9)
+  def down, do: Workshop.Migration.down(version: 9)
+end
+
 defmodule Workshop.AdoptMigration do
   @moduledoc false
   # A host that made v1's tables itself: adopt them, and never reverse.

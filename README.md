@@ -74,7 +74,7 @@ end
 ```elixir
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
-  def up, do: Workshop.Migration.up(version: 8)
+  def up, do: Workshop.Migration.up(version: 9)
   # Never reverse the Workshop over what people wrote in it.
   def down, do: :ok
 end
