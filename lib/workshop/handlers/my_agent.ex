@@ -90,15 +90,15 @@ defmodule Workshop.Handlers.MyAgent do
            case fun.() do
              {:ok, value} ->
                {subject, agent_id} = subject_of.(value)
-               @store.add_agent_event(kind, actor, subject, agent_id)
-               value
+               {value, @store.add_agent_event(kind, actor, subject, agent_id)}
 
              {:error, error} ->
                @store.rollback(error)
            end
          end) do
-      {:ok, value} ->
+      {:ok, {value, event_id}} ->
         announce_agents()
+        Workshop.Bell.rang({:agent_event, event_id})
         {:ok, value}
 
       {:error, error} ->
@@ -317,6 +317,7 @@ defmodule Workshop.Handlers.MyAgent do
          {:ok, minted} <- revealed(Agents.reveal_for(user_id)) do
       # Its bell note was written in the reveal's own transaction.
       announce_agents()
+      Workshop.Bell.rang({:agent_event, Map.get(minted.agent, :event_id)})
       token_answer(minted)
     end
   end

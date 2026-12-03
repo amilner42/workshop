@@ -545,6 +545,10 @@ defmodule Workshop.Handlers.People do
          {"preview", preview}
        ])}
     )
+
+    # Every message is written through here: whose bell it rings, and so
+    # whose Telegram, is the bell's to say.
+    Workshop.Bell.rang({:message, message})
   end
 
   defp author_id(:agent), do: nil
@@ -698,7 +702,7 @@ defmodule Workshop.Handlers.People do
          :ok <- reactable(message.kind),
          {:ok, reaction} <- field(body, "reaction", &is_binary/1),
          :ok <- known_reaction(reaction) do
-      @store.toggle_reaction(id, user_id, reaction)
+      toggled = @store.toggle_reaction(id, user_id, reaction)
       now = @store.message(id) || message
       reactions = Wire.reactions_json(Map.get(now, :reactions, []))
       payload = [{"message_id", id}, {"reactions", reactions}]
@@ -712,6 +716,9 @@ defmodule Workshop.Handlers.People do
           @store.announce(
             {:reader, author, "note", object([{"thread_ids", [message.thread_id]}])}
           )
+
+          if toggled == :added,
+            do: Workshop.Bell.rang({:reaction, message.thread_id, author, user_id})
 
         _ ->
           :ok

@@ -409,6 +409,26 @@ and, for the thread's starter or an owner where the starter has an agent,
 ends its line with the move button (`#ws-move`, 22x18, its room taken
 only in such a thread: nothing moves). A move is a quiet line.
 
+### Telegram
+
+`Workshop.Telegram`, a card at the end of "My agent", drawn for an owner
+only (the panel reads `GET telegram` once it knows the reader is one;
+docs/workshop.md, "Telegram"). Its states: not set up on this server
+(`#ws-tg-off`); no bot (a password field `#ws-tg-token`, autocomplete off,
+and Connect `#ws-tg-connect`); a bot waiting for its code (the bot's name
+`#ws-tg-bot`, the code `#ws-tg-code`, Open the bot `#ws-tg-open`, a link
+to `t.me/<bot>?start=<code>` in a new tab, Check `#ws-tg-check`, New code
+`#ws-tg-newcode`); connected (`#ws-tg-state`, the switches
+`#ws-tg-enabled` and `#ws-tg-excerpt`, `role="switch"`); a problem
+(`#ws-tg-problem`); Remove (`#ws-tg-remove`, then `#ws-tg-remove-yes`).
+The token leaves the model as soon as the server has it; the code lives
+only in the card's model (a reload offers a new one). After a code is
+shown the card checks on its own every four seconds for a minute, then
+only on Check; a check of an older code is ignored. The status line
+under the card (`#ws-tg-status`, an error or a note) always holds its
+line, buttons keep their labels while busy (disabled instead) and the
+switches are of fixed size, so nothing moves as it changes.
+
 ## Ports
 
 Declared by the library; the JS installs listen on these names. **A host

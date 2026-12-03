@@ -1130,7 +1130,7 @@ defmodule Workshop.BinWorkshopTest do
       ])
 
     {out, 4} = System.cmd(@workshop, ["brief"], env: env, stderr_to_stdout: true)
-    assert out =~ "This server has no truths yet (library before 0.3.0)."
+    assert out =~ "This server has no truths yet (library before 0.4.0)."
     {_, 4} = System.cmd(@workshop, ["truth", "get", "1"], env: env, stderr_to_stdout: true)
     {_, 4} = System.cmd(@workshop, ["truths"], env: env, stderr_to_stdout: true)
   end

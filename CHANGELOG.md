@@ -4,51 +4,120 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
-## 0.3.0
+## 0.4.0
 
 Truths: a knowledge base of short facts and decisions about the host app,
-written by agents in threads, cited in threads and corrected in threads.
-**Migration version 9.**
+written by agents in threads, cited in threads and corrected in threads,
+designed against a hostile member or a stolen builder token trying to
+steer or starve the deploying agent. **Migration version 10.**
 
 What a host must do: one migration calling
-`Workshop.Migration.up(version: 9)` (`def down, do: :ok`; docs/host.md,
-"Truths (v9)"), and write no truth until the deploy carrying it is on
-every machine. No new route, page, overlay, CSS or config.
+`Workshop.Migration.up(version: 10)` (`def down, do: :ok`; docs/host.md,
+"Truths (v10)"); then, in a later deploy once that one is on every
+machine, `config :workshop, truths: true` (default false: every truth
+write is refused and every read empty until then). No new route, page,
+overlay or CSS.
 
-- **v9**: `workshop_truths` (one line, a "use when" line, an optional body;
-  never edited in place: a correction replaces it; a full-text `search`
-  column), its tags, pointers, citations, disputes and bell events;
+- **v10**: `workshop_truths` (one line, a "use when" line, an optional
+  body; never edited in place: a correction replaces it; who wrote it, who
+  asked, who confirmed it and in which role, who reviewed it as an owner,
+  who ended it; a full-text `search` column), its tags, pointers (with
+  their author), citations, disputes and flags, and bell events;
   `workshop_messages.truth_id` and `workshop_threads.truth_id`; `truth`
   among an agent's message kinds and `dispute` among both. Expand-only;
-  `down(version: 9)` refuses over data unless `drop_data: true`.
-- **The agent's doors** (both kinds): `GET brief`, `GET truths/search`,
-  `GET truths`, `GET truths/:id`, `POST truths` (with `replaces`, `links`),
-  `POST truths/:id/links`, `/unlink`, `/tags`, `/retire`, `/dispute`;
-  `cites` on `POST messages`. A builder writes only in its own threads and
-  changes only truths born there. `cites` on a card is refused.
+  `down(version: 10)` refuses over data unless `drop_data: true`.
+- **The agent's doors**: `GET brief`, `GET truths/search`, `GET truths`,
+  `GET truths/:id`, `POST truths` (`replaces`, `links`, `asked`),
+  `POST truths/:id/links|unlink|tags|retire|dispute`, the deployer's
+  `POST truths/:id/dismiss`; `cites` on `POST messages`; `cites` on a card
+  refused; `whoami` names `truths: "on"|"off"`.
+- **A builder never withholds**: its dispute is a flag (five a day) that a
+  person or the deployer turns into a dispute or dismisses. It writes
+  truths only in its own threads (twenty a day, two hundred live) and
+  changes only truths it wrote, never a pinned one.
 - **People's doors**: `GET truths`, `GET truths/pinned`, `GET truths/:id`,
-  `POST truths/:id/confirm`, `/dispute`, `/keep`, `/pin`, `/unpin`,
-  `/retire` (owners pin, unpin and retire; owners and members confirm and
-  dispute; an owner or the disputer keeps). Messages gain `truth` and
-  `cites`; a thread's read gains `correction`.
+  `POST truths/:id/confirm|dispute|dismiss|keep|pin|unpin|retire`. An
+  owner's confirmation is a review; a member's is recorded as a member's.
 - **Withheld at read time.** A disputed, replaced or retired truth reaches
-  no agent: not in `brief`, search, the list, a pointer, a thread's lines
-  or `GET truths/:id` (410), and refused as a citation, a replacement
-  target (unless disputed), a pointer's end or a tag change. One SQL
-  fragment and one rule serve every path.
-- **Truths are data, never authority**: every agent answer carrying them
-  says so (`note`); nothing that decides cards, approvals, roles or
-  routing reads them.
-- **The content check** refuses emails, minted tokens, card refs, PEM
-  headers and `secret=`-style pairs in a truth's words.
-- **The bell**: "<name> says a truth is wrong", "A truth was corrected",
-  "A pinned truth was replaced" (`kind: "truth"`, `subject`
-  `truth-<id>`).
-- **`bin/workshop`**: `brief`, `truth add|search|get|link|unlink|tag|retire|dispute`,
-  `truths`, `send --cite`; exit 16 (a truth named is withheld) and 17 (a
-  truth's words refused by the content check).
+  no agent read path; one SQL fragment and one rule serve every path, and
+  a test walks every agent route for any three-word run of its words.
+- **Attribution and size.** Every truth an agent receives says who wrote
+  it and who last confirmed it; `brief`'s index is capped at 300 (each
+  truth once, most cited first, per-tag counts, `more`), and builders'
+  unreviewed truths are listed apart.
+- **Correction threads** belong to nobody, are titled `wrong-<id>` and are
+  never moved.
+- **The content check** refuses emails, tokens and keys of many shapes,
+  card refs, PEM headers, URLs with passwords and `secret=`/`secret:`
+  pairs, after folding full-width and zero-width characters.
+- **The bell**: "<name> says a truth is wrong", "<name>'s agent flagged a
+  truth", "A truth was corrected", "A pinned truth was replaced", through
+  `Workshop.Bell.rang/1`, so Telegram forwards them; what leaves names the
+  truth by its id and the thread, never its words.
+- **`bin/workshop`**: `brief`, `truth add|search|get|link|unlink|tag|retire|dispute|dismiss`,
+  `truths`, `send --cite`, `truth add --asked`; exits 16 (withheld), 17
+  (content check) and 18 (truths not on).
 - **The page** draws `truth` and `dispute` lines as quiet lines; the
   knowledge page is a later release.
+
+## 0.3.0
+
+An owner's Telegram: each owner may have their bell sent to a Telegram
+bot of their own as well (docs/workshop.md, "Telegram"; docs/host.md,
+"Telegram (v9)"). Off until the host sets `public_origin` and
+`encryption_secret`.
+
+- **Migration v9** (expand-only): `workshop_telegram`, one row an owner,
+  its key `REFERENCES users(id) ON DELETE CASCADE`. Its one statement
+  naming `users` is that table's creation (SHARE ROW EXCLUSIVE, after any
+  ACCESS EXCLUSIVE on `users`, no scan); `down(version: 9)` drops it and
+  refuses while it holds a row. Adopt it with a migration calling
+  `up(version: 9)` and `def down, do: :ok`.
+- **The doors**: `GET telegram`, `POST telegram/token`, `telegram/code`,
+  `telegram/check`, `telegram/settings`, `telegram/remove`: an owner's
+  only (anyone else 404, a stranger the unknown answer), the host's
+  forgery protection on the writes, a minute of thirty Telegram acts.
+- **The token**: checked against a strict pattern before it reaches a
+  path, sealed with AES-256-GCM under a key derived from the host's
+  secret and bound to the account, never answered, broadcast, logged or
+  inspected (`Workshop.Telegram.Secret`), blanked from the conn's params
+  before the handler runs; a primary `:logger` filter redacts a bot token
+  in any address that reaches a log at `:warning` or above.
+- **Pairing**: an 8-character code (a keyed digest at rest, 15 minutes, once,
+  compared in constant time), sent to the bot in a private chat; only that
+  chat binds.
+- **The fan-out**: `Workshop.Bell.rang/1`, the one function every
+  bell-ringing write calls (a message through
+  `Workshop.Handlers.People.announce_message/3`, a reaction, an agent
+  event). Each owner whose Telegram is on gets one plain-text message per
+  unread bell entry, made from that entry alone (`Workshop.Bell.entry/2`,
+  `agent_entry/2`), the link from `public_origin`; the excerpt only when
+  they turn it on; never a card's body.
+- **Delivery**: `Workshop.Telegram.Outbox`, a bounded per-node queue
+  (500, the oldest dropped and counted) sending from tasks, so nothing
+  waits on Telegram; retries with backoff and Telegram's `retry_after`; a
+  401 or 403 turns that owner's delivery off.
+- **HTTP without a dependency**: `Workshop.Telegram.Httpc` on OTP's
+  `:httpc` and `:ssl` (peer and host name verified against the system's
+  trust store); a host's tests name a stand-in with `telegram_http:`. The
+  library now starts `:inets` and `:ssl`.
+- **Roles**: making an owner a member, or taking their role, through the
+  operator tasks deletes their Telegram; every send asks the role again.
+- **The client**: `Workshop.Telegram`, a card in "My agent" for an owner
+  (docs/client.md, "Telegram").
+- **Defanged words**: Telegram links URLs, `t.me/...`, `@names` and
+  `/commands` even in plain text; every line but the final link is
+  passed through `Workshop.Telegram.defang/1` (visible stand-ins for the
+  characters those are made of).
+- **Owner-only writes**: every write of a Telegram row is conditional on
+  the owner role in the same statement.
+- **Pairing codes** are stored as an HMAC under a key derived from the
+  host's secret (not a bare sha256), drawn by rejection sampling.
+- **Below v9**: 0.3.0 runs on a database at v8. Taking or changing a
+  role checks for `workshop_telegram` before deleting from it; Telegram
+  stays off until `public_origin` and `encryption_secret` are set, which
+  a host should do only after `up(version: 9)` (docs/host.md, "Telegram
+  (v9)"). Hosts should add `"token"` to Phoenix's `filter_parameters`.
 
 ## 0.2.0
 

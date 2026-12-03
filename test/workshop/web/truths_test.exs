@@ -789,4 +789,56 @@ defmodule Workshop.Web.TruthsTest do
       assert json =~ "withheld"
     end
   end
+
+  describe "the bell, and what may leave through it" do
+    test "a dispute rings the owners, the named asker and the last confirmer, never the disputer; it leaves by id" do
+      owner = account("owner")
+      asker = account("member")
+      confirmer = account("member")
+      disputer = account("member")
+      t = thread()
+      said = person_post(asker, "/threads/#{t}/messages", %{"text" => "Note this."}) |> ok!()
+
+      id =
+        save(t, %{"line" => "Quietly secret words here.", "asked" => said["message"]["id"]})["id"]
+
+      person_post(confirmer, "/truths/#{id}/confirm") |> ok!()
+
+      me = self()
+      Workshop.TestStore.stub(:ring, fn event -> send(me, {:rang, event}) end)
+      Phoenix.PubSub.subscribe(Workshop.TestPubSub, "workshop:lobby")
+      person_post(disputer, "/truths/#{id}/dispute", %{"reason" => "No."}) |> ok!()
+
+      assert_receive {:rang, {:truth_event, event_id}}
+      assert_receive %Phoenix.Socket.Broadcast{payload: %{"kind" => "truth", "id" => ^id}}
+
+      for who <- [owner, asker, confirmer] do
+        item =
+          person_get(who, "/bell")
+          |> ok!()
+          |> Map.fetch!("items")
+          |> Enum.find(&(&1["kind"] == "truth"))
+
+        assert item["line"] == "#{disputer.name} says a truth is wrong", who.name
+        assert item["excerpt"] == "Truth ##{id}"
+        assert item["sub"] == "wrong-#{id}"
+
+        person_post(who, "/bell/read", %{
+          "items" => [%{"subject" => item["subject"], "at_ms" => item["latest_ms"]}]
+        })
+        |> ok!()
+      end
+
+      refute Enum.any?(
+               person_get(disputer, "/bell") |> ok!() |> Map.fetch!("items"),
+               &(&1["kind"] == "truth")
+             )
+
+      # What Telegram would send for it: the entry's words, none of the truth's.
+      entry = Workshop.Bell.truth_entry(owner.id, event_id)
+      text = Workshop.Telegram.text(%{entry | unread: true}, true, "https://app.example.com")
+      refute text =~ "secret words"
+      assert text =~ "Truth ##{id}"
+    end
+  end
 end

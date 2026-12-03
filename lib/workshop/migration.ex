@@ -6,7 +6,7 @@ defmodule Workshop.Migration do
       defmodule MyApp.Repo.Migrations.AddWorkshop do
         use Ecto.Migration
 
-        def up, do: Workshop.Migration.up(version: 9)
+        def up, do: Workshop.Migration.up(version: 10)
 
         # Never reverse the Workshop over data people wrote.
         def down, do: :ok
@@ -18,7 +18,7 @@ defmodule Workshop.Migration do
 
       def up do
         Workshop.Migration.adopt()
-        Workshop.Migration.up(version: 9)
+        Workshop.Migration.up(version: 10)
       end
 
       def down, do: :ok
@@ -47,7 +47,9 @@ defmodule Workshop.Migration do
       owners' bells, whom a person's message was routed to, and a thread's
       moves.
     * **v8**: personal pins (`Workshop.Migrations.V8`): `workshop_pins`.
-    * **v9**: the knowledge base (`Workshop.Migrations.V9`): truths, their
+    * **v9**: an owner's Telegram (`Workshop.Migrations.V9`):
+      `workshop_telegram`.
+    * **v10**: the knowledge base (`Workshop.Migrations.V10`): truths, their
       tags, pointers, citations, disputes and bell events, and the
       `truth` and `dispute` lines.
 
@@ -77,7 +79,7 @@ defmodule Workshop.Migration do
 
   # The newest version: the one place this release names it (the
   # registry `module/1` below lists every version's module).
-  @current 9
+  @current 10
 
   defmodule DataError do
     @moduledoc "`down/1` refused: it would delete data. Nothing was changed."
@@ -435,8 +437,9 @@ defmodule Workshop.Migration do
   end
 
   defp losses(8), do: [{:table, "workshop_pins"}]
+  defp losses(9), do: [{:table, "workshop_telegram"}]
 
-  defp losses(9) do
+  defp losses(10) do
     [
       {:table, "workshop_truth_cites"},
       {:table, "workshop_truth_event_reads"},
@@ -602,4 +605,5 @@ defmodule Workshop.Migration do
   defp module(7), do: Workshop.Migrations.V7
   defp module(8), do: Workshop.Migrations.V8
   defp module(9), do: Workshop.Migrations.V9
+  defp module(10), do: Workshop.Migrations.V10
 end

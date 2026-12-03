@@ -35,8 +35,14 @@ config :workshop,
   page_path: "/workshop",        # where the host serves the page (the bell's links)
   client_ip_header: nil,         # e.g. "fly-client-ip" behind a proxy that always sets it
   not_found: nil,                # {Mod, :fun}: Mod.fun(conn) answers an unknown address
-  build_sha_env: "WORKSHOP_BUILD_SHA"  # the env var naming the running build's commit
+  build_sha_env: "WORKSHOP_BUILD_SHA", # the env var naming the running build's commit
+  public_origin: nil,            # "https://app.example.com": an owner's Telegram links from here
+  encryption_secret: nil         # {Mod, :fun, args}: at least 32 bytes; seals owners' bot tokens
 ```
+
+`public_origin` and `encryption_secret` together turn on the owners'
+Telegram ("Telegram", below); without either it is off and nothing is
+ever sent.
 
 `path` is read when the router compiles (`workshop_routes/1`) and at
 runtime (image URLs, the endpoint's parser): change it, recompile.
@@ -179,7 +185,7 @@ more for it.
 ```elixir
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
-  def up, do: Workshop.Migration.up(version: 9)
+  def up, do: Workshop.Migration.up(version: 10)
   # Never reverse the Workshop over what people wrote in it.
   def down, do: :ok
 end
@@ -234,7 +240,8 @@ issues anything.
 | 6 | reaction notes: `workshop_reads.reactions_seen_at` (timestamp, not null, its default the moment of the migration, so every reaction before it counts as seen; docs/workshop.md, "The bell"). `down(version: 6)` drops the column |
 | 7 | my agent: `workshop_presence`, `workshop_agent_prefs`, `workshop_agent_requests`, `workshop_agent_events`, `workshop_agent_event_reads`; `workshop_messages.routed` (default false: no row rewritten), `routed_agent_id`, `move_agent_id`; a person's `move` among their kinds (the author check relaxed again) and a check keeping `move_agent_id` to a move, validated as it is added (a scan of `workshop_messages` under its lock). `down(version: 7)` drops them, the moves with them, and puts the author check back |
 | 8 | personal pins: `workshop_pins` (`(user_id, thread_id)`, `pinned_at`; goes with the account and the thread). `down(version: 8)` drops it |
-| 9 | truths, the knowledge base: `workshop_truths` (its `search` column generated, GIN-indexed), `workshop_truth_tags`, `workshop_truth_links`, `workshop_truth_cites`, `workshop_truth_disputes`, `workshop_truth_events`, `workshop_truth_event_reads`; `workshop_messages.truth_id` and `workshop_threads.truth_id` (nullable); the author check and v5's builder check relaxed (`truth` an agent's kind, `dispute` either's) and one new check (`truth_id` exactly on those two kinds), validated as it is added (a scan of `workshop_messages` under its lock). `down(version: 9)` deletes the `truth` and `dispute` lines, puts both checks back as v8 had them and drops the rest ("Truths (v9)") |
+| 9 | an owner's Telegram: `workshop_telegram` (`user_id` the key, `REFERENCES users(id) ON DELETE CASCADE`; the sealed bot token, the bot's username, the paired chat, the pairing code's keyed digest and expiry, the two switches, a problem; docs/workshop.md, "Telegram"). `down(version: 9)` drops it, and refuses while it holds a row |
+| 10 | truths, the knowledge base: `workshop_truths` (its `search` column generated, GIN-indexed), `workshop_truth_tags`, `workshop_truth_links`, `workshop_truth_cites`, `workshop_truth_disputes`, `workshop_truth_events`, `workshop_truth_event_reads`; `workshop_messages.truth_id` and `workshop_threads.truth_id` (nullable); the author check and v5's builder check relaxed (`truth` an agent's kind, `dispute` either's) and one new check (`truth_id` exactly on those two kinds), validated as it is added (a scan of `workshop_messages` under its lock). `down(version: 10)` deletes the `truth` and `dispute` lines, puts both checks back as v8 had them and drops the rest ("Truths (v10)") |
 
 Each `down(version: N)` above first locks, then counts, what it would
 take away: a table's rows, the rows whose value in a dropped column is
@@ -272,7 +279,7 @@ defmodule MyApp.Repo.Migrations.AdoptWorkshop do
     # Checks the tables are v1's shape and records version 1; nothing else.
     Workshop.Migration.adopt()
     # Then the later versions, as for any host.
-    Workshop.Migration.up(version: 9)
+    Workshop.Migration.up(version: 10)
   end
 
   # The tables held data before this migration: never drop them here.
@@ -379,7 +386,7 @@ Taking the strongest lock first leaves no such cycle: the migration only
 ever waits, and with `lock_timeout` it gives up whole and can be retried.
 
 **The exact contact with the host's `users` table**, adopting a v1-shaped
-database and then `up(version: 9)` in one migration, in the order the
+database and then `up(version: 10)` in one migration, in the order the
 statements run:
 
 | # | statement | lock on `users` | why |
@@ -394,8 +401,9 @@ statements run:
 | 8 | v6: `ALTER TABLE workshop_reads ADD COLUMN reactions_seen_at ...` | (held) | reaction notes |
 | 9 | v7: `CREATE TABLE IF NOT EXISTS` for `workshop_presence`, `workshop_agent_prefs`, `workshop_agent_requests`, `workshop_agent_events`, `workshop_agent_event_reads` (four of them `REFERENCES "users"("id")`), their checks and indexes; `ALTER TABLE workshop_messages` adding `routed`, `routed_agent_id`, `move_agent_id`; the author check replaced and one new check, validated by passes over `workshop_messages` | (held) | my agent |
 | 10 | v8: `CREATE TABLE IF NOT EXISTS "workshop_pins"` (`REFERENCES "users"("id")`) | (held) | pins |
-| 11 | v9: `CREATE TABLE IF NOT EXISTS` for `workshop_truths` (five references to `"users"("id")` in that one statement: `asked_by`, `confirmed_by`, `reviewed_by`, `pinned_by`, `ended_by`), `workshop_truth_tags`, `workshop_truth_links`, `workshop_truth_disputes` (`opened_by`, `resolved_by`), `workshop_truth_events` (`actor_id`), `workshop_truth_event_reads` (`user_id`), `workshop_truth_cites`, their checks and indexes; `ALTER TABLE` adding `workshop_messages.truth_id` and `workshop_threads.truth_id`; the author and builder checks replaced and one new check, validated by passes over `workshop_messages` | (held) | truths |
-| 12 | the stamp `COMMENT ON TABLE public.workshop_threads IS '9'`, then the commit | all released at the commit | the version |
+| 11 | v9: `CREATE TABLE IF NOT EXISTS "workshop_telegram"` (`REFERENCES "users"("id") ON DELETE CASCADE`; a new, empty table: no scan of `users`) | (held) | an owner's Telegram |
+| 12 | v10: `CREATE TABLE IF NOT EXISTS` for `workshop_truths` (five references to `"users"("id")` in that one statement: `asked_by`, `confirmed_by`, `reviewed_by`, `pinned_by`, `ended_by`), `workshop_truth_tags`, `workshop_truth_links`, `workshop_truth_disputes` (`opened_by`, `resolved_by`), `workshop_truth_events` (`actor_id`), `workshop_truth_event_reads` (`user_id`), `workshop_truth_cites`, their checks and indexes; `ALTER TABLE` adding `workshop_messages.truth_id` and `workshop_threads.truth_id`; the author and builder checks replaced and one new check, validated by passes over `workshop_messages` | (held) | truths |
+| 13 | the stamp `COMMENT ON TABLE public.workshop_threads IS '10'`, then the commit | all released at the commit | the version |
 
 So in one migration, **reads and writes of `users` wait from statement
 3 to the commit**: through the catalog changes on new, empty tables and
@@ -406,7 +414,7 @@ length grows with the Workshop's messages, never with `users`.
 `lock_timeout` bounds how long the migration waits for a lock, never how
 long it holds it.
 
-From an empty database `up(version: 9)` runs the same way: first, v1's
+From an empty database `up(version: 10)` runs the same way: first, v1's
 one statement on `users` itself, `ALTER TABLE users ADD COLUMN
 workshop_role text, ADD CONSTRAINT users_workshop_role_known CHECK
 (...)` (ACCESS EXCLUSIVE: no rewrite, one pass over `users` to check the
@@ -414,7 +422,7 @@ new, all-null column), and v2's drop (a no-op there); then v1's three
 tables and the rest.
 
 **A busy `users` table: two migrations, one kind of lock each.** For a
-host that cannot have reads of `users` wait through steps 3 to 12, split
+host that cannot have reads of `users` wait through steps 3 to 13, split
 the upgrade so each transaction holds at most one kind of lock on
 `users`:
 
@@ -432,12 +440,12 @@ defmodule MyApp.Repo.Migrations.AdoptWorkshop do
   def down, do: :ok
 end
 
-defmodule MyApp.Repo.Migrations.WorkshopToV9 do
+defmodule MyApp.Repo.Migrations.WorkshopToV10 do
   use Ecto.Migration
 
-  # v3..v9: SHARE ROW EXCLUSIVE on users from the first foreign key to the
+  # v3..v10: SHARE ROW EXCLUSIVE on users from the first foreign key to the
   # commit: writes to users wait, reads do not.
-  def up, do: Workshop.Migration.up(version: 9)
+  def up, do: Workshop.Migration.up(version: 10)
   def down, do: :ok
 end
 ```
@@ -453,7 +461,7 @@ exactly these two and holds what each touches.
 
 ## Keeping one owner
 
-`up(version: 9, keep_one_owner_index: true)` passes over v2 without
+`up(version: 10, keep_one_owner_index: true)` passes over v2 without
 dropping `users_one_workshop_owner`: the adoption with the least contact
 with `users` (no ACCESS EXCLUSIVE at all; only the later tables' foreign
 keys, SHARE ROW EXCLUSIVE). From an empty database it makes the index
@@ -519,7 +527,7 @@ Only that `users` table, and only:
   `DROP INDEX IF EXISTS`, first in its call (ACCESS EXCLUSIVE, no pass),
   as does `allow_several_owners/1`.
 - **Foreign keys to `users(id)`** from the Workshop's own new tables (v1:
-  three tables; v3, v5, v7, v8: eight more; v9: four more tables, nine
+  three tables; v3, v5, v7, v8, v9: nine more; v10: four more tables, nine
   foreign keys): SHARE ROW EXCLUSIVE, no scan
   of `users`.
 - **Reads**: the catalog; `down/1`'s count (`SELECT count(*) FROM users
@@ -735,16 +743,96 @@ expand-only. A host's own list readers (none needed) see each person's
 order change only for that person; the agent API is unchanged. A page on
 an older library during a rolling deploy simply shows no pins.
 
-## Truths (v9)
+## Telegram (v9)
 
-Adopt v9 with a migration of its own:
+Each owner may have the Workshop's bell sent to their own Telegram bot
+too (docs/workshop.md, "Telegram"). Adopt v9 with a migration calling
+`up(version: 9)` and `def down, do: :ok`: one new, empty table
+(`workshop_telegram`, its key `REFERENCES users(id) ON DELETE CASCADE`),
+expand-only; its one contact with `users` is that foreign key (row 11 of
+the table above). Then two settings turn it on; without both, nothing is
+offered and nothing is sent:
+
+```elixir
+# config/runtime.exs (or config.exs): where the links in a message point,
+# never the request's Host header.
+config :workshop, public_origin: "https://app.example.com"
+
+# The secret the bot tokens are sealed under: at least 32 bytes, read when
+# needed. The library derives its own key from it (PBKDF2, a salt of its
+# own), so the host may hand it a secret it derives from its own.
+config :workshop, encryption_secret: {MyApp.WorkshopHost, :telegram_secret, []}
+```
+
+```elixir
+def telegram_secret do
+  secret_key_base = MyAppWeb.Endpoint.config(:secret_key_base)
+  Plug.Crypto.KeyGenerator.generate(secret_key_base, "myapp workshop telegram",
+    length: 32,
+    cache: Plug.Crypto.Keys
+  )
+end
+```
+
+Changing that secret makes every saved token unreadable: each owner's
+panel then says "connect it again", and nothing is sent until they do.
+
+**Below v9.** A host on 0.3.0 whose database is not yet at v9 keeps
+working: taking or changing a role (`mix workshop.revoke`,
+`Workshop.Release.revoke/2`, `Workshop.Roles`) checks for the table before
+it deletes a Telegram row, so the off-switch never fails for want of it.
+Telegram itself needs the table: leave `public_origin` and
+`encryption_secret` unset until the migration has run (with them set and
+no table, the Telegram doors and the queue fail, and the queue drops its
+jobs with one warning each).
+
+**What leaves the server.** Only `POST https://api.telegram.org/bot<token>/<method>`
+for `getMe`, `getUpdates` and `sendMessage`, through OTP's `:httpc`
+(`:inets` and `:ssl`, which the library starts), the certificate verified
+against the operating system's trust store and the host name checked. A
+release image needs CA certificates installed (`ca-certificates` on
+Debian); without them every call fails closed and the panel says Telegram
+did not answer. Calls are made from a background queue on each node
+(`Workshop.Telegram.Outbox`): a request or a broadcast never waits on one.
+
+**The log guard.** Telegram's API carries the token in the address's
+path. The library never logs an address or a token, and its client turns
+every failure into an atom; as a last guard it installs a primary
+`:logger` filter (`Workshop.Telegram.Redact`) that, for events at
+`:warning` and above that are a plain string or come from the HTTP stack
+(`:httpc`, `:inets`, `:ssl`: by `mfa`, domain, or a crash or supervisor
+report of their processes), replaces anything shaped like
+`bot<digits>:<token>` with `bot[REDACTED]`. Other reports pass untouched
+and unformatted, and nothing that goes wrong inside it (a raise, a throw,
+an exit) escapes, so `:logger` never removes it.
+
+**The token field and the host's logs.** The token arrives as the JSON
+field `token` of `POST <path>/telegram/token`. Before the handler runs
+the library blanks it in the conn's params, but Phoenix's own
+"Parameters:" log line, and any error reporter that captures the conn,
+are the host's: **add `"token"` to `config :phoenix, :filter_parameters`**
+(Phoenix's own default is `["password"]`). With `Workshop.Web.Parsers`
+the Workshop's bodies are not yet read when Phoenix logs, but a host
+whose endpoint parses bodies another way relies on that filter alone.
+Keep request bodies of that path out of an error service as you would a
+password field.
+
+**Tests.** A host's tests and dev server never call Telegram if they name
+a stand-in: `config :workshop, telegram_http: MyApp.TelegramStub`, a
+module implementing `Workshop.Telegram.Http` (`call(method, secret,
+params, timeout_ms)`). Only `config/dev.exs` and `config/test.exs` should
+name one.
+
+## Truths (v10)
+
+Adopt v10 with a migration of its own:
 
 ```elixir
 defmodule MyApp.Repo.Migrations.WorkshopTruths do
   use Ecto.Migration
   # New tables, two nullable columns, two checks relaxed and one new check
   # validated as it is added: expand-only.
-  def up, do: Workshop.Migration.up(version: 9)
+  def up, do: Workshop.Migration.up(version: 10)
   def down, do: :ok
 end
 ```
@@ -761,7 +849,7 @@ included) is refused with 409 `truths_off`, "Truths are not turned on for
 this app yet." (`bin/workshop` exit 18), every truth read answers empty,
 and `whoami` says `truths: "off"`. Ship the migration first; once that
 deploy has reached every machine, ship the config line. An old machine
-(the library before 0.3.0) would hand an agent a `dispute` line, or a
+(the library before 0.4.0) would hand an agent a `dispute` line, or a
 withheld truth's `truth` line, as plain words, and its page lacks the new
 keys; with the switch off nothing is ever written that it could mishandle.
 A single machine may ship both together.
@@ -770,16 +858,16 @@ No new route, page, overlay or CSS: the doors are among
 `workshop_routes/1`'s (docs/workshop.md, "Truths"), and the page draws
 `truth` and `dispute` lines as quiet lines.
 
-**What v9 touches outside `workshop_*`**: four `CREATE TABLE` statements
+**What v10 touches outside `workshop_*`**: four `CREATE TABLE` statements
 naming `users` (`workshop_truths`, `workshop_truth_disputes`,
 `workshop_truth_events`, `workshop_truth_event_reads`; nine foreign keys
 to `users(id)` among them: `asked_by`, `confirmed_by`, `reviewed_by`,
 `pinned_by`, `ended_by`, `opened_by`, `resolved_by`, `actor_id` and the
 event reads' `user_id`): SHARE ROW EXCLUSIVE on `users`, no scan, held to
-the commit, so writes to `users` wait for v9's length. No ACCESS
+the commit, so writes to `users` wait for v10's length. No ACCESS
 EXCLUSIVE on `users`, and no statement names another host table.
 
-**Which scans run, under which lock.** v9 scans one table,
+**Which scans run, under which lock.** v10 scans one table,
 `workshop_messages`, three times, each under ACCESS EXCLUSIVE on
 `workshop_messages` (held from the first to the commit): replacing the
 author check, replacing the builder check, and adding the `truth_id`
@@ -794,11 +882,11 @@ A host whose `users` is busy keeps the two-migration pattern above
 ("A busy `users` table"): the first migration's ACCESS EXCLUSIVE on
 `users` is instant, and the second holds only SHARE ROW EXCLUSIVE on it.
 
-`down(version: 9)` counts and refuses over truths, their rows, and any
+`down(version: 10)` counts and refuses over truths, their rows, and any
 `truth` or `dispute` line, unless `drop_data: true`. A new `bin/workshop`
 against an old server: every truth command is a 404 (exit 4); `brief`
-says "This server has no truths yet (library before 0.3.0)." on stderr,
-knowing it from `whoami`, which names `truths` from 0.3.0 on.
+says "This server has no truths yet (library before 0.4.0)." on stderr,
+knowing it from `whoami`, which names `truths` from 0.4.0 on.
 
 ## Usernames
 

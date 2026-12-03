@@ -337,6 +337,7 @@ defmodule Workshop.Handlers.Truths do
            }) do
       t = Store.get(made.truth_id)
       said(thread, made.message)
+      rang(made.events)
       lobby(t)
       if made.replaced, do: lobby(Store.get(made.replaced.id))
 
@@ -375,6 +376,14 @@ defmodule Workshop.Handlers.Truths do
       thread -> said(thread, message)
     end
   end
+
+  # The bell's entries, after the commit (`Workshop.Bell.rang/1`), so a
+  # Telegram of an owner's hears them like any other entry.
+  defp rang(events),
+    do:
+      Enum.each(events, fn {_kind, _truth, _thread, id} ->
+        Workshop.Bell.rang({:truth_event, id})
+      end)
 
   # Every birth and transition, on the lobby: `{kind: "truth", id, state,
   # pinned}` (no thread: no unread, no order). The bell hears it too.
@@ -473,6 +482,7 @@ defmodule Workshop.Handlers.Truths do
            ) do
       t = Store.get(id)
       said(thread, done.message)
+      rang(done.events)
       lobby(t)
 
       {:ok,
@@ -494,6 +504,7 @@ defmodule Workshop.Handlers.Truths do
          {:ok, id} <- positive(raw_id),
          {:ok, reason} <- Truths.check_dispute_reason((body || %{})["reason"], false),
          {:ok, flagged} <- Store.flag(id, store_id(agent), reason) do
+      rang(flagged.events)
       lobby(Store.get(id))
       {:ok, ok([{"flag", object([{"id", flagged.flag_id}, {"state", "flagged"}])}])}
     end
@@ -526,6 +537,7 @@ defmodule Workshop.Handlers.Truths do
       {:ok, d} ->
         thread = @store.thread(d.thread_id)
         Enum.each(d.messages, &said_in/1)
+        rang(d.events)
         t = Store.get(id)
         lobby(t)
         @store.announce(:inbox)
@@ -776,6 +788,7 @@ defmodule Workshop.Handlers.Truths do
                else: {:error, Rules.not_found()}
            end) do
       said_in(done.message)
+      rang(done.events)
       t = Store.get(id)
       lobby(t)
       @store.announce(:inbox)
@@ -797,7 +810,8 @@ defmodule Workshop.Handlers.Truths do
   def people_retire_json(reader, raw_id, body) do
     with {:ok, user_id, _role, t} <- person(reader, raw_id, :retire),
          {:ok, reason} <- Truths.check_retire_reason((body || %{})["reason"]),
-         {:ok, _done} <- Store.retire(t.id, reason, {:user, user_id}, nil) do
+         {:ok, done} <- Store.retire(t.id, reason, {:user, user_id}, nil) do
+      rang(done.events)
       t = Store.get(t.id)
       lobby(t)
       {:ok, ok([{"truth", TW.truth_json(t)}])}

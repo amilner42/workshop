@@ -24,7 +24,7 @@ defmodule Workshop.MigrationSafetyTest do
   alias Workshop.Migration.{DataError, ShapeError}
 
   # The newest migration version: the one place this file names it.
-  @newest 9
+  @newest 10
   alias Workshop.MigrationRepo, as: Repo
 
   # A host migration whose up and down are whatever the test puts here.
@@ -253,8 +253,9 @@ defmodule Workshop.MigrationSafetyTest do
     ~s{CREATE TABLE IF NOT EXISTS "workshop_agent_events" ("id" bigserial, "kind" text NOT NULL, "actor_id" uuid, CONSTRAINT "workshop_agent_events_actor_id_fkey" FOREIGN KEY ("actor_id") REFERENCES "users"("id") ON DELETE SET NULL, "subject_id" uuid, CONSTRAINT "workshop_agent_events_subject_id_fkey" FOREIGN KEY ("subject_id") REFERENCES "users"("id") ON DELETE SET NULL, "agent_id" bigint, CONSTRAINT "workshop_agent_events_agent_id_fkey" FOREIGN KEY ("agent_id") REFERENCES "workshop_agents"("id") ON DELETE SET NULL, "inserted_at" timestamp NOT NULL, PRIMARY KEY ("id"))},
     ~s{CREATE TABLE IF NOT EXISTS "workshop_agent_event_reads" ("user_id" uuid, CONSTRAINT "workshop_agent_event_reads_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "last_event_id" bigint NOT NULL, PRIMARY KEY ("user_id"))},
     ~s{CREATE TABLE IF NOT EXISTS "workshop_pins" ("user_id" uuid, CONSTRAINT "workshop_pins_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "thread_id" bigint, CONSTRAINT "workshop_pins_thread_id_fkey" FOREIGN KEY ("thread_id") REFERENCES "workshop_threads"("id") ON DELETE CASCADE, "pinned_at" timestamp NOT NULL, PRIMARY KEY ("user_id","thread_id"))},
-    # v9, the truths: four statements naming users, on purpose (docs/host.md,
-    # "Truths (v9)"): eight foreign keys to users(id) among them.
+    ~s{CREATE TABLE IF NOT EXISTS "workshop_telegram" ("user_id" uuid, CONSTRAINT "workshop_telegram_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "token_box" bytea NOT NULL, "bot_username" text NOT NULL, "chat_id" bigint, "code_hash" bytea, "code_expires_at" timestamp, "enabled" boolean DEFAULT true NOT NULL, "excerpt" boolean DEFAULT false NOT NULL, "problem" text, "updated_at" timestamp NOT NULL, PRIMARY KEY ("user_id"))},
+    # v10, the truths: four statements naming users, on purpose (docs/host.md,
+    # "Truths (v10)"): nine foreign keys to users(id) among them.
     ~S{CREATE TABLE IF NOT EXISTS "workshop_truths" ("id" bigserial, "line" text NOT NULL, "use_when" text NOT NULL, "body" text, "state" text NOT NULL, "valid_from" timestamp NOT NULL, "valid_until" timestamp, "replaces_id" bigint, CONSTRAINT "workshop_truths_replaces_id_fkey" FOREIGN KEY ("replaces_id") REFERENCES "workshop_truths"("id"), "retired_reason" text, "thread_id" bigint, CONSTRAINT "workshop_truths_thread_id_fkey" FOREIGN KEY ("thread_id") REFERENCES "workshop_threads"("id") ON DELETE SET NULL, "message_id" bigint, CONSTRAINT "workshop_truths_message_id_fkey" FOREIGN KEY ("message_id") REFERENCES "workshop_messages"("id") ON DELETE SET NULL, "author_kind" text NOT NULL, "agent_id" bigint, CONSTRAINT "workshop_truths_agent_id_fkey" FOREIGN KEY ("agent_id") REFERENCES "workshop_agents"("id") ON DELETE SET NULL, "asked_by" uuid, CONSTRAINT "workshop_truths_asked_by_fkey" FOREIGN KEY ("asked_by") REFERENCES "users"("id") ON DELETE SET NULL, "confirmed_at" timestamp, "confirmed_by" uuid, CONSTRAINT "workshop_truths_confirmed_by_fkey" FOREIGN KEY ("confirmed_by") REFERENCES "users"("id") ON DELETE SET NULL, "confirmed_role" text, "reviewed_at" timestamp, "reviewed_by" uuid, CONSTRAINT "workshop_truths_reviewed_by_fkey" FOREIGN KEY ("reviewed_by") REFERENCES "users"("id") ON DELETE SET NULL, "pinned_at" timestamp, "pinned_by" uuid, CONSTRAINT "workshop_truths_pinned_by_fkey" FOREIGN KEY ("pinned_by") REFERENCES "users"("id") ON DELETE SET NULL, "ended_by_kind" text, "ended_by" uuid, CONSTRAINT "workshop_truths_ended_by_fkey" FOREIGN KEY ("ended_by") REFERENCES "users"("id") ON DELETE SET NULL, "ended_agent_id" bigint, CONSTRAINT "workshop_truths_ended_agent_id_fkey" FOREIGN KEY ("ended_agent_id") REFERENCES "workshop_agents"("id") ON DELETE SET NULL, "boots" bigint DEFAULT 0 NOT NULL, "finds" bigint DEFAULT 0 NOT NULL, "gets" bigint DEFAULT 0 NOT NULL, "cites" bigint DEFAULT 0 NOT NULL, "last_used_at" timestamp, "erased_at" timestamp, "inserted_at" timestamp NOT NULL, "search" tsvector GENERATED ALWAYS AS (setweight(to_tsvector('english'::regconfig, line), 'A') || setweight(to_tsvector('english'::regconfig, use_when), 'B') || setweight(to_tsvector('english'::regconfig, coalesce(body, '')), 'C')) STORED, PRIMARY KEY ("id"))},
     ~S{CREATE TABLE IF NOT EXISTS "workshop_truth_disputes" ("id" bigserial, "truth_id" bigint NOT NULL, CONSTRAINT "workshop_truth_disputes_truth_id_fkey" FOREIGN KEY ("truth_id") REFERENCES "workshop_truths"("id"), "thread_id" bigint, CONSTRAINT "workshop_truth_disputes_thread_id_fkey" FOREIGN KEY ("thread_id") REFERENCES "workshop_threads"("id") ON DELETE SET NULL, "opened_kind" text NOT NULL, "opened_by" uuid, CONSTRAINT "workshop_truth_disputes_opened_by_fkey" FOREIGN KEY ("opened_by") REFERENCES "users"("id") ON DELETE SET NULL, "opened_agent_id" bigint, CONSTRAINT "workshop_truth_disputes_opened_agent_id_fkey" FOREIGN KEY ("opened_agent_id") REFERENCES "workshop_agents"("id") ON DELETE SET NULL, "reason" text, "state" text NOT NULL, "outcome" text, "resolved_by" uuid, CONSTRAINT "workshop_truth_disputes_resolved_by_fkey" FOREIGN KEY ("resolved_by") REFERENCES "users"("id") ON DELETE SET NULL, "resolved_at" timestamp, "inserted_at" timestamp NOT NULL, PRIMARY KEY ("id"))},
     ~S{CREATE TABLE IF NOT EXISTS "workshop_truth_events" ("id" bigserial, "kind" text NOT NULL, "truth_id" bigint NOT NULL, CONSTRAINT "workshop_truth_events_truth_id_fkey" FOREIGN KEY ("truth_id") REFERENCES "workshop_truths"("id"), "thread_id" bigint, CONSTRAINT "workshop_truth_events_thread_id_fkey" FOREIGN KEY ("thread_id") REFERENCES "workshop_threads"("id") ON DELETE SET NULL, "actor_id" uuid, CONSTRAINT "workshop_truth_events_actor_id_fkey" FOREIGN KEY ("actor_id") REFERENCES "users"("id") ON DELETE SET NULL, "inserted_at" timestamp NOT NULL, PRIMARY KEY ("id"))},
@@ -636,7 +637,7 @@ defmodule Workshop.MigrationSafetyTest do
       for {s, i} <- Enum.with_index(statements), String.starts_with?(s, "LOCK TABLE"), do: i
 
     first_count = Enum.find_index(statements, &String.starts_with?(&1, "SELECT count(*)"))
-    assert length(locks) == 22
+    assert length(locks) == 23
     assert Enum.max(locks) < first_count
     assert sums(db, "t.id, t.name") == before
 
@@ -1014,7 +1015,7 @@ defmodule Workshop.MigrationSafetyTest do
       end
     end
 
-    # The pins (v8) and the truths (v9) hold nothing: v8 and v9 go down.
+    # The pins (v8), the Telegram (v9) and the truths (v10) hold nothing: all go down.
     migrate_down(db, fn -> Workshop.Migration.down(version: 8) end)
     assert version(db) == "7"
 
@@ -1046,6 +1047,23 @@ defmodule Workshop.MigrationSafetyTest do
     assert error.message =~ "down(version: 8) refused"
     assert error.message =~ "  workshop_pins: 1 row\n"
     refute error.message =~ "workshop_threads"
+    assert version(db) == "#{@newest}"
+
+    # v9's own table: an owner's Telegram is data its down would lose.
+    q(
+      db,
+      "INSERT INTO workshop_telegram (user_id, token_box, bot_username, updated_at) " <>
+        "SELECT id, '\\x01'::bytea, 'a_bot', now() FROM users WHERE name = 'person1'"
+    )
+
+    error =
+      assert_raise DataError, fn ->
+        migrate_down(db, fn -> Workshop.Migration.down(version: 9) end)
+      end
+
+    assert error.message =~ "down(version: 9) refused"
+    assert error.message =~ "  workshop_telegram: 1 row\n"
+    refute error.message =~ "workshop_pins"
     assert version(db) == "#{@newest}"
 
     {empty, _} = fresh("workshop_test_down_empty")

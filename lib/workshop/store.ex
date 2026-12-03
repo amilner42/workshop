@@ -60,13 +60,31 @@ defmodule Workshop.Store do
 
   @doc "Give the account a role, or take it away (`nil`)."
   def set_role(user_id, role) when role in [nil, "owner", "member"] do
-    query!("UPDATE users SET workshop_role = $2 WHERE id = $1::text::uuid", [user_id, role])
+    {:ok, :ok} =
+      repo().transaction(fn ->
+        query!("UPDATE users SET workshop_role = $2 WHERE id = $1::text::uuid", [user_id, role])
+
+        # Telegram is an owner's alone: a role taken, or made a member's,
+        # takes the bot's token and chat with it (docs/workshop.md,
+        # "Telegram"). Only where v9's table is there: a host on this
+        # library whose database is not at v9 yet must still be able to
+        # take a role away (the off-switch).
+        if role != "owner" and telegram_table?(),
+          do: query!("DELETE FROM workshop_telegram WHERE user_id = $1::text::uuid", [user_id])
+
+        :ok
+      end)
+
     :ok
   rescue
     # A host that kept v1's one-owner index (docs/host.md, "Keeping one
     # owner"): a second owner is refused by it, said as a sentence.
     e in Postgrex.Error ->
       if one_owner_violation?(e), do: {:error, :one_owner_index}, else: reraise(e, __STACKTRACE__)
+  end
+
+  defp telegram_table? do
+    query!("SELECT to_regclass('workshop_telegram') IS NOT NULL", []).rows == [[true]]
   end
 
   defp one_owner_violation?(%Postgrex.Error{postgres: %{code: :unique_violation} = pg}),
@@ -1564,8 +1582,8 @@ defmodule Workshop.Store do
               )
 
               # Its bell note in the same transaction: never an agent without it.
-              add_agent_event("added", user_id, user_id, agent.id)
-              agent
+              event_id = add_agent_event("added", user_id, user_id, agent.id)
+              Map.put(agent, :event_id, event_id)
 
             {:error, :person_has_one} ->
               repo().rollback(:has_agent)
@@ -1644,6 +1662,24 @@ defmodule Workshop.Store do
     end)
   end
 
+  @doc "One agent event as the reader's bell has it (`agent_bell_notes/3`'s shape), or nil when it is not theirs."
+  def agent_bell_entry(user_id, event_id) when is_binary(user_id) and is_integer(event_id) do
+    query!(
+      "SELECT e.id, e.kind, (SELECT w.name FROM users w WHERE w.id = e.actor_id), " <>
+        "(SELECT w.name FROM users w WHERE w.id = e.subject_id), " <>
+        "(extract(epoch from e.inserted_at) * 1000)::bigint, e.id > coalesce(r.last_event_id, 0) " <>
+        @event_for <> " AND e.id = $2",
+      [user_id, event_id]
+    ).rows
+    |> case do
+      [[id, kind, actor, subject, ms, unread]] ->
+        %{id: id, kind: kind, actor: actor, subject: subject, latest_ms: ms, unread: unread}
+
+      _ ->
+        nil
+    end
+  end
+
   @doc "How many agent events the reader has not read."
   def agent_bell_unread(user_id) do
     [[n]] =
@@ -1716,6 +1752,187 @@ defmodule Workshop.Store do
         move_agent_id: agent_id
       })
     end)
+  end
+
+  # ---------- Telegram (an owner's own bot) ----------
+
+  @tg_cols "user_id::text, token_box, bot_username, chat_id, code_hash, " <>
+             "(extract(epoch from code_expires_at) * 1000)::bigint, enabled, excerpt, problem"
+
+  defp tg_map([user_id, box, bot, chat_id, code_hash, expires_ms, enabled, excerpt, problem]) do
+    %{
+      user_id: user_id,
+      box: box,
+      bot: bot,
+      chat_id: chat_id,
+      code_hash: code_hash,
+      code_expires_ms: expires_ms,
+      enabled: enabled,
+      excerpt: excerpt,
+      problem: problem
+    }
+  end
+
+  @doc """
+  An account's Telegram row: `%{user_id, box, bot, chat_id, code_hash,
+  code_expires_ms, enabled, excerpt, problem}` (`box` the sealed token:
+  never in clear), or nil.
+  """
+  def telegram(user_id) when is_binary(user_id) do
+    case query!(
+           "SELECT #{@tg_cols} FROM workshop_telegram WHERE user_id = $1::text::uuid",
+           [user_id]
+         ).rows do
+      [row] -> tg_map(row)
+      _ -> nil
+    end
+  end
+
+  # Every write of an owner's Telegram lands only while they are an owner
+  # at that moment, in the same statement: a demotion while Telegram was
+  # being asked (a getMe, a getUpdates) wins, and nothing is written.
+  @owner_now "EXISTS (SELECT 1 FROM users u WHERE u.id = $1::text::uuid AND u.workshop_role = 'owner')"
+
+  @doc """
+  A bot connected (or connected again): its sealed token and username,
+  and a fresh pairing code's digest, valid `minutes`; any chat paired
+  before is forgotten (a new bot is a new chat), delivery on, no problem.
+  The excerpt switch stays as the owner left it. Only while the account is
+  an owner as it is written: whether it was.
+  """
+  def put_telegram_bot(user_id, box, bot, code_hash, minutes) do
+    query!(
+      "INSERT INTO workshop_telegram (user_id, token_box, bot_username, chat_id, code_hash, " <>
+        "code_expires_at, enabled, excerpt, problem, updated_at) " <>
+        "SELECT $1::text::uuid, $2, $3, NULL, $4, (now() AT TIME ZONE 'UTC') + make_interval(mins => $5), " <>
+        "true, false, NULL, (now() AT TIME ZONE 'UTC') WHERE #{@owner_now} " <>
+        "ON CONFLICT (user_id) DO UPDATE SET token_box = EXCLUDED.token_box, " <>
+        "bot_username = EXCLUDED.bot_username, chat_id = NULL, code_hash = EXCLUDED.code_hash, " <>
+        "code_expires_at = EXCLUDED.code_expires_at, enabled = true, problem = NULL, " <>
+        "updated_at = EXCLUDED.updated_at",
+      [user_id, box, bot, code_hash, minutes]
+    ).num_rows == 1
+  end
+
+  @doc "A fresh pairing code's digest for a connected bot, valid `minutes` (the one before it no longer counts); an owner's only."
+  def put_telegram_code(user_id, code_hash, minutes) do
+    query!(
+      "UPDATE workshop_telegram SET code_hash = $2, " <>
+        "code_expires_at = (now() AT TIME ZONE 'UTC') + make_interval(mins => $3), " <>
+        "updated_at = (now() AT TIME ZONE 'UTC') WHERE user_id = $1::text::uuid AND #{@owner_now}",
+      [user_id, code_hash, minutes]
+    ).num_rows == 1
+  end
+
+  @doc """
+  Pair the chat that sent the code: only while that very code is the one
+  waiting and has not expired, the account is an owner, and once (the
+  code goes in the same statement: a second use finds none). Delivery on,
+  no problem. Whether it bound.
+  """
+  def bind_telegram(user_id, chat_id, code_hash) do
+    query!(
+      "UPDATE workshop_telegram SET chat_id = $2, code_hash = NULL, code_expires_at = NULL, " <>
+        "enabled = true, problem = NULL, updated_at = (now() AT TIME ZONE 'UTC') " <>
+        "WHERE user_id = $1::text::uuid AND code_hash = $3 " <>
+        "AND code_expires_at > (now() AT TIME ZONE 'UTC') AND #{@owner_now}",
+      [user_id, chat_id, code_hash]
+    ).num_rows == 1
+  end
+
+  @doc "The owner's switches: delivery on or off (a problem is cleared when they turn it on again), the excerpt; an owner's only."
+  def set_telegram(user_id, enabled, excerpt) when is_boolean(enabled) and is_boolean(excerpt) do
+    query!(
+      "UPDATE workshop_telegram SET enabled = $2, excerpt = $3, " <>
+        "problem = CASE WHEN $2 AND NOT enabled THEN NULL ELSE problem END, " <>
+        "updated_at = (now() AT TIME ZONE 'UTC') WHERE user_id = $1::text::uuid AND #{@owner_now}",
+      [user_id, enabled, excerpt]
+    ).num_rows == 1
+  end
+
+  @doc "Telegram refused (401, 403): delivery off for this owner, and why, for the panel."
+  def telegram_refused(user_id, problem) when problem in ["refused"] do
+    query!(
+      "UPDATE workshop_telegram SET enabled = false, problem = $2, " <>
+        "updated_at = (now() AT TIME ZONE 'UTC') WHERE user_id = $1::text::uuid",
+      [user_id, problem]
+    )
+
+    :ok
+  end
+
+  @doc "Forget the bot: its token and chat, gone."
+  def delete_telegram(user_id) do
+    query!("DELETE FROM workshop_telegram WHERE user_id = $1::text::uuid", [user_id])
+    :ok
+  end
+
+  @doc """
+  The owners whose Telegram is on: paired, delivery on, and an owner now
+  (`users.workshop_role`, read at this moment: a member, or an account
+  with no role, gets nothing whatever its row says). `[%{user_id,
+  excerpt}]`; no token.
+  """
+  def telegram_owners do
+    query!(
+      "SELECT t.user_id::text, t.excerpt FROM workshop_telegram t " <>
+        "JOIN users u ON u.id = t.user_id AND u.workshop_role = 'owner' " <>
+        "WHERE t.enabled AND t.chat_id IS NOT NULL",
+      []
+    ).rows
+    |> Enum.map(fn [id, excerpt] -> %{user_id: id, excerpt: excerpt} end)
+  end
+
+  @doc "Where one send goes, asked again as it leaves: `%{box, chat_id}` while the owner is still one and delivery is on; else nil."
+  def telegram_destination(user_id) when is_binary(user_id) do
+    case query!(
+           "SELECT t.token_box, t.chat_id FROM workshop_telegram t " <>
+             "JOIN users u ON u.id = t.user_id AND u.workshop_role = 'owner' " <>
+             "WHERE t.user_id = $1::text::uuid AND t.enabled AND t.chat_id IS NOT NULL",
+           [user_id]
+         ).rows do
+      [[box, chat_id]] -> %{box: box, chat_id: chat_id}
+      _ -> nil
+    end
+  end
+
+  @doc "A pairing's destination: the chat just bound, whatever the switch (the hello proves it works)."
+  def telegram_paired(user_id) when is_binary(user_id) do
+    case query!(
+           "SELECT t.token_box, t.chat_id FROM workshop_telegram t " <>
+             "JOIN users u ON u.id = t.user_id AND u.workshop_role = 'owner' " <>
+             "WHERE t.user_id = $1::text::uuid AND t.chat_id IS NOT NULL",
+           [user_id]
+         ).rows do
+      [[box, chat_id]] -> %{box: box, chat_id: chat_id}
+      _ -> nil
+    end
+  end
+
+  @doc "One call to Telegram's Bot API through the configured client (`Workshop.Telegram.Http`)."
+  def telegram_call(method, secret, params, timeout_ms \\ nil) do
+    Config.telegram_http().call(
+      method,
+      secret,
+      params,
+      timeout_ms || Keyword.fetch!(Config.telegram_tuning(), :timeout_ms)
+    )
+  end
+
+  @doc """
+  Something rang a bell (`Workshop.Bell.rang/1`): handed to the outbox
+  (`Workshop.Telegram.Outbox`), which never blocks the caller.
+  """
+  def ring(event) do
+    # A host that has not turned Telegram on pays nothing.
+    if Workshop.Telegram.available?(), do: Workshop.Telegram.Outbox.push({:rang, event})
+    :ok
+  end
+
+  @doc "A pairing's hello, handed to the outbox."
+  def telegram_hello(user_id) do
+    Workshop.Telegram.Outbox.push({:hello, user_id})
+    :ok
   end
 
   # ---------- Broadcasts ----------
@@ -1850,6 +2067,15 @@ defmodule Workshop.Store do
 
   @bell_at "(extract(epoch from CASE WHEN what.is_rx THEN rx.inserted_at WHEN newest.is_note THEN note.inserted_at ELSE agent.inserted_at END) * 1000)::bigint"
 
+  @bell_cols "t.id, t.title, #{@bell_at}, " <>
+               "NOT what.is_rx AND NOT newest.is_note AND agent.kind = 'approval' AND agent.approval_state IS NOT DISTINCT FROM 'pending', " <>
+               "what.unread, " <>
+               "CASE WHEN newest.is_note AND NOT what.is_rx THEN coalesce((SELECT w.name FROM users w WHERE w.id = note.user_id), 'Someone') END, " <>
+               "CASE WHEN what.is_rx THEN coalesce((SELECT w.name FROM users w WHERE w.id = rx.user_id), 'Someone') END, " <>
+               "rx.reaction, fresh.people, fresh.messages, " <>
+               "CASE WHEN what.is_rx THEN left(rx.body, 600) WHEN newest.is_note THEN left(note.body, 600) " <>
+               "WHEN agent.kind = 'approval' THEN agent.approval_title ELSE left(agent.body, 600) END"
+
   @doc """
   The bell's entries: threads whose news (the agent's newest text or card,
   the newest aside tagging the reader by someone else, or the newest
@@ -1867,46 +2093,53 @@ defmodule Workshop.Store do
   """
   def bell_notes(user_id, before_ms, limit) do
     query!(
-      "SELECT t.id, t.title, #{@bell_at}, " <>
-        "NOT what.is_rx AND NOT newest.is_note AND agent.kind = 'approval' AND agent.approval_state IS NOT DISTINCT FROM 'pending', " <>
-        "what.unread, " <>
-        "CASE WHEN newest.is_note AND NOT what.is_rx THEN coalesce((SELECT w.name FROM users w WHERE w.id = note.user_id), 'Someone') END, " <>
-        "CASE WHEN what.is_rx THEN coalesce((SELECT w.name FROM users w WHERE w.id = rx.user_id), 'Someone') END, " <>
-        "rx.reaction, fresh.people, fresh.messages, " <>
-        "CASE WHEN what.is_rx THEN left(rx.body, 600) WHEN newest.is_note THEN left(note.body, 600) " <>
-        "WHEN agent.kind = 'approval' THEN agent.approval_title ELSE left(agent.body, 600) END " <>
+      "SELECT #{@bell_cols} " <>
         @bell_news <>
         " AND ($2::bigint = 0 OR #{@bell_at} < $2::bigint) " <>
         "ORDER BY #{@bell_at} DESC, t.id DESC LIMIT $3",
       [user_id, before_ms, limit]
     ).rows
-    |> Enum.map(fn [
-                     id,
-                     title,
-                     ms,
-                     approval,
-                     unread,
-                     note_by,
-                     reacted_by,
-                     reaction,
-                     people,
-                     msgs,
-                     words
-                   ] ->
-      %{
-        thread_id: id,
-        title: title,
-        latest_ms: ms,
-        approval: approval == true,
-        unread: unread,
-        note_by: note_by,
-        reacted_by: reacted_by,
-        reaction: reacted_by && reaction,
-        reactors: max(people || 0, 1),
-        reacted_messages: max(msgs || 0, 1),
-        words: words || ""
-      }
-    end)
+    |> Enum.map(&bell_row/1)
+  end
+
+  @doc """
+  The reader's bell entry for one thread, as `bell_notes/3` reads it, or
+  nil when the thread has no news for them (`Workshop.Bell.entry/2`: what
+  an owner's Telegram is told, and nothing more).
+  """
+  def bell_entry(user_id, thread_id) when is_binary(user_id) and is_integer(thread_id) do
+    case query!("SELECT #{@bell_cols} " <> @bell_news <> " AND t.id = $2", [user_id, thread_id]).rows do
+      [row] -> bell_row(row)
+      _ -> nil
+    end
+  end
+
+  defp bell_row([
+         id,
+         title,
+         ms,
+         approval,
+         unread,
+         note_by,
+         reacted_by,
+         reaction,
+         people,
+         msgs,
+         words
+       ]) do
+    %{
+      thread_id: id,
+      title: title,
+      latest_ms: ms,
+      approval: approval == true,
+      unread: unread,
+      note_by: note_by,
+      reacted_by: reacted_by,
+      reaction: reacted_by && reaction,
+      reactors: max(people || 0, 1),
+      reacted_messages: max(msgs || 0, 1),
+      words: words || ""
+    }
   end
 
   @doc "How many threads have such news (0 for no role)."

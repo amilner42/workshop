@@ -696,7 +696,10 @@ defmodule Workshop.Truths.Store do
       [kind, truth_id, thread_id, actor_id]
     )
 
-    {kind, truth_id, thread_id}
+    [[id]] =
+      query!("SELECT currval(pg_get_serial_sequence('workshop_truth_events', 'id'))", []).rows
+
+    {kind, truth_id, thread_id, id}
   end
 
   @doc """
@@ -1268,9 +1271,19 @@ defmodule Workshop.Truths.Store do
   `before_ms` (0: now), at most `limit`: `%{id, kind, line, actor, title,
   thread_id, latest_ms, unread}`.
   """
-  def bell_notes(user_id, before_ms, limit) do
+  def bell_notes(user_id, before_ms, limit), do: bell_rows(user_id, "", [before_ms, limit])
+
+  @doc "One truth event as the reader's bell shows it, or nil when it is not theirs."
+  def bell_entry(user_id, event_id) do
+    case bell_rows(user_id, " AND e.id = $4", [0, 1, event_id]) do
+      [e] -> e
+      _ -> nil
+    end
+  end
+
+  defp bell_rows(user_id, extra, params) do
     query!(
-      "SELECT e.id, e.kind, t.line, (SELECT w.name FROM users w WHERE w.id = e.actor_id), " <>
+      "SELECT e.id, e.kind, e.truth_id, t.line, (SELECT w.name FROM users w WHERE w.id = e.actor_id), " <>
         "(CASE WHEN e.kind = 'flagged' THEN (SELECT #{@agent_name} FROM workshop_truth_disputes d " <>
         "JOIN workshop_agents a ON a.id = d.opened_agent_id WHERE d.truth_id = e.truth_id " <>
         "AND d.opened_kind = 'builder' ORDER BY d.id DESC LIMIT 1) " <>
@@ -1278,12 +1291,14 @@ defmodule Workshop.Truths.Store do
         "(SELECT th.title FROM workshop_threads th WHERE th.id = e.thread_id), e.thread_id, " <>
         "#{ms("e.inserted_at")}, e.id > coalesce(r.last_event_id, 0) " <>
         @event_for <>
-        " AND ($2::bigint = 0 OR #{ms("e.inserted_at")} < $2::bigint) ORDER BY e.id DESC LIMIT $3",
-      [user_id, before_ms, limit]
+        " AND ($2::bigint = 0 OR #{ms("e.inserted_at")} < $2::bigint)" <>
+        extra <> " ORDER BY e.id DESC LIMIT $3",
+      [user_id | params]
     ).rows
-    |> Enum.map(fn [id, kind, line, actor, agent, title, thread, ms, unread] ->
+    |> Enum.map(fn [id, kind, truth_id, line, actor, agent, title, thread, ms, unread] ->
       %{
         id: id,
+        truth_id: truth_id,
         kind: kind,
         line: line,
         actor: actor || agent,

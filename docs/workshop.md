@@ -376,8 +376,8 @@ an owner), and never to an agent or on a channel.
 
 `Workshop.Migration` v1, v2 (which only drops v1's one-owner index), v3
 (asides, tags and reactions), v4 (thread names), v5 (agents), v6
-(reaction notes), v7 (my agent), v8 (pins) and v9 (truths; their rows are
-in "Truths", below; docs/host.md, "The migration"):
+(reaction notes), v7 (my agent), v8 (pins), v9 (an owner's Telegram) and v10
+(truths; their rows are in "Truths", below; docs/host.md, "The migration"):
 
 | table | what |
 |---|---|
@@ -395,6 +395,7 @@ in "Truths", below; docs/host.md, "The migration"):
 | `workshop_files` | `message_id`, sniffed `content_type`, `size`, `width`, `height`, `bytes` |
 | `workshop_reads` | `(user_id, thread_id) -> last_read_message_id` (it only moves forward); v6: `reactions_seen_at` (timestamp, not null; its default the moment of the migration, so every reaction before it counts as seen): until when the reader has seen the reactions on their messages in the thread |
 | `workshop_pins` | v8: `(user_id, thread_id)` (the key) and `pinned_at`: a thread a person pinned for themselves; goes with the account and with the thread |
+| `workshop_telegram` | v9: `user_id` (the key; an owner's), `token_box` (their bot's token sealed: AES-256-GCM, never in clear), `bot_username`, `chat_id` (the private chat paired; null until then), `code_hash` and `code_expires_at` (the waiting pairing code's HMAC; null when none), `enabled`, `excerpt`, `problem` (`refused`, or null), `updated_at`; goes with the account, and with the owner role ("Telegram") |
 | `workshop_releases` | one row per deploy: `version` (`v553`, unique) and its `number`, `sha` (40 hex), `body`, `thread_ids` (bigint[]), `shipped_at`, `inserted_at`, `updated_at` |
 
 An owner's answer is a row of its own (`kind = 'answer'`, body "Ship it"
@@ -677,6 +678,106 @@ rename, and the reader's own `read` and `note`, make it ask the count
 again. A host
 may still draw its own from `Workshop.Bell.notes/3`.
 
+## Telegram
+
+Each owner may also have their bell sent to Telegram, through a bot of
+their own (never the host's, never shared): a card in "My agent" for an
+owner only (`Workshop.Handlers.Telegram`, `Workshop.Telegram`; the host
+turns it on, docs/host.md, "Telegram").
+
+**Connecting.** The owner makes a bot with Telegram's @BotFather and
+pastes its token. The token must be digits, a colon and 30 to 64 URL-safe
+characters before anything else happens (it is put in a request's path,
+so nothing else ever reaches one); the server then asks Telegram who the
+bot is (`getMe`), seals the token (AES-256-GCM under a key derived from
+the host's secret, bound to the owner's account: a box copied to another
+account, or read with another key, does not open) and stores it with the
+bot's username. The answer carries the bot's `@name` and a pairing code,
+never the token; no later answer, broadcast, bell note or log line holds
+it either.
+
+**Pairing.** The code is eight characters from an alphabet without
+look-alikes (about 40 bits), drawn from a strong random source by
+rejection sampling (no letter likelier than another), stored only as an
+HMAC-SHA256 under a key derived from the host's secret (its own
+derivation, not the sealing key: a row or a query log cannot be turned
+back into the code by trying every code), and lives 15 minutes; a new code replaces the last.
+The owner sends it to their bot in a private chat (or opens the bot by
+its link, `t.me/<bot>?start=<code>`, which sends `/start <code>`). The
+panel then checks on its own every four seconds for a minute, and on
+Check: the server reads the bot's latest hundred updates (`getUpdates`)
+and takes only a **message** (not an edit, not a channel post) in a
+**private** chat, from a person (not a bot), whose words are the code,
+compared by digest in constant time. That chat is bound, in one
+statement that also clears the code, so a code binds once; a stranger who
+writes to the bot never becomes the destination. A test message goes
+there at once. A bot whose updates go to a webhook cannot be read this
+way (409, said).
+
+**What is sent.** Exactly what makes a bell entry for that owner, and
+nothing more: every write that rings a bell goes through one function,
+`Workshop.Bell.rang/1` (the agent's text or card, an aside tagging them,
+a reaction on their text, an agent added, asked for or answered: "The
+bell"); for each owner whose Telegram is on, the background queue reads
+the entry their bell now shows for that thread (`Workshop.Bell.entry/2`;
+for an agent event `agent_entry/2`) and, while it is unread, sends one
+plain-text message (no `parse_mode`: a title is never markup) of its
+lines. Telegram still turns URLs, `t.me/...`, `@names` and `/commands`
+in plain text into links, so every line but the last is **defanged**
+(`Workshop.Telegram.defang/1`): `://` becomes `[:]//`, a dot inside a
+word (and the dots IDNA reads as one) `[.]`, `@` before a name the
+fullwidth `＠`, a `/` that starts a word the fullwidth `／`. That replaces
+the characters those entities are made of, by visible stand-ins, rather
+than relying on an invisible character Telegram might skip; it rests only
+on Telegram's links, mentions and commands being spelt with the ASCII
+characters, and was never checked against Telegram's real detector.
+Only the last line, the link to the entry from the host's origin, links:
+
+```
+The agent wrote                      the bell's line: who wrote, or what happened
+dark-mode-contrast                   the thread's title (or "My agent")
+https://app.example.com/workshop/t/12   the link, from the host's public_origin
+```
+
+No message's words by default. The owner's "Include an excerpt" switch
+adds the bell's excerpt (its first line, at most 200 characters) as a
+third line. A card is "The agent asks to ship" and its title in the
+excerpt: never its body. **An entry the owner has already read is not
+sent**: with the thread open on their page when the agent writes, their
+page marks it read at once, and if that lands before the queue reads the
+entry (usually within milliseconds; it is a race, not a promise), no
+message goes. An archived thread's text, a status line, a
+handover, an answer, a move, their own aside or reaction: no entry, no
+message. The link's origin is the host's configuration, never a
+request's `Host` header. Every call of `rang/1` is made after its write
+has committed (never inside a transaction), so the queue always reads
+the entry the write made.
+
+**Delivery.** From a queue on each node (`Workshop.Telegram.Outbox`),
+never in a request's or a broadcast's way: at most 500 jobs wait,
+counting those waiting to be tried again; past that the oldest queued
+one is dropped (or the newest, when every place is a retry's), counted
+and said in a warning at most once a minute; one call at a time, each in a task stopped if it overruns; a 5xx
+or a network failure is tried again, four tries in all, waiting 1, 2 then
+4 s, and a 429 waits Telegram's `retry_after` (at most a minute); then it
+is dropped. A 401 or 403 (the token revoked, the bot blocked) turns that
+owner's delivery off and the card says why; turning it on again tries
+again. Where a message goes is asked again as it leaves: an owner who is
+no longer one, a switch turned off or a bot removed, and nothing is sent.
+
+**Switches and removing.** "Send my bell here" turns delivery off
+without forgetting the bot or the chat; "Include an excerpt" as above;
+Remove deletes the token and the chat. **An owner's Telegram is an
+owner's alone**: making them a member or taking their role (the
+operator tasks, `Workshop.Roles`) deletes the row, deleting the account
+deletes it (`ON DELETE CASCADE`), and every send asks the role again, so
+a role changed by any other means sends nothing either. Every write of
+the row (a bot connected, a code, a pairing, a switch) lands only while
+the account is an owner, in the same statement, so a demotion while
+Telegram was being asked wins. A role taken by raw SQL leaves the row in
+place (sending nothing); granted the owner role again, that owner finds
+their old bot connected.
+
 ## The API
 
 People, under `path` (default `/papi/workshop`); every answer is
@@ -710,6 +811,16 @@ People, under `path` (default `/papi/workshop`); every answer is
 | `POST /agents/mine/revoke`, `POST /agents/:id/revoke` | the reader's own builder; an owner, anyone's (anyone else: 404). `{}` |
 | `POST /agents/route` | `{route: auto\|mine\|main}`: the reader's choice for the threads they start. `{route}` |
 | `POST /threads/:id/agent` | `{to: mine\|main}`: move the thread (its starter or an owner; anyone else 404). `{message, thread}` |
+| `GET /telegram` | an owner only (anyone else 404): `{telegram: {available, state: none\|pairing\|connected, bot, enabled, excerpt, problem: null\|refused\|unreadable, code_expires_ms}}` ("Telegram"). Never the token or the chat |
+| `POST /telegram/token` | `{token}`: shape checked (422), the bot asked (`getMe`; 422 when Telegram does not know it or does not answer), sealed and stored; any paired chat forgotten. `{telegram, code}`: the pairing code, in this answer only |
+| `POST /telegram/code` | a fresh pairing code (409 `no_bot` without a bot). `{telegram, code}` |
+| `POST /telegram/check` | the bot's latest updates read for the code (409 `no_code`, `code_expired`, `webhook`, `unreadable`). `{telegram, found}`; found, the chat is bound and a test message sent |
+| `POST /telegram/settings` | `{enabled, excerpt}` (booleans; 409 `no_bot` without a bot). `{telegram}` |
+| `POST /telegram/remove` | the token and the chat deleted. `{telegram}` |
+
+Every Telegram door spends the owner's minute of acts and their own
+minute of thirty Telegram acts (each may call Telegram); 409
+`unavailable` while the host has not turned Telegram on.
 | `GET /truths...`, `POST /truths/:id/...` | the knowledge base ("Truths", the wire: people) |
 
 A thread on the people's wire carries `agent`: null while the deployer
@@ -850,9 +961,9 @@ backoff (1, 2, 4, 8, 16 s).
 
 `--cite` is a flag on `send`, not a command: one step, in the message that
 leans on the truth (with images too, as `cites[]`). Against a server from
-before truths (a library before 0.3.0) every truth command is a 404 (exit
+before truths (a library before 0.4.0) every truth command is a 404 (exit
 4), and `brief` says so on stderr: "This server has no truths yet (library
-before 0.3.0)." (it asks `whoami`, whose answer names `truths` from 0.3.0 on, so
+before 0.4.0)." (it asks `whoami`, whose answer names `truths` from 0.4.0 on, so
 another 404 is never mistaken for an old server). `truth tag` prints the
 answer, its `note` with the truth.
 
@@ -886,7 +997,7 @@ version (a later release of the same commit keeps the first).
 
 The knowledge base: short facts and decisions about the host app, kept in
 its database, written by agents in threads, cited in threads, corrected in
-threads (migration v9; docs/host.md, "Truths (v9)"). How an agent uses
+threads (migration v10; docs/host.md, "Truths (v10)"). How an agent uses
 it: docs/agent.md, "Truths".
 
 **The threat it is designed against**: a hostile member, or a stolen
@@ -1064,7 +1175,7 @@ Under `<path>/agent`. Every answer carrying truths has `note`. A truth:
  "unreviewed": {"truths": [one-liner, ...],    // live builders' truths no owner confirmed: 50 at most
                 "more": false},
  "counts": {"live": 140, "pinned": 9, "disputed": 1, "flagged": 2, "unreviewed": 6},
- "library": {"version": "0.3.0", "migration": 9}}
+ "library": {"version": "0.4.0", "migration": 10}}
 ```
 
 A one-liner is `{id, line, use_when, tags, author, confirmed, age_days}`.
@@ -1166,7 +1277,12 @@ door refuses it, 422, and so does the store).
 - "A truth was corrected" (`resolved`): the same people and the disputer.
 - "A pinned truth was replaced" (`pin_dropped`): every owner.
 
-Never for the one who did it.
+Never for the one who did it. Each entry names the truth by its id
+(`excerpt` "Truth #41") and the thread by its title (a correction
+thread's is `wrong-<id>`), never by the truth's words: entries ring
+through `Workshop.Bell.rang/1` after the commit (`{:truth_event, id}`),
+so an owner's Telegram forwards them like any other, and what leaves the
+product carries none of a truth's words, withheld or not.
 
 ### Limits
 
@@ -1203,7 +1319,7 @@ another session holds (`FOR UPDATE SKIP LOCKED`, ids in order), so two
 readers never wait on each other or deadlock, and an error (a read-only
 database) is logged and ignored: a read never fails or slows for them.
 
-### The rows (v9)
+### The rows (v10)
 
 | table | what |
 |---|---|

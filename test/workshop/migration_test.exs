@@ -12,7 +12,7 @@ defmodule Workshop.MigrationTest do
   use ExUnit.Case, async: false
 
   # The newest migration version: the one place this file names it.
-  @newest 9
+  @newest 10
 
   alias Workshop.MigrationRepo, as: Repo
 
@@ -521,10 +521,37 @@ defmodule Workshop.MigrationTest do
     assert q(db, "SELECT to_regclass('public.workshop_pins') IS NULL") == [[true]]
   end
 
-  test "v9 adds the knowledge base over v8 without rewriting a row, and its down takes exactly it away" do
+  test "v9 adds an owner's Telegram over v8, and its down takes exactly it away" do
     db = fresh("workshop_test_migration_v9")
     run(db, [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigrationV8}], :up)
     v8 = shape(db)
+    run(db, [{2, Workshop.LibraryMigrationV9}], :up)
+    assert version(db) == [["9"]]
+
+    assert q(
+             db,
+             "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'workshop_telegram_user_id_fkey'"
+           ) == [["FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"]]
+
+    # Every column but the key and the token is nullable or defaulted:
+    # code that does not know the table writes nothing to it.
+    assert q(
+             db,
+             "SELECT column_name FROM information_schema.columns WHERE table_name = 'workshop_telegram' " <>
+               "AND is_nullable = 'NO' AND column_default IS NULL ORDER BY 1"
+           ) == [["bot_username"], ["token_box"], ["updated_at"], ["user_id"]]
+
+    run(db, [{2, Workshop.LibraryMigrationV9}], :up)
+    run(db, [{2, Workshop.LibraryMigrationV9}], :down, to: 2)
+    assert version(db) == [["8"]]
+    assert shape(db) == v8
+    assert q(db, "SELECT to_regclass('public.workshop_telegram') IS NULL") == [[true]]
+  end
+
+  test "v10 adds the knowledge base over v9 without rewriting a row, and its down takes exactly it away" do
+    db = fresh("workshop_test_migration_v10")
+    run(db, [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigrationV9}], :up)
+    v9 = shape(db)
 
     q(
       db,
@@ -533,23 +560,23 @@ defmodule Workshop.MigrationTest do
 
     q(db, "INSERT INTO users (id, name) VALUES ('00000000-0000-0000-0000-00000000000d', 'di')")
 
-    # A v8 line: unchanged by v9.
+    # A v9 line: unchanged by v10.
     q(
       db,
       "INSERT INTO workshop_messages (thread_id, author_kind, user_id, kind, body, inserted_at) " <>
         "SELECT id, 'user', '00000000-0000-0000-0000-00000000000d', 'text', 'old', now() FROM workshop_threads"
     )
 
-    run(db, [{2, Workshop.LibraryMigrationV9}], :up)
+    run(db, [{2, Workshop.LibraryMigrationV10}], :up)
     assert version(db) == [["#{@newest}"]]
     assert q(db, "SELECT truth_id FROM workshop_messages") == [[nil]]
     assert q(db, "SELECT truth_id FROM workshop_threads") == [[nil]]
 
-    # Old code's writes still land: a message and a thread with v8's columns.
+    # Old code's writes still land: a message and a thread with v9's columns.
     q(
       db,
       "INSERT INTO workshop_messages (thread_id, author_kind, kind, body, inserted_at) " <>
-        "SELECT id, 'agent', 'text', 'v8 code', now() FROM workshop_threads"
+        "SELECT id, 'agent', 'text', 'v9 code', now() FROM workshop_threads"
     )
 
     truth = fn extra ->
@@ -660,19 +687,19 @@ defmodule Workshop.MigrationTest do
     assert_raise Postgrex.Error, fn -> line.("agent", "NULL", "text", t1) end
 
     # Running it again is nothing. Down over truths is refused; with
-    # drop_data: true, down to v8 is v8 exactly, and the v8 lines stay.
-    run(db, [{2, Workshop.LibraryMigrationV9}], :up)
+    # drop_data: true, down to v9 is v9 exactly, and the v9 lines stay.
+    run(db, [{2, Workshop.LibraryMigrationV10}], :up)
 
     error =
       assert_raise Workshop.Migration.DataError, fn ->
-        run(db, [{2, Workshop.LibraryMigrationV9}], :down, to: 2)
+        run(db, [{2, Workshop.LibraryMigrationV10}], :down, to: 2)
       end
 
     assert error.message =~ "workshop_truths: 3 rows"
     assert version(db) == [["#{@newest}"]]
-    run(db, [{2, Workshop.LibraryMigrationV9DropData}], :down, to: 2)
-    assert version(db) == [["8"]]
-    assert shape(db) == v8
+    run(db, [{2, Workshop.LibraryMigrationV10DropData}], :down, to: 2)
+    assert version(db) == [["9"]]
+    assert shape(db) == v9
     assert q(db, "SELECT count(*) FROM workshop_messages") == [[2]]
     assert q(db, "SELECT to_regclass('public.workshop_truths') IS NULL") == [[true]]
   end

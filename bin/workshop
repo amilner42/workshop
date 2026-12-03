@@ -704,7 +704,7 @@ case "$cmd" in
     # every live one-liner by tag. A server before truths has no such door.
     (($# == 0)) || usage
     # The server says whether it knows truths (whoami's `truths`, from
-    # 0.3.0): a 404 is never taken for an old server by itself.
+    # 0.4.0): a 404 is never taken for an old server by itself.
     rc=0 errf="$(mktemp)"
     who="$(api GET /agent/whoami 2>"$errf")" || rc=$?
     ((rc == 0 || rc == 4)) || { cat "$errf" >&2; rm -f "$errf"; exit "$rc"; }
@@ -713,7 +713,7 @@ case "$cmd" in
     case "$caps" in
       on) ;;
       off) die 18 "truths are not turned on for this app yet" ;;
-      *) die 4 "This server has no truths yet (library before 0.3.0)." ;;
+      *) die 4 "This server has no truths yet (library before 0.4.0)." ;;
     esac
     api GET /agent/brief | clean; echo
     ;;
