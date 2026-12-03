@@ -2498,6 +2498,14 @@ step zone now me m ( acc, lastDay, lastAuthor ) =
         "move" ->
             ( Quiet m :: withDay, Just day, Nothing )
 
+        -- A truth saved, replaced or retired, and a dispute of one: plain
+        -- quiet lines by their words (docs/workshop.md, "Truths").
+        "truth" ->
+            ( Quiet m :: withDay, Just day, Nothing )
+
+        "dispute" ->
+            ( Quiet m :: withDay, Just day, Nothing )
+
         _ ->
             case ( sameGroup, withDay ) of
                 ( True, (Group g) :: rest ) ->
