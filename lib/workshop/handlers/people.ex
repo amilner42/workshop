@@ -177,7 +177,7 @@ defmodule Workshop.Handlers.People do
          {"role", role},
          {"me", user_id},
          {"shortcuts", shortcuts_json(role)},
-         {"threads", Enum.map(shown, &Wire.listed_json(&1, now_ms, owner?))},
+         {"threads", listed(shown, now_ms, owner?)},
          {"more", more_json(next)},
          {"people", people_json()},
          truths_switch()
@@ -204,7 +204,7 @@ defmodule Workshop.Handlers.People do
          {"me", user_id},
          {"shortcuts", shortcuts_json(role)},
          {"archived", true},
-         {"threads", Enum.map(page, &Wire.listed_json(&1, now_ms, owner?))},
+         {"threads", listed(page, now_ms, owner?)},
          {"more", more_json(next_cursor(more?, page))},
          {"people", people_json()},
          truths_switch()
@@ -237,7 +237,7 @@ defmodule Workshop.Handlers.People do
          {"me", user_id},
          {"shortcuts", shortcuts_json(role)},
          {"archived", "all"},
-         {"threads", Enum.map(shown, &Wire.listed_json(&1, now_ms, owner?))},
+         {"threads", listed(shown, now_ms, owner?)},
          {"more", more_json(next)},
          {"people", people_json()},
          truths_switch()
@@ -288,14 +288,17 @@ defmodule Workshop.Handlers.People do
          {"role", role},
          {"me", user_id},
          {"thread",
-          Wire.thread_json(thread, 0, now_ms, starter: may_move?(user_id, role, thread))},
+          Wire.thread_json(thread, 0, now_ms,
+            starter: may_move?(user_id, role, thread),
+            truth_id: correction_of(thread.id)
+          )},
          {"shortcuts", shortcuts_json(role)},
          {"messages", Enum.map(page, &Wire.message_json(&1, nil))},
          {"more", more?},
          {"people", people_json()},
          {"reactions", Wire.reaction_kinds_json()},
          {"pinned", @store.pinned?(user_id, thread.id)},
-         {"correction", Workshop.Handlers.Truths.people_correction(thread.id)}
+         {"correction", Workshop.Handlers.Truths.people_correction(thread.id, {user_id, role})}
        ])}
     end
   end
@@ -307,6 +310,19 @@ defmodule Workshop.Handlers.People do
   # Whether the knowledge base is on (docs/workshop.md, "Truths"): the
   # people's client draws its Knowledge tab and truth pieces only then.
   defp truths_switch, do: {"truths", if(Workshop.Truths.on?(), do: "on", else: "off")}
+
+  # The list's rows, each saying which truth it corrects (`truth_id`, the
+  # server's own column; null for any other thread): one read for the page.
+  defp listed(rows, now_ms, owner?) do
+    corrections = Workshop.Handlers.Truths.correction_ids(Enum.map(rows, & &1.thread.id))
+
+    Enum.map(rows, fn row ->
+      Wire.listed_json(row, now_ms, owner?, truth_id: Map.get(corrections, row.thread.id))
+    end)
+  end
+
+  defp correction_of(thread_id),
+    do: Map.get(Workshop.Handlers.Truths.correction_ids([thread_id]), thread_id)
 
   defp people_json do
     Enum.map(@store.role_holders(), fn {id, name} -> object([{"id", id}, {"name", name}]) end)
@@ -507,7 +523,10 @@ defmodule Workshop.Handlers.People do
            ok([
              {"message", Wire.message_json(message, client_ref)},
              {"thread",
-              Wire.thread_json(thread, 0, now_ms, starter: may_move?(user_id, role, thread))}
+              Wire.thread_json(thread, 0, now_ms,
+                starter: may_move?(user_id, role, thread),
+                truth_id: correction_of(thread.id)
+              )}
            ])}
 
         {:error, sentence} ->
@@ -568,7 +587,7 @@ defmodule Workshop.Handlers.People do
     with {:ok, thread} <- manage(reader, raw_id),
          {:ok, title} <- field(body, "title", &is_binary/1),
          title when is_binary(title) <-
-           Rules.check_title(title) || {:error, invalid("Give it a name.")},
+           Rules.check_title(title) || {:error, invalid(Rules.title_refusal(title))},
          :ok <- renamed(@store.rename_thread(thread.id, title)) do
       thread = %{thread | title: title}
       @store.announce({:thread, thread.id, "thread", Wire.thread_json(thread, 0, now_ms)})

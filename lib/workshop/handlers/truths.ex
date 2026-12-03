@@ -637,7 +637,11 @@ defmodule Workshop.Handlers.Truths do
   def people_lines(messages), do: TW.decorate_people(messages)
 
   @doc "People's read of a thread: its correction, or nil."
-  def people_correction(thread_id), do: TW.people_correction(thread_id)
+  def people_correction(thread_id, who), do: TW.people_correction(thread_id, who)
+
+  @doc "Which truth each of these threads corrects (`%{thread_id => truth_id}`); none while truths are off."
+  def correction_ids(thread_ids),
+    do: if(Truths.on?(), do: Store.corrections(thread_ids), else: %{})
 
   # ---------- People ----------
 
@@ -648,7 +652,7 @@ defmodule Workshop.Handlers.Truths do
   with an open flag).
   """
   def people_list_json(reader, params) do
-    with {:ok, _} <- Rules.enter(reader),
+    with {:ok, who} <- Rules.enter(reader),
          {:ok, state} <-
            one_of(params["state"], ~w(live disputed ended all unreviewed flagged), "live"),
          {:ok, sort} <- one_of(params["sort"], ~w(recent read stale), "recent"),
@@ -671,7 +675,7 @@ defmodule Workshop.Handlers.Truths do
 
       {:ok,
        ok([
-         {"truths", Enum.map(page, &TW.truth_json/1)},
+         {"truths", Enum.map(page, &TW.people_truth_json(&1, who))},
          {"tags", Enum.map(tags, fn {t, n} -> object([{"tag", t}, {"count", n}]) end)},
          {"more", more}
        ])}
@@ -693,15 +697,15 @@ defmodule Workshop.Handlers.Truths do
 
   @doc "`GET truths/pinned`: `{truths}`."
   def people_pinned_json(reader) do
-    with {:ok, _} <- Rules.enter(reader) do
+    with {:ok, who} <- Rules.enter(reader) do
       pinned = if Truths.on?(), do: Store.pinned(), else: []
-      {:ok, ok([{"truths", Enum.map(pinned, &TW.truth_json/1)}])}
+      {:ok, ok([{"truths", Enum.map(pinned, &TW.people_truth_json(&1, who))}])}
     end
   end
 
   @doc "`GET truths/:id`: its whole story, any state."
   def people_get_json(reader, raw_id) do
-    with {:ok, _} <- Rules.enter(reader),
+    with {:ok, who} <- Rules.enter(reader),
          :ok <- on() |> off_is_missing(),
          {:ok, id} <- positive(raw_id),
          %{} = t <- Store.get(id) || {:error, Rules.not_found()} do
@@ -709,7 +713,7 @@ defmodule Workshop.Handlers.Truths do
 
       {:ok,
        ok([
-         {"truth", TW.truth_json(t)},
+         {"truth", TW.people_truth_json(t, who)},
          {"history", Enum.map(history, &TW.truth_json/1)},
          {"history_more", more?},
          {"links_out", Enum.map(Store.links_out(id), &TW.people_link_json/1)},
@@ -757,7 +761,7 @@ defmodule Workshop.Handlers.Truths do
          :ok <- Store.confirm(t.id, user_id, role) do
       t = Store.get(t.id)
       lobby(t)
-      {:ok, ok([{"truth", TW.truth_json(t)}])}
+      {:ok, ok([{"truth", TW.people_truth_json(t, {user_id, role})}])}
     end
   end
 
@@ -773,18 +777,21 @@ defmodule Workshop.Handlers.Truths do
       name = @store.name(user_id) || "Someone"
 
       dispute(t.id, {:user, user_id}, role, name, reason, fn thread, t ->
-        [{"truth", TW.truth_json(t)}, {"thread", Workshop.Wire.thread_json(thread, 0, now_ms)}]
+        [
+          {"truth", TW.people_truth_json(t, {user_id, role})},
+          {"thread", Workshop.Wire.thread_json(thread, 0, now_ms, truth_id: t.id)}
+        ]
       end)
     end
   end
 
   @doc "`POST truths/:id/dismiss`: an owner or member dismisses the truth's open flags. `{truth}`."
   def people_dismiss_json(reader, raw_id) do
-    with {:ok, _user_id, _role, t} <- person(reader, raw_id, :dismiss),
+    with {:ok, user_id, role, t} <- person(reader, raw_id, :dismiss),
          :ok <- Store.dismiss(t.id) do
       t = Store.get(t.id)
       lobby(t)
-      {:ok, ok([{"truth", TW.truth_json(t)}])}
+      {:ok, ok([{"truth", TW.people_truth_json(t, {user_id, role})}])}
     end
   end
 
@@ -806,29 +813,29 @@ defmodule Workshop.Handlers.Truths do
       t = Store.get(id)
       lobby(t)
       @store.announce(:inbox)
-      {:ok, ok([{"truth", TW.truth_json(t)}])}
+      {:ok, ok([{"truth", TW.people_truth_json(t, {user_id, role})}])}
     end
   end
 
   @doc "`POST truths/:id/pin` and `/unpin`: an owner; pin a live truth, thirty at most. `{truth}`."
   def pin_json(reader, raw_id, pin?) do
-    with {:ok, user_id, _role, t} <- person(reader, raw_id, if(pin?, do: :pin, else: :unpin)),
+    with {:ok, user_id, role, t} <- person(reader, raw_id, if(pin?, do: :pin, else: :unpin)),
          :ok <- if(pin?, do: Store.pin(t.id, user_id), else: Store.unpin(t.id)) do
       t = Store.get(t.id)
       lobby(t)
-      {:ok, ok([{"truth", TW.truth_json(t)}])}
+      {:ok, ok([{"truth", TW.people_truth_json(t, {user_id, role})}])}
     end
   end
 
   @doc "`POST truths/:id/retire {reason}`: an owner. `{truth}`."
   def people_retire_json(reader, raw_id, body) do
-    with {:ok, user_id, _role, t} <- person(reader, raw_id, :retire),
+    with {:ok, user_id, role, t} <- person(reader, raw_id, :retire),
          {:ok, reason} <- Truths.check_retire_reason((body || %{})["reason"]),
          {:ok, done} <- Store.retire(t.id, reason, {:user, user_id}, nil) do
       rang(done.events)
       t = Store.get(t.id)
       lobby(t)
-      {:ok, ok([{"truth", TW.truth_json(t)}])}
+      {:ok, ok([{"truth", TW.people_truth_json(t, {user_id, role})}])}
     end
   end
 end

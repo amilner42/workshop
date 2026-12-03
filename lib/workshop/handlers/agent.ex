@@ -596,7 +596,7 @@ defmodule Workshop.Handlers.Agent do
          :ok <- owns(agent, thread),
          {:ok, title} <- title_field(body),
          title when is_binary(title) <-
-           Rules.check_title(title) || {:error, invalid("Give it a name.")},
+           Rules.check_title(title) || {:error, invalid(Rules.title_refusal(title))},
          :ok <- agent_rename(thread.id, title, store_id(agent)) do
       thread = %{thread | title: title}
       @store.announce({:thread, thread.id, "thread", Wire.thread_json(thread, 0, now_ms)})

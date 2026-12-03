@@ -87,7 +87,9 @@ defmodule Workshop.Wire do
   @doc """
   A thread. With `starter: true` (only for a reader who may move it: its
   starter or an owner) it also says its starter's active builder
-  (`starter_agent`); nobody else, and no agent, is told that.
+  (`starter_agent`); nobody else, and no agent, is told that. With
+  `truth_id:` (people's reads only) it says which truth it corrects: the
+  server's own column, null for any other thread.
   """
   def thread_json(thread, unread, now_ms, opts \\ []) do
     starter =
@@ -95,7 +97,13 @@ defmodule Workshop.Wire do
         do: [{"starter_agent", thread_agent_json(Map.get(thread, :starter_agent), now_ms)}],
         else: []
 
-    object(thread_fields(thread, unread, now_ms) ++ starter)
+    object(thread_fields(thread, unread, now_ms) ++ starter ++ truth_id_json(opts))
+  end
+
+  # A correction thread's truth, on people's wire only (an option the
+  # people's handlers pass; the agent's wire never has the key).
+  defp truth_id_json(opts) do
+    if Keyword.has_key?(opts, :truth_id), do: [{"truth_id", opts[:truth_id]}], else: []
   end
 
   @doc """
@@ -137,7 +145,7 @@ defmodule Workshop.Wire do
           {"needs_you", needs_you? and listed.pending},
           {"pending_card", facts? and listed.pending},
           {"preview", preview && preview_json(preview)}
-        ] ++ facts ++ pinned_json(Map.get(listed, :pinned))
+        ] ++ facts ++ pinned_json(Map.get(listed, :pinned)) ++ truth_id_json(opts)
     )
   end
 

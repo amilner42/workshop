@@ -138,4 +138,199 @@ defmodule Workshop.Web.TruthsPeopleWireTest do
       end
     end
   end
+
+  describe "the switch off, for the new states" do
+    setup do
+      on_exit(fn -> Application.put_env(:workshop, :truths, true) end)
+      :ok
+    end
+
+    test "unreviewed and flagged answer empty, with no tags" do
+      owner = account("owner")
+      member = account("member")
+      b = mint(member, "Off")
+      mine = thread(b.token, "Mine")
+      save(mine, %{"line" => "A builder's."}, b.token)
+      d = save(thread(), %{"line" => "Disputed."})["id"]
+      person_post(owner, "/truths/#{d}/dispute") |> ok!()
+
+      Application.put_env(:workshop, :truths, false)
+
+      for state <- ["unreviewed", "flagged"] do
+        answer = person_get(owner, "/truths?state=#{state}") |> ok!()
+        assert answer["truths"] == [] and answer["tags"] == [], state
+      end
+    end
+  end
+
+  describe "a correction thread is named by the server" do
+    test "truth_id on the people's list and thread read; null for any other thread" do
+      owner = account("owner")
+      t = thread()
+      id = save(t)["id"]
+      fixed = person_post(owner, "/truths/#{id}/dispute") |> ok!()
+      c = fixed["thread"]["id"]
+      assert fixed["thread"]["truth_id"] == id
+
+      listed = person_get(owner, "") |> ok!() |> Map.fetch!("threads") |> Map.new(&{&1["id"], &1})
+      assert listed[c]["truth_id"] == id
+      assert Map.has_key?(listed[t], "truth_id") and listed[t]["truth_id"] == nil
+
+      for path <- ["?archived=1", "?archived=all"] do
+        for row <- person_get(owner, path) |> ok!() |> Map.fetch!("threads") do
+          assert Map.has_key?(row, "truth_id"), path
+        end
+      end
+
+      assert person_get(owner, "/threads/#{c}") |> ok!() |> get_in(["thread", "truth_id"]) == id
+      assert person_get(owner, "/threads/#{t}") |> ok!() |> get_in(["thread", "truth_id"]) == nil
+    end
+
+    test "the agent's wire is unchanged: no truth_id on its list or thread read" do
+      t = thread()
+      id = save(t)["id"]
+      person_post(account("owner"), "/truths/#{id}/dispute") |> ok!()
+
+      for row <- agent_get("/threads") |> ok!() |> Map.fetch!("threads") do
+        refute Map.has_key?(row, "truth_id")
+      end
+
+      refute agent_get("/threads/#{t}")
+             |> ok!()
+             |> Map.fetch!("thread")
+             |> Map.has_key?("truth_id")
+    end
+
+    test "a disputed truth names its correction thread (people only); kept, none" do
+      owner = account("owner")
+      id = save(thread())["id"]
+      c = person_post(owner, "/truths/#{id}/dispute") |> ok!() |> get_in(["thread", "id"])
+
+      assert person_get(owner, "/truths/#{id}")
+             |> ok!()
+             |> get_in(["truth", "correction_thread_id"]) == c
+
+      assert person_get(owner, "/truths?state=flagged")
+             |> ok!()
+             |> Map.fetch!("truths")
+             |> hd()
+             |> Map.fetch!("correction_thread_id") == c
+
+      person_post(owner, "/truths/#{id}/keep") |> ok!()
+
+      assert person_get(owner, "/truths/#{id}")
+             |> ok!()
+             |> get_in(["truth", "correction_thread_id"]) == nil
+    end
+
+    test "wrong-<number> is kept for correction threads: no agent or person names a thread so" do
+      owner = account("owner")
+      t = thread()
+
+      for title <- ["wrong-17", "  WRONG-17 ", "Wrong-9"] do
+        assert {422, "validation_failed"} =
+                 agent_post("/threads/#{t}/title", %{"title" => title}) |> refused(),
+               title
+
+        assert {422, "validation_failed"} =
+                 person_post(owner, "/threads/#{t}/title", %{"title" => title}) |> refused(),
+               title
+      end
+
+      made =
+        agent_post("/messages", %{"title" => "wrong-17", "text" => "Starting."}) |> ok!()
+
+      refute made["thread"]["title"] =~ ~r/^wrong-\d+$/i
+
+      by_words = agent_post("/messages", %{"text" => "wrong-18"}) |> ok!()
+      refute by_words["thread"]["title"] =~ ~r/^wrong-\d+$/i
+
+      person = person_post(owner, "/threads", %{"text" => "wrong-19"}) |> ok!()
+      refute person["thread"]["title"] =~ ~r/^wrong-\d+$/i
+
+      assert agent_post("/threads/#{t}/title", %{"title" => "wrong-ish words"}) |> ok!()
+    end
+  end
+
+  describe "what this reader may do (`may`), from the rules the doors enforce" do
+    defp may(user, id), do: person_get(user, "/truths/#{id}") |> ok!() |> get_in(["truth", "may"])
+
+    test "on a live truth: an owner confirms (again), pins, retires; a member confirms, never their own builder's" do
+      owner = account("owner")
+      member = account("member")
+      b = mint(member, "Mia")
+      mine = thread(b.token, "Mine")
+      own = save(mine, %{"line" => "Mine."}, b.token)["id"]
+      other = save(thread(), %{"line" => "The deployer's."})["id"]
+      person_post(owner, "/truths/#{other}/confirm") |> ok!()
+
+      assert %{
+               "confirm" => true,
+               "dispute" => true,
+               "dismiss" => false,
+               "keep" => false,
+               "withdraw" => false,
+               "pin" => true,
+               "unpin" => false,
+               "retire" => true
+             } = may(owner, other)
+
+      assert %{"confirm" => false, "dispute" => true, "pin" => false, "retire" => false} =
+               may(member, own)
+
+      assert {403, "own_agent"} = person_post(member, "/truths/#{own}/confirm") |> refused()
+      assert %{"confirm" => true} = may(member, other)
+      assert person_post(member, "/truths/#{other}/confirm") |> ok!()
+
+      person_post(owner, "/truths/#{other}/pin") |> ok!()
+      assert %{"pin" => false, "unpin" => true} = may(owner, other)
+    end
+
+    test "flags: anyone dismisses; disputed: the disputer withdraws, an owner keeps, another member neither" do
+      owner = account("owner")
+      member = account("member")
+      other = account("member")
+      b = mint(account("member"), "Fl")
+      id = save(thread())["id"]
+      agent_post("/truths/#{id}/dispute", %{"reason" => "Old?"}, b.token) |> ok!()
+      assert %{"dismiss" => true} = may(member, id)
+
+      c = person_post(member, "/truths/#{id}/dispute") |> ok!() |> get_in(["thread", "id"])
+
+      assert %{"keep" => false, "withdraw" => true, "confirm" => false, "dispute" => false} =
+               may(member, id)
+
+      assert %{"keep" => true, "withdraw" => false, "retire" => true} = may(owner, id)
+      assert %{"keep" => false, "withdraw" => false} = may(other, id)
+      assert {404, _} = person_post(other, "/truths/#{id}/keep") |> refused()
+
+      header =
+        person_get(member, "/threads/#{c}") |> ok!() |> get_in(["correction", "truth", "may"])
+
+      assert %{"withdraw" => true, "keep" => false} = header
+    end
+
+    test "every answer that carries one truth for this reader says it: list, pinned, acts" do
+      owner = account("owner")
+      id = save(thread())["id"]
+
+      assert person_get(owner, "/truths")
+             |> ok!()
+             |> Map.fetch!("truths")
+             |> hd()
+             |> Map.has_key?("may")
+
+      answer = person_post(owner, "/truths/#{id}/pin") |> ok!()
+      assert %{"unpin" => true} = answer["truth"]["may"]
+
+      assert person_get(owner, "/truths/pinned")
+             |> ok!()
+             |> Map.fetch!("truths")
+             |> hd()
+             |> Map.has_key?("may")
+
+      assert %{"truth" => %{"may" => %{"confirm" => true}}} =
+               person_post(owner, "/truths/#{id}/confirm") |> ok!()
+    end
+  end
 end
