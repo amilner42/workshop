@@ -574,8 +574,14 @@ defmodule Workshop.Store do
 
   @doc "A person's rename: the title, and the thread is named by a person from now on."
   def rename_thread(id, title) do
-    query!("UPDATE workshop_threads SET title = $2, named = true WHERE id = $1", [id, title])
-    :ok
+    # A thread that names a truth it corrects keeps its computed name.
+    case query!(
+           "UPDATE workshop_threads SET title = $2, named = true WHERE id = $1 AND truth_id IS NULL",
+           [id, title]
+         ) do
+      %{num_rows: 1} -> :ok
+      _ -> :fixed
+    end
   end
 
   @doc """
@@ -587,7 +593,7 @@ defmodule Workshop.Store do
   """
   def agent_rename_thread(id, title, agent_id \\ nil) do
     case query!(
-           "UPDATE workshop_threads t SET title = $2 WHERE t.id = $1 AND NOT t.named " <>
+           "UPDATE workshop_threads t SET title = $2 WHERE t.id = $1 AND NOT t.named AND t.truth_id IS NULL " <>
              "AND ($3::bigint IS NULL OR #{owns_sql(3)})",
            [id, title, agent_id]
          ) do
@@ -749,7 +755,8 @@ defmodule Workshop.Store do
   longer active), every owner's answer to a card (cards are the deployer's
   alone), every builder's handover and every move of a thread to it. An
   agent id is that builder: people's texts that were for it, and every
-  move of a thread to it, nothing else. A message is for the agent that
+  move of a thread to it, nothing else. Either hears the `dispute` lines
+  (v9) in the threads it owns, never its own. A message is for the agent that
   owned its thread when it was written: a line written just before a move
   stays with whoever had the thread.
   """
@@ -760,7 +767,9 @@ defmodule Workshop.Store do
       "SELECT #{@message_cols} FROM workshop_messages m WHERE m.id > $1 AND (" <>
         "(m.author_kind = 'user' AND NOT m.aside AND m.kind = 'text' AND #{@heard_by} IS NULL) " <>
         "OR (m.author_kind = 'user' AND NOT m.aside AND m.kind = 'answer') " <>
-        "OR m.kind = 'handover' OR (m.kind = 'move' AND m.move_agent_id IS NULL)" <>
+        "OR m.kind = 'handover' OR (m.kind = 'move' AND m.move_agent_id IS NULL) " <>
+        "OR (m.kind = 'dispute' AND #{@heard_by} IS NULL " <>
+        "AND NOT (m.author_kind = 'agent' AND m.agent_id IS NULL))" <>
         ") ORDER BY m.id LIMIT $2",
       [cursor, limit]
     ).rows
@@ -772,7 +781,8 @@ defmodule Workshop.Store do
       "SELECT #{@message_cols} FROM workshop_messages m WHERE m.id > $1 AND (" <>
         "(m.author_kind = 'user' AND NOT m.aside AND m.kind = 'text' AND #{@heard_by} = $3) " <>
         "OR (m.kind = 'move' AND m.move_agent_id = $3 AND EXISTS " <>
-        "(SELECT 1 FROM workshop_agents a WHERE a.id = $3 AND #{@active_agent}))" <>
+        "(SELECT 1 FROM workshop_agents a WHERE a.id = $3 AND #{@active_agent})) " <>
+        "OR (m.kind = 'dispute' AND #{@heard_by} = $3 AND m.agent_id IS DISTINCT FROM $3)" <>
         ") ORDER BY m.id LIMIT $2",
       [cursor, limit, agent_id]
     ).rows
@@ -968,7 +978,8 @@ defmodule Workshop.Store do
   thread_id, user_id (nil: an agent), kind, body, replies, card
   (`{title, ref}` or nil), answer_of, uploads (`%{content_type, width,
   height, bytes}`), and optionally tags, `agent_id` (the minted agent that
-  writes it; nil: the deployer) and `handover_ref`.
+  writes it; nil: the deployer), `handover_ref` and `truth_id` (v9: the
+  truth a `truth` or `dispute` line names).
   """
   def post(draft) do
     {:ok, id} =
@@ -986,12 +997,12 @@ defmodule Workshop.Store do
             # A person's message is for the thread's owner as it is now.
             "INSERT INTO workshop_messages (thread_id, author_kind, user_id, author_role, kind, body, replies, " <>
               "approval_title, approval_ref, approval_state, answer_of, aside, agent_id, handover_ref, " <>
-              "routed, routed_agent_id, move_agent_id, inserted_at) " <>
+              "routed, routed_agent_id, move_agent_id, truth_id, inserted_at) " <>
               "VALUES ($1, $2, $3::text::uuid, (SELECT workshop_role FROM users WHERE id = $3::text::uuid), " <>
               "$4, $5, $6, $7, $8, $9, $10, $11, $12, $13, " <>
               "$3::text IS NOT NULL, CASE WHEN $3::text IS NOT NULL THEN " <>
               "(SELECT a.id FROM workshop_threads t JOIN workshop_agents a ON a.id = t.agent_id " <>
-              "WHERE t.id = $1 AND #{@active_agent}) END, $14, (now() AT TIME ZONE 'UTC')) RETURNING id",
+              "WHERE t.id = $1 AND #{@active_agent}) END, $14, $15, (now() AT TIME ZONE 'UTC')) RETURNING id",
             [
               draft.thread_id,
               if(draft.user_id, do: "user", else: "agent"),
@@ -1006,7 +1017,8 @@ defmodule Workshop.Store do
               tags != [],
               Map.get(draft, :agent_id),
               Map.get(draft, :handover_ref),
-              Map.get(draft, :move_agent_id)
+              Map.get(draft, :move_agent_id),
+              Map.get(draft, :truth_id)
             ]
           ).rows
 
@@ -1717,12 +1729,22 @@ defmodule Workshop.Store do
 
       moved =
         query!(
-          "UPDATE workshop_threads SET agent_id = $2 WHERE id = $1 AND ($2::bigint IS NULL OR EXISTS " <>
+          "UPDATE workshop_threads SET agent_id = $2 WHERE id = $1 AND truth_id IS NULL " <>
+            "AND ($2::bigint IS NULL OR EXISTS " <>
             "(SELECT 1 FROM workshop_agents a WHERE a.id = $2 AND #{@active_agent}))",
           [thread_id, agent_id]
         ).num_rows
 
-      if moved != 1, do: repo().rollback(:gone)
+      # A thread that stays the deployer's for good (a correction thread,
+      # v9) is never moved: nothing is written.
+      if moved != 1 do
+        fixed? =
+          query!("SELECT 1 FROM workshop_threads WHERE id = $1 AND truth_id IS NOT NULL", [
+            thread_id
+          ]).num_rows == 1
+
+        repo().rollback(if fixed?, do: :fixed, else: :gone)
+      end
 
       post(%{
         thread_id: thread_id,

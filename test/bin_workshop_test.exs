@@ -755,6 +755,285 @@ defmodule Workshop.BinWorkshopTest do
       assert {_, 2} = live(c, ["handover", "--thread", "#{tb}", "--ref", "pr-1"], as_builder)
     end
 
+    test "truths: brief, add, search, get, truths, link, unlink, tag, --cite, dispute, retire; 16 and 17",
+         c do
+      owner = account("owner")
+      {out, 0} = live(c, ["send", "--new", "Gate", "--text", "Saving what we learned."])
+      thread = Jason.decode!(out)["thread"]["id"]
+
+      {out, 0} = live(c, ["brief"])
+      brief = Jason.decode!(out)
+      assert brief["note"] == Workshop.Truths.note()
+      assert brief["library"]["version"] == Workshop.version()
+
+      {out, 0} =
+        live(c, [
+          "truth",
+          "add",
+          "--thread",
+          "#{thread}",
+          "--line",
+          "The gate command is bin/check.",
+          "--when",
+          "Use this before saying a change passes.",
+          "--tag",
+          "deploy",
+          "--tag",
+          "app",
+          "--body",
+          "About a minute."
+        ])
+
+      gate = out |> String.trim() |> String.to_integer()
+
+      {out, 0} =
+        live(c, [
+          "truth",
+          "add",
+          "--thread",
+          "#{thread}",
+          "--line",
+          "Merges go through bin/land; a note: with tabs\tand words.",
+          "--when",
+          "Use this when merging.",
+          "--tag",
+          "deploy",
+          "--link",
+          "#{gate}",
+          "--note",
+          "the gate runs first"
+        ])
+
+      merge = out |> String.trim() |> String.to_integer()
+
+      # Search: the note first, then one line a truth.
+      {out, 0} = live(c, ["truth", "search", "gate command", "--tag", "deploy", "--limit", "5"])
+      [note | found] = String.split(out, "\n", trim: true)
+      assert Jason.decode!(note) == %{"note" => Workshop.Truths.note()}
+      assert Enum.map(found, &Jason.decode!(&1)["id"]) == [gate]
+
+      {out, 0} = live(c, ["truth", "get", "#{merge}"])
+      got = Jason.decode!(out)
+
+      assert [
+               %{
+                 "id" => ^gate,
+                 "note" => "the gate runs first",
+                 "line" => "The gate command is bin/check.",
+                 "by" => %{"kind" => "deployer"},
+                 "author" => %{"kind" => "deployer"}
+               }
+             ] = got["links_out"]
+
+      {out, 0} = live(c, ["truths", "--tag", "deploy"])
+      lines = out |> String.split("\n", trim: true) |> Enum.map(&Jason.decode!/1)
+      assert hd(lines) == %{"note" => Workshop.Truths.note()}
+      assert List.last(lines) == %{"more" => nil}
+      assert Enum.map(Enum.slice(lines, 1..-2//1), & &1["id"]) == [merge, gate]
+
+      {out, 0} = live(c, ["truth", "unlink", "--from", "#{merge}", "--to", "#{gate}"])
+      assert Jason.decode!(out) == %{"ok" => true}
+
+      {out, 0} =
+        live(c, ["truth", "link", "--from", "#{merge}", "--to", "#{gate}", "--note", "again"])
+
+      assert %{"from" => ^merge, "to" => ^gate, "note" => "again"} = Jason.decode!(out)["link"]
+
+      {out, 0} = live(c, ["truth", "tag", "#{gate}", "--tag", "ci", "--tag", "deploy"])
+      tagged = Jason.decode!(out)
+      assert tagged["note"] == Workshop.Truths.note()
+      assert tagged["truth"]["tags"] == ["ci", "deploy"]
+
+      {out, 0} =
+        live(c, ["send", "--thread", "#{thread}", "--text", "Ran it.", "--cite", "#{gate}"])
+
+      assert Jason.decode!(out)["message"]["cites"] == [gate]
+
+      # 17: the content check, nothing written.
+      assert {out, 17} =
+               live(c, [
+                 "truth",
+                 "add",
+                 "--thread",
+                 "#{thread}",
+                 "--line",
+                 "Mail ann.smith@example.com",
+                 "--when",
+                 "u",
+                 "--tag",
+                 "x"
+               ])
+
+      assert out =~ "Truths hold no secrets, emails, tokens or card refs."
+
+      # A dispute: the correction thread's id; then 16 wherever it is named.
+      {out, 0} = live(c, ["truth", "dispute", "#{gate}", "--reason", "It is bin/ci now."])
+      correction = out |> String.trim() |> String.to_integer()
+      assert correction > thread
+
+      assert {out, 16} = live(c, ["truth", "get", "#{gate}"])
+      assert out =~ "##{gate} (disputed)"
+      refute out =~ "bin/check"
+
+      assert {_, 16} =
+               live(c, ["send", "--thread", "#{thread}", "--text", "x", "--cite", "#{gate}"])
+
+      assert {_, 16} =
+               live(c, ["truth", "link", "--from", "#{merge}", "--to", "#{gate}", "--note", "n"])
+
+      # Replaced: the old id names its successor.
+      {out, 0} =
+        live(c, [
+          "truth",
+          "add",
+          "--thread",
+          "#{correction}",
+          "--line",
+          "The gate command is bin/ci.",
+          "--when",
+          "Use this before saying a change passes.",
+          "--tag",
+          "deploy",
+          "--replaces",
+          "#{gate}"
+        ])
+
+      successor = out |> String.trim() |> String.to_integer()
+      assert {out, 16} = live(c, ["truth", "get", "#{gate}"])
+      assert out =~ "replaced by ##{successor}"
+
+      assert {_, 16} =
+               live(c, [
+                 "truth",
+                 "add",
+                 "--thread",
+                 "#{thread}",
+                 "--line",
+                 "x",
+                 "--when",
+                 "u",
+                 "--tag",
+                 "x",
+                 "--replaces",
+                 "#{gate}"
+               ])
+
+      {out, 0} =
+        live(c, [
+          "truth",
+          "retire",
+          "#{merge}",
+          "--thread",
+          "#{thread}",
+          "--reason",
+          "Merged away."
+        ])
+
+      assert Jason.decode!(out)["state"] == "retired"
+      refute out =~ "bin/land"
+
+      # A builder outside its rights: 8.
+      member = account("member")
+      Repo.query!("UPDATE users SET name = 'Fi' WHERE id = $1::text::uuid", [member.id])
+      {:ok, %{token: btoken}} = Workshop.Agents.mint("Fi", true)
+
+      assert {_, 8} =
+               live(
+                 c,
+                 [
+                   "truth",
+                   "add",
+                   "--thread",
+                   "#{thread}",
+                   "--line",
+                   "x",
+                   "--when",
+                   "u",
+                   "--tag",
+                   "x"
+                 ],
+                 [{"WORKSHOP_TOKEN", btoken}]
+               )
+
+      assert {_, 8} =
+               live(c, ["truth", "tag", "#{successor}", "--tag", "x"], [
+                 {"WORKSHOP_TOKEN", btoken}
+               ])
+
+      # Usage: what is missing is said before anything is sent.
+      assert {_, 2} = live(c, ["truth", "add", "--thread", "#{thread}", "--line", "x"])
+
+      assert {_, 2} =
+               live(c, [
+                 "truth",
+                 "add",
+                 "--thread",
+                 "#{thread}",
+                 "--line",
+                 "x",
+                 "--when",
+                 "u",
+                 "--tag",
+                 "x",
+                 "--link",
+                 "1"
+               ])
+
+      assert {_, 2} = live(c, ["truth", "nope"])
+      assert {_, 2} = live(c, ["send", "--thread", "#{thread}", "--text", "x", "--cite", "one"])
+      assert {_, 4} = live(c, ["truth", "get", "99999999"])
+
+      # A builder's dispute is a flag; the deployer dismisses it.
+      {out, 0} =
+        live(c, ["truth", "dispute", "#{successor}", "--reason", "Looks off."], [
+          {"WORKSHOP_TOKEN", btoken}
+        ])
+
+      assert out =~ ~r/^flagged \d+$/
+      {out, 0} = live(c, ["truth", "dismiss", "#{successor}"])
+      assert Jason.decode!(out) == %{"ok" => true}
+
+      # --asked: the person's message the agent answers.
+      said =
+        owner
+        |> signed_in()
+        |> post("/papi/workshop/threads/#{thread}/messages", %{"text" => "Save the port."})
+        |> json_response(200)
+
+      {out, 0} =
+        live(c, [
+          "truth",
+          "add",
+          "--thread",
+          "#{thread}",
+          "--line",
+          "The port is 4000.",
+          "--when",
+          "Use this when starting a server.",
+          "--tag",
+          "dev",
+          "--asked",
+          "#{said["message"]["id"]}"
+        ])
+
+      asked = out |> String.trim() |> String.to_integer()
+
+      assert Repo.query!("SELECT asked_by::text FROM workshop_truths WHERE id = $1", [asked]).rows ==
+               [[owner.id]]
+
+      # Off: 18, said plainly, brief included.
+      Application.put_env(:workshop, :truths, false)
+
+      try do
+        assert {out, 18} = live(c, ["brief"])
+        assert out =~ "truths are not turned on for this app yet"
+        assert {out, 18} = live(c, ["truth", "tag", "#{asked}", "--tag", "x"])
+        assert out =~ "Truths are not turned on for this app yet."
+      after
+        Application.put_env(:workshop, :truths, true)
+      end
+    end
+
     test "each agent keeps its own cursor, so one never makes another skip a line", c do
       owner = account("owner")
       member = account("member")
@@ -842,5 +1121,18 @@ defmodule Workshop.BinWorkshopTest do
     assert out =~ ~s({"id":5,"text":"hi"})
     refute out =~ "404"
     assert File.read!(Path.join(config, "workshop.cursor")) == "5\n"
+
+    # Before truths: brief says so, 4; every truth command is a 404, 4.
+    env =
+      clean_env([
+        {"WORKSHOP_URL", "http://127.0.0.1:#{port}"},
+        {"WORKSHOP_TOKEN", token()},
+        {"WORKSHOP_CONFIG_DIR", config}
+      ])
+
+    {out, 4} = System.cmd(@workshop, ["brief"], env: env, stderr_to_stdout: true)
+    assert out =~ "This server has no truths yet (library before 0.4.0)."
+    {_, 4} = System.cmd(@workshop, ["truth", "get", "1"], env: env, stderr_to_stdout: true)
+    {_, 4} = System.cmd(@workshop, ["truths"], env: env, stderr_to_stdout: true)
   end
 end

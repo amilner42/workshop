@@ -19,6 +19,11 @@ defmodule Workshop.Json do
                                                 may not use, or in a thread that
                                                 is another agent's (never a
                                                 stranger: they are told 404)
+      {:conflict, code, message, fields}        409, with more fields in the error
+                                                (a dispute already open: its thread_id)
+      {:withheld, status, message, truths}      410 or 422, code "withheld": the
+                                                truths named, `{id, state,
+                                                replaced_by}` each, never their words
   """
 
   @doc "An object whose keys keep this order."
@@ -33,18 +38,24 @@ defmodule Workshop.Json do
   def status({:not_found, _}), do: 404
   def status({:invalid, _, _}), do: 422
   def status({:conflict, _, _}), do: 409
+  def status({:conflict, _, _, _}), do: 409
+  def status({:withheld, status, _, _}), do: status
   def status({:limited, _, _, _}), do: 429
   def status({:forbidden, _, _}), do: 403
 
   def code({:not_found, _}), do: "not_found"
   def code({:invalid, code, _}), do: code
   def code({:conflict, code, _}), do: code
+  def code({:conflict, code, _, _}), do: code
+  def code({:withheld, _, _, _}), do: "withheld"
   def code({:limited, code, _, _}), do: code
   def code({:forbidden, code, _}), do: code
 
   def message({:not_found, m}), do: m
   def message({:invalid, _, m}), do: m
   def message({:conflict, _, m}), do: m
+  def message({:conflict, _, m, _}), do: m
+  def message({:withheld, _, m, _}), do: m
   def message({:limited, _, m, _}), do: m
   def message({:forbidden, _, m}), do: m
 
@@ -63,11 +74,24 @@ defmodule Workshop.Json do
     body =
       object([
         {"ok", false},
-        {"error", object([{"code", code(err)}, {"message", message(err)} | retry])}
+        {"error", object([{"code", code(err)}, {"message", message(err)} | retry ++ extra(err)])}
       ])
 
     {status(err), Jason.encode!(body)}
   end
+
+  defp extra({:conflict, _, _, fields}), do: fields
+
+  defp extra({:withheld, _, _, truths}) do
+    [
+      {"truths",
+       Enum.map(truths, fn t ->
+         object([{"id", t.id}, {"state", t.state}, {"replaced_by", t.replaced_by}])
+       end)}
+    ]
+  end
+
+  defp extra(_), do: []
 
   @doc "A JSON-encoded payload as plain maps (what a broadcast carries)."
   def plain(term), do: term |> Jason.encode!() |> Jason.decode!()

@@ -25,7 +25,9 @@ config :workshop,
   # Telegram is never called: a stand-in answers (test/support/test_telegram.ex).
   # Its secret and public origin are set only by the tests that use it.
   telegram_http: Workshop.TestTelegram,
-  telegram_tuning: [backoff_ms: 5, max_wait_ms: 50, timeout_ms: 1_000]
+  telegram_tuning: [backoff_ms: 5, max_wait_ms: 50, timeout_ms: 1_000],
+  # The knowledge base on (docs/host.md, "Truths (v10)"); a test turns it off.
+  truths: true
 
 config :phoenix, :json_library, Jason
 config :logger, level: :warning

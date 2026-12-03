@@ -277,6 +277,8 @@ defmodule Workshop.Handlers.People do
       page = @store.messages(thread.id, before, page_size() + 1)
       more? = length(page) > page_size()
       page = if more?, do: Enum.drop(page, 1), else: page
+      # What each line carries of truths (docs/workshop.md, "Truths").
+      page = Workshop.Handlers.Truths.people_lines(page)
 
       {:ok,
        ok([
@@ -289,7 +291,8 @@ defmodule Workshop.Handlers.People do
          {"more", more?},
          {"people", people_json()},
          {"reactions", Wire.reaction_kinds_json()},
-         {"pinned", @store.pinned?(user_id, thread.id)}
+         {"pinned", @store.pinned?(user_id, thread.id)},
+         {"correction", Workshop.Handlers.Truths.people_correction(thread.id)}
        ])}
     end
   end
@@ -385,8 +388,8 @@ defmodule Workshop.Handlers.People do
     end
   end
 
-  # Spend one of the account's minute of acts.
-  defp acting(user_id),
+  @doc "Spend one of the account's minute of acts (`:ok`, or the 429 to answer)."
+  def acting(user_id),
     do: allow([{"workshop_act:" <> user_id <> ":minute", acts_per_minute(), 60}])
 
   @doc "A day's or the store's budget spent: the sentence, an hour to wait."
@@ -558,8 +561,8 @@ defmodule Workshop.Handlers.People do
     with {:ok, thread} <- manage(reader, raw_id),
          {:ok, title} <- field(body, "title", &is_binary/1),
          title when is_binary(title) <-
-           Rules.check_title(title) || {:error, invalid("Give it a name.")} do
-      @store.rename_thread(thread.id, title)
+           Rules.check_title(title) || {:error, invalid("Give it a name.")},
+         :ok <- renamed(@store.rename_thread(thread.id, title)) do
       thread = %{thread | title: title}
       @store.announce({:thread, thread.id, "thread", Wire.thread_json(thread, 0, now_ms)})
 
@@ -570,6 +573,10 @@ defmodule Workshop.Handlers.People do
       {:ok, ok([{"thread", Wire.thread_json(thread, 0, now_ms)}])}
     end
   end
+
+  # A thread whose name is computed for good (a correction thread) keeps it.
+  defp renamed(:ok), do: :ok
+  defp renamed(:fixed), do: {:error, invalid("This thread keeps its name.")}
 
   @doc """
   `POST /threads/:id/pin` and `/unpin` (`pin?`): the reader's own pin on a
@@ -851,7 +858,11 @@ defmodule Workshop.Handlers.People do
       ids =
         for {subject, _} <- marks, {:ok, id} <- [Rules.parse_bounded(subject)], uniq: true, do: id
 
-      agents? = Enum.any?(marks, fn {subject, _} -> String.starts_with?(subject, "agent-") end)
+      agents? =
+        Enum.any?(marks, fn {subject, _} ->
+          String.starts_with?(subject, "agent-") or String.starts_with?(subject, "truth-")
+        end)
+
       if ids != [] or agents?, do: tell_read(user_id, ids)
       {:ok, ok([{"unread", Workshop.Bell.unread(reader)}])}
     end

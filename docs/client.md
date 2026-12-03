@@ -169,6 +169,15 @@ into `NotFound`. A 404 from the releases is not one: it is drawn as
 **Height.** The page fills the visual viewport under the host's chrome:
 set `--workshop-offset` to the height of what the host draws above it.
 
+### Truth and dispute lines
+
+A `truth` line (an agent saved, replaced or retired a truth) and a
+`dispute` line (someone says a truth is wrong, or kept it) are drawn as
+quiet lines by their words, as a move is (docs/workshop.md, "Truths"); the
+page reads nothing more of them yet (the knowledge page and its cards come
+in a later release). A message of any kind the page does not know is drawn
+by its words, as text.
+
 ### Asides, reactions, typing
 
 The page draws three things people do with each other (docs/workshop.md,

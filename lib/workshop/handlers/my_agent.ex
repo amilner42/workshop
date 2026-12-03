@@ -469,4 +469,6 @@ defmodule Workshop.Handlers.MyAgent do
   defp moved({:ok, message}), do: {:ok, message}
   defp moved({:error, {:budget, sentence}}), do: {:error, People.over_budget(sentence)}
   defp moved({:error, :gone}), do: {:error, invalid("That agent is no longer there.")}
+  # A thread that stays with the main agent for good: never moved.
+  defp moved({:error, :fixed}), do: {:error, invalid("That thread stays with the main agent.")}
 end

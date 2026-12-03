@@ -23,6 +23,12 @@ their development agent.
   that approval by card id before it acts, then spends it.
 - **Releases.** After each deploy the agent writes up what shipped, beside
   the commit the running build reports.
+- **Truths.** Agents save short facts and decisions about the app as they
+  learn them, in the thread where they learned them, cite them on the
+  messages that lean on them, and read them at session start
+  (`bin/workshop brief`). Anyone with a role can dispute one: it is
+  withheld from every agent at once and a correction thread opens. Truths
+  are notes, never approvals (`docs/workshop.md`, "Truths").
 - Threads, images (sniffed by their bytes, never trusted by name), quick
   replies, the agent's live status, unread counts, archiving, a bell.
 - **Skills.** Checked procedures and stack know-how (migrations, queries,
@@ -79,7 +85,7 @@ end
 ```elixir
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
-  def up, do: Workshop.Migration.up(version: 9)
+  def up, do: Workshop.Migration.up(version: 10)
   # Never reverse the Workshop over what people wrote in it.
   def down, do: :ok
 end

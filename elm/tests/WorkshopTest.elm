@@ -525,6 +525,54 @@ suite =
                                         "handover"
                             )
                         |> Expect.equal [ "day", "group2" ]
+            , test "a truth line and a dispute line are quiet lines, their words as text" <|
+                \_ ->
+                    let
+                        truthLine =
+                            message 1 (Agent W.deployer) "Saved: The gate is <b>bin/check</b>."
+
+                        disputeLine =
+                            message 2 sam "Sam says a truth used here is wrong (#5)."
+
+                        ( model, _ ) =
+                            Page.init config (Route.Thread 7)
+
+                        shown =
+                            step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ { truthLine | kind = "truth" }, { disputeLine | kind = "dispute" } ], more = False, people = [], reactionKinds = [] })) model
+                                |> Page.view
+                                |> Query.fromHtml
+                    in
+                    Expect.all
+                        [ \_ ->
+                            Page.rows Time.utc 100000 "sam" [ { truthLine | kind = "truth" }, { disputeLine | kind = "dispute" } ]
+                                |> List.filterMap
+                                    (\r ->
+                                        case r of
+                                            Quiet m ->
+                                                Just m.id
+
+                                            _ ->
+                                                Nothing
+                                    )
+                                |> Expect.equal [ 1, 2 ]
+                        , \_ -> shown |> Query.findAll [ class "ws-quiet" ] |> Query.count (Expect.equal 2)
+                        , \_ -> shown |> Query.has [ text "Saved: The gate is <b>bin/check</b>." ]
+                        , \_ -> shown |> Query.hasNot [ tag "b" ]
+                        ]
+                        ()
+            , test "a kind the page does not know draws its words as text" <|
+                \_ ->
+                    let
+                        odd =
+                            message 1 (Agent W.deployer) "A line of a kind from later."
+
+                        ( model, _ ) =
+                            Page.init config (Route.Thread 7)
+                    in
+                    step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ { odd | kind = "from-later" } ], more = False, people = [], reactionKinds = [] })) model
+                        |> Page.view
+                        |> Query.fromHtml
+                        |> Query.has [ text "A line of a kind from later." ]
             ]
         , describe "chips"
             [ test "the agent's newest replies take the row" <|

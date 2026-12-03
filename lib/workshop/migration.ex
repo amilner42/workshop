@@ -6,7 +6,7 @@ defmodule Workshop.Migration do
       defmodule MyApp.Repo.Migrations.AddWorkshop do
         use Ecto.Migration
 
-        def up, do: Workshop.Migration.up(version: 9)
+        def up, do: Workshop.Migration.up(version: 10)
 
         # Never reverse the Workshop over data people wrote.
         def down, do: :ok
@@ -18,7 +18,7 @@ defmodule Workshop.Migration do
 
       def up do
         Workshop.Migration.adopt()
-        Workshop.Migration.up(version: 9)
+        Workshop.Migration.up(version: 10)
       end
 
       def down, do: :ok
@@ -49,6 +49,9 @@ defmodule Workshop.Migration do
     * **v8**: personal pins (`Workshop.Migrations.V8`): `workshop_pins`.
     * **v9**: an owner's Telegram (`Workshop.Migrations.V9`):
       `workshop_telegram`.
+    * **v10**: the knowledge base (`Workshop.Migrations.V10`): truths, their
+      tags, pointers, citations, disputes and bell events, and the
+      `truth` and `dispute` lines.
 
   The version reached is recorded as the comment on `workshop_threads`, so
   `up/1` runs only the versions not yet there and `down/1` only those that
@@ -74,7 +77,9 @@ defmodule Workshop.Migration do
 
   alias Workshop.Migration.Shape
 
-  @current 9
+  # The newest version: the one place this release names it (the
+  # registry `module/1` below lists every version's module).
+  @current 10
 
   defmodule DataError do
     @moduledoc "`down/1` refused: it would delete data. Nothing was changed."
@@ -434,6 +439,21 @@ defmodule Workshop.Migration do
   defp losses(8), do: [{:table, "workshop_pins"}]
   defp losses(9), do: [{:table, "workshop_telegram"}]
 
+  defp losses(10) do
+    [
+      {:table, "workshop_truth_cites"},
+      {:table, "workshop_truth_event_reads"},
+      {:table, "workshop_truth_events"},
+      {:table, "workshop_truth_disputes"},
+      {:table, "workshop_truth_links"},
+      {:table, "workshop_truth_tags"},
+      {:table, "workshop_truths"},
+      {:rows, "workshop_threads", "truth_id", "truth_id IS NOT NULL"},
+      {:rows, "workshop_messages", "truth_id",
+       "truth_id IS NOT NULL OR kind IN ('truth', 'dispute')"}
+    ]
+  end
+
   defp refuse_if_data!(from, to) do
     losses = from..to//-1 |> Enum.flat_map(&losses/1) |> Enum.uniq()
     lock_for_count(losses)
@@ -585,4 +605,5 @@ defmodule Workshop.Migration do
   defp module(7), do: Workshop.Migrations.V7
   defp module(8), do: Workshop.Migrations.V8
   defp module(9), do: Workshop.Migrations.V9
+  defp module(10), do: Workshop.Migrations.V10
 end

@@ -11,6 +11,9 @@ defmodule Workshop.MigrationTest do
   """
   use ExUnit.Case, async: false
 
+  # The newest migration version: the one place this file names it.
+  @newest 10
+
   alias Workshop.MigrationRepo, as: Repo
 
   # Each run's own databases: the partition names them, as it names the
@@ -101,7 +104,7 @@ defmodule Workshop.MigrationTest do
 
     # Running it again is nothing.
     Repo.put_dynamic_repo(pid)
-    assert Workshop.Migration.current_version() == 9
+    assert Workshop.Migration.current_version() == @newest
 
     run(pid, [{1, Workshop.UsersMigration}, {2, Workshop.LibraryMigration}], :down, to: 2)
 
@@ -543,5 +546,176 @@ defmodule Workshop.MigrationTest do
     assert version(db) == [["8"]]
     assert shape(db) == v8
     assert q(db, "SELECT to_regclass('public.workshop_telegram') IS NULL") == [[true]]
+  end
+
+  test "v10 adds the knowledge base over v9 without rewriting a row, and its down takes exactly it away" do
+    db = fresh("workshop_test_migration_v10")
+    run(db, [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigrationV9}], :up)
+    v9 = shape(db)
+
+    q(
+      db,
+      "INSERT INTO workshop_threads (title, last_message_at, inserted_at) VALUES ('t', now(), now())"
+    )
+
+    q(db, "INSERT INTO users (id, name) VALUES ('00000000-0000-0000-0000-00000000000d', 'di')")
+
+    # A v9 line: unchanged by v10.
+    q(
+      db,
+      "INSERT INTO workshop_messages (thread_id, author_kind, user_id, kind, body, inserted_at) " <>
+        "SELECT id, 'user', '00000000-0000-0000-0000-00000000000d', 'text', 'old', now() FROM workshop_threads"
+    )
+
+    run(db, [{2, Workshop.LibraryMigrationV10}], :up)
+    assert version(db) == [["#{@newest}"]]
+    assert q(db, "SELECT truth_id FROM workshop_messages") == [[nil]]
+    assert q(db, "SELECT truth_id FROM workshop_threads") == [[nil]]
+
+    # Old code's writes still land: a message and a thread with v9's columns.
+    q(
+      db,
+      "INSERT INTO workshop_messages (thread_id, author_kind, kind, body, inserted_at) " <>
+        "SELECT id, 'agent', 'text', 'v9 code', now() FROM workshop_threads"
+    )
+
+    truth = fn extra ->
+      q(
+        db,
+        "INSERT INTO workshop_truths (line, use_when, state, valid_from, author_kind, inserted_at#{elem(extra, 0)}) " <>
+          "VALUES ('The gate runs every suite.', 'Use this before saying a change passes.', " <>
+          "#{elem(extra, 1)}, now(), 'deployer', now()#{elem(extra, 2)}) RETURNING id"
+      )
+    end
+
+    [[t1]] = truth.({"", "'active'", ""})
+
+    # The searchable column is made by Postgres from the words.
+    assert [[true]] =
+             q(
+               db,
+               "SELECT search @@ websearch_to_tsquery('english', 'suites') FROM workshop_truths WHERE id = #{t1}"
+             )
+
+    # States are four; an ended truth has its end, a live one none; a
+    # retired one its reason and nothing else does.
+    assert_raise Postgrex.Error, fn -> truth.({"", "'wrong'", ""}) end
+    assert_raise Postgrex.Error, fn -> truth.({", valid_until", "'active'", ", now()"}) end
+    assert_raise Postgrex.Error, fn -> truth.({"", "'retired'", ""}) end
+
+    assert_raise Postgrex.Error, fn ->
+      truth.({", valid_until", "'retired'", ", now()"})
+    end
+
+    [[_]] = truth.({", valid_until, retired_reason", "'retired'", ", now(), 'gone'"})
+
+    # One line of at most 200 characters.
+    assert_raise Postgrex.Error, fn ->
+      q(
+        db,
+        "INSERT INTO workshop_truths (line, use_when, state, valid_from, author_kind, inserted_at) " <>
+          "VALUES (E'two\\nlines', 'u', 'active', now(), 'deployer', now())"
+      )
+    end
+
+    # A truth is replaced once.
+    replace = fn ->
+      q(
+        db,
+        "INSERT INTO workshop_truths (line, use_when, state, valid_from, author_kind, inserted_at, replaces_id) " <>
+          "VALUES ('n', 'u', 'active', now(), 'deployer', now(), #{t1})"
+      )
+    end
+
+    replace.()
+    assert_raise Postgrex.Error, replace
+
+    # Tags are lowercase labels; a link never points at itself; one open
+    # dispute a truth.
+    assert_raise Postgrex.Error, fn ->
+      q(db, "INSERT INTO workshop_truth_tags (truth_id, tag) VALUES (#{t1}, 'UI')")
+    end
+
+    q(db, "INSERT INTO workshop_truth_tags (truth_id, tag) VALUES (#{t1}, 'area:ui-2')")
+
+    assert_raise Postgrex.Error, fn ->
+      q(
+        db,
+        "INSERT INTO workshop_truth_links (from_id, to_id, note, inserted_at) VALUES (#{t1}, #{t1}, 'x', now())"
+      )
+    end
+
+    dispute = fn ->
+      q(
+        db,
+        "INSERT INTO workshop_truth_disputes (truth_id, opened_kind, state, inserted_at) VALUES (#{t1}, 'user', 'open', now())"
+      )
+    end
+
+    dispute.()
+    assert_raise Postgrex.Error, dispute
+
+    # A builder's row is always a flag, and only a builder's is.
+    row = fn kind, state ->
+      q(
+        db,
+        "INSERT INTO workshop_truth_disputes (truth_id, opened_kind, state, inserted_at) " <>
+          "VALUES (#{t1}, '#{kind}', '#{state}', now())"
+      )
+    end
+
+    row.("builder", "dismissed")
+    assert_raise Postgrex.Error, fn -> row.("user", "dismissed") end
+    assert_raise Postgrex.Error, fn -> row.("user", "flagged") end
+
+    # An event says who did it: a person, the deployer or a builder.
+    assert_raise Postgrex.Error, fn ->
+      q(
+        db,
+        "INSERT INTO workshop_truth_events (kind, truth_id, actor_kind, inserted_at) " <>
+          "VALUES ('disputed', #{t1}, 'stranger', now())"
+      )
+    end
+
+    q(
+      db,
+      "INSERT INTO workshop_truth_events (kind, truth_id, actor_kind, inserted_at) " <>
+        "VALUES ('disputed', #{t1}, 'deployer', now())"
+    )
+
+    # A truth line is an agent's and names its truth; a dispute line either
+    # author's; truth_id on any other line is refused.
+    line = fn author, user, kind, truth_id ->
+      q(
+        db,
+        "INSERT INTO workshop_messages (thread_id, author_kind, user_id, kind, body, truth_id, inserted_at) " <>
+          "SELECT id, '#{author}', #{user}, '#{kind}', 'x', #{truth_id}, now() FROM workshop_threads"
+      )
+    end
+
+    person = "'00000000-0000-0000-0000-00000000000d'"
+    line.("agent", "NULL", "truth", t1)
+    line.("agent", "NULL", "dispute", t1)
+    line.("user", person, "dispute", t1)
+    assert_raise Postgrex.Error, fn -> line.("user", person, "truth", t1) end
+    assert_raise Postgrex.Error, fn -> line.("agent", "NULL", "truth", "NULL") end
+    assert_raise Postgrex.Error, fn -> line.("agent", "NULL", "text", t1) end
+
+    # Running it again is nothing. Down over truths is refused; with
+    # drop_data: true, down to v9 is v9 exactly, and the v9 lines stay.
+    run(db, [{2, Workshop.LibraryMigrationV10}], :up)
+
+    error =
+      assert_raise Workshop.Migration.DataError, fn ->
+        run(db, [{2, Workshop.LibraryMigrationV10}], :down, to: 2)
+      end
+
+    assert error.message =~ "workshop_truths: 3 rows"
+    assert version(db) == [["#{@newest}"]]
+    run(db, [{2, Workshop.LibraryMigrationV10DropData}], :down, to: 2)
+    assert version(db) == [["9"]]
+    assert shape(db) == v9
+    assert q(db, "SELECT count(*) FROM workshop_messages") == [[2]]
+    assert q(db, "SELECT to_regclass('public.workshop_truths') IS NULL") == [[true]]
   end
 end

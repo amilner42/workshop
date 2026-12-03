@@ -4,6 +4,76 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.4.0
+
+Truths: a knowledge base of short facts and decisions about the host app,
+written by agents in threads, cited in threads and corrected in threads,
+designed against a hostile member or a stolen builder token trying to
+steer or starve the deploying agent. **Migration version 10.**
+
+What a host must do: one migration calling
+`Workshop.Migration.up(version: 10)` (`def down, do: :ok`; docs/host.md,
+"Truths (v10)"); then, in a later deploy once that one is on every
+machine, `config :workshop, truths: true` (default false: every truth
+write is refused and every read empty until then). No new route, page,
+overlay or CSS.
+
+- **v10**: `workshop_truths` (one line, a "use when" line, an optional
+  body; never edited in place: a correction replaces it; who wrote it, who
+  asked, who confirmed it and in which role, who reviewed it as an owner,
+  who ended it; a full-text `search` column), its tags, pointers (with
+  their author), citations, disputes and flags, and bell events;
+  `workshop_messages.truth_id` and `workshop_threads.truth_id`; `truth`
+  among an agent's message kinds and `dispute` among both. Expand-only;
+  `down(version: 10)` refuses over data unless `drop_data: true`.
+- **The agent's doors**: `GET brief`, `GET truths/search`, `GET truths`,
+  `GET truths/:id`, `POST truths` (`replaces`, `links`, `asked`),
+  `POST truths/:id/links|unlink|tags|retire|dispute`, the deployer's
+  `POST truths/:id/dismiss`; `cites` on `POST messages`; `cites` on a card
+  refused; `whoami` names `truths: "on"|"off"`.
+- **A builder never withholds**: its dispute is a flag (five a day) that a
+  person or the deployer turns into a dispute or dismisses. It writes
+  truths only in its own threads (twenty a day, two hundred live) and
+  changes only truths it wrote, never a pinned one.
+- **People's doors**: `GET truths`, `GET truths/pinned`, `GET truths/:id`,
+  `POST truths/:id/confirm|dispute|dismiss|keep|pin|unpin|retire`. An
+  owner's confirmation is a review; a member's is recorded as a member's.
+- **Withheld at read time.** A disputed, replaced or retired truth reaches
+  no agent read path; one SQL fragment and one rule serve every path, and
+  a test walks every agent route for any three-word run of its words.
+- **Attribution and size.** Every truth an agent receives says who wrote
+  it and who last confirmed it; `brief`'s index is capped at 300 (each
+  truth once, most cited first, per-tag counts, `more`), and builders'
+  unreviewed truths are listed apart.
+- **Correction threads** belong to nobody, are titled `wrong-<id>` and are
+  never moved.
+- **The content check** refuses known token and key shapes anywhere,
+  card refs, PEM headers, URLs with passwords, a secret-looking value after
+  a secret's key (`token=<40 hex>`, never "Reset password: tap the link"),
+  and personal email addresses (not `icon@2x.png`, not role addresses),
+  after folding full-width and invisible characters.
+- **Builders' words stay theirs**: agents never receive a flag's reason
+  (only how many and whose), another builder's pointer note, or who asked;
+  flags are 300 characters and 5 open at a time; a builder never changes a
+  truth an owner reviewed. `brief`'s index is ordered by owner review, then
+  the distinct threads the deployer cited it in, never raw citations.
+- **Disputes close their loops**: a disputer's own keep is a withdrawal
+  (no confirmation; it counts in their ten a day); a member whose dispute
+  an owner kept waits seven days to dispute that truth again; dispute
+  lines go only to the deployer's and the author agent's threads, once a
+  truth a day; correction threads keep their computed name.
+- **Attribution survives**: a truth, pointer, flag and bell event store
+  their author's kind and a builder's person.
+- **The bell**: "<name> says a truth is wrong", "<name>'s agent flagged a
+  truth", "A truth was corrected", "A pinned truth was replaced", through
+  `Workshop.Bell.rang/1`, so Telegram forwards them; what leaves names the
+  truth by its id and the thread, never its words.
+- **`bin/workshop`**: `brief`, `truth add|search|get|link|unlink|tag|retire|dispute|dismiss`,
+  `truths`, `send --cite`, `truth add --asked`; exits 16 (withheld), 17
+  (content check) and 18 (truths not on).
+- **The page** draws `truth` and `dispute` lines as quiet lines; the
+  knowledge page is a later release.
+
 ## 0.3.3
 
 Six process skills. No migration (the migration version stays 9).

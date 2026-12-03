@@ -53,7 +53,8 @@ defmodule Workshop.Web.AgentController do
         opt_string(params["title"]),
         opt_string(params["body"]),
         opt_string(params["ref"]),
-        bytes
+        bytes,
+        Map.get(conn.body_params, "cites")
       )
     end)
   end
