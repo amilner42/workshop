@@ -668,6 +668,21 @@ defmodule Workshop.MigrationTest do
     assert_raise Postgrex.Error, fn -> row.("user", "dismissed") end
     assert_raise Postgrex.Error, fn -> row.("user", "flagged") end
 
+    # An event says who did it: a person, the deployer or a builder.
+    assert_raise Postgrex.Error, fn ->
+      q(
+        db,
+        "INSERT INTO workshop_truth_events (kind, truth_id, actor_kind, inserted_at) " <>
+          "VALUES ('disputed', #{t1}, 'stranger', now())"
+      )
+    end
+
+    q(
+      db,
+      "INSERT INTO workshop_truth_events (kind, truth_id, actor_kind, inserted_at) " <>
+        "VALUES ('disputed', #{t1}, 'deployer', now())"
+    )
+
     # A truth line is an agent's and names its truth; a dispute line either
     # author's; truth_id on any other line is refused.
     line = fn author, user, kind, truth_id ->

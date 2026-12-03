@@ -258,6 +258,10 @@ defmodule Workshop.Migrations.V10 do
       check: "kind IN ('disputed', 'flagged', 'resolved', 'pin_dropped')"
     )
 
+    constraint!(:workshop_truth_events, :workshop_truth_events_actor_kind,
+      check: "actor_kind IS NULL OR actor_kind IN ('user', 'deployer', 'builder')"
+    )
+
     create_if_not_exists table(:workshop_truth_event_reads, primary_key: false) do
       add :user_id, references(:users, type: :uuid, on_delete: :delete_all), primary_key: true
       add :last_event_id, :bigint, null: false

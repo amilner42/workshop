@@ -150,7 +150,7 @@ defmodule Workshop.Web.TruthsTest do
             {%{"body" => String.duplicate("x", 1201)}, "validation_failed"},
             {%{"tags" => []}, "validation_failed"},
             {%{"tags" => ["Not A Tag"]}, "validation_failed"},
-            {%{"line" => "Mail ops@example.com"}, "truth_content"},
+            {%{"line" => "Mail ann.smith@example.com"}, "truth_content"},
             {%{"body" => "password: Xk29vLq7Pz4mNw8rTc"}, "truth_content"},
             {%{"use_when" => "Shipping deploy-" <> String.duplicate("a", 40)}, "truth_content"},
             {%{"links" => [%{"to" => 1, "note" => "token=Xk29vLq7Pz4mNw8rTc"}]}, "truth_content"},
@@ -273,7 +273,7 @@ defmodule Workshop.Web.TruthsTest do
       assert {422, "truth_content"} =
                agent_post(
                  "/truths/#{c.w}/dispute",
-                 %{"reason" => "ask ops@example.com"},
+                 %{"reason" => "ask ann.smith@example.com"},
                  c.b.token
                )
                |> refused()
@@ -1103,6 +1103,55 @@ defmodule Workshop.Web.TruthsTest do
       after
         Application.put_env(:workshop, :truths, true)
       end
+    end
+  end
+
+  describe "the third review" do
+    test "unreviewed gives each author at most ten of its fifty places, newest first" do
+      crowd = mint(account("member"), "Cr")
+      quiet = mint(account("member"), "Qu")
+
+      seed_rows(
+        30,
+        ", agent_id, author_person",
+        ", #{crowd.id}, (SELECT user_id FROM workshop_agents WHERE id = #{crowd.id})"
+      )
+
+      seed_rows(
+        3,
+        ", agent_id, author_person",
+        ", #{quiet.id}, (SELECT user_id FROM workshop_agents WHERE id = #{quiet.id})"
+      )
+
+      unreviewed = agent_get("/brief") |> ok!() |> Map.fetch!("unreviewed")
+      by = Enum.frequencies_by(unreviewed["truths"], & &1["author"]["agent_id"])
+      assert by == %{crowd.id => 10, quiet.id => 3}
+      ids = Enum.map(unreviewed["truths"], & &1["id"])
+      assert ids == Enum.sort(ids, :desc)
+      assert unreviewed["more"] == true
+    end
+
+    test "crossing pointers take their locks in one ascending statement" do
+      t = thread()
+      a = save(t, %{"line" => "Alpha."})["id"]
+      b = save(t, %{"line" => "Beta."})["id"]
+      ref = :telemetry_test.attach_event_handlers(self(), [[:workshop, :test_repo, :query]])
+
+      try do
+        agent_post("/truths/#{b}/links", %{"to" => a, "note" => "see alpha"}) |> ok!()
+      after
+        :telemetry.detach(ref)
+      end
+
+      sqls = collect([])
+      first = Enum.find(sqls, &(&1 =~ ~r/FROM workshop_truths t WHERE t.id = ANY.*FOR UPDATE/s))
+      assert first =~ "ORDER BY t.id"
+      lock_index = Enum.find_index(sqls, &(&1 == first))
+
+      later =
+        Enum.find_index(sqls, &(&1 =~ ~r/FROM workshop_truths t WHERE t.id = \$1 FOR UPDATE/))
+
+      assert lock_index < later
     end
   end
 end

@@ -857,7 +857,7 @@ defmodule Workshop.BinWorkshopTest do
                  "--thread",
                  "#{thread}",
                  "--line",
-                 "Mail ops@example.com",
+                 "Mail ann.smith@example.com",
                  "--when",
                  "u",
                  "--tag",

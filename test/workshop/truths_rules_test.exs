@@ -12,7 +12,7 @@ defmodule Workshop.TruthsRulesTest do
   @refused {:error,
             {:invalid, "truth_content", "Truths hold no secrets, emails, tokens or card refs."}}
 
-  @hex40 "a3f9a3f9a3f9a3f9a3f9a3f9a3f9a3f9a3f9a3f9"
+  @hex40 "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b"
   @b64 "Zm9vYmFyQmF6UXV4MTIzNDU2Nzg5MGFiY2RlZmdoaWo="
 
   @must_refuse [
@@ -38,6 +38,15 @@ defmodule Workshop.TruthsRulesTest do
     "ａｎｎ＠ｅｘａｍｐｌｅ．ｃｏｍ",
     "ann@exa\u200Dmple.com",
     "ann@exa\u034Fmple.com",
+    # Standalone token shapes of well-known services.
+    "Stripe sk_live_" <> String.duplicate("4eC39HqLyjWDarjtT1zdp7dc", 1),
+    "test key sk_test_" <> "BQokikJOvBiI2HlWgH4olfQ2",
+    "rk_live_" <> "51H8yXkLmNoPqRsTuVwXyZ01",
+    "Slack xoxb-" <> "123456789012-1234567890123-AbCdEfGhIjKl",
+    "xoxp-" <> "123456789012-abcdefABCDEF",
+    "Google AIza" <> "SyD-9tSrke72PouQMnMX-a7eZSW0jkFMBWY",
+    "npm_" <> "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8",
+    "glpat-" <> "xYz12AbCdEfGhIjKlMnOp",
     "to\uFE0Fken=" <> @hex40
   ]
 
@@ -66,7 +75,18 @@ defmodule Workshop.TruthsRulesTest do
     "Bearer tokens go in the header, never a URL.",
     "Mail goes from noreply@example.com; questions to support@example.com.",
     "Use API_KEY=abc123 in the local fake only.",
-    "postgres://app:${DB_PASSWORD}@db/main"
+    "postgres://app:${DB_PASSWORD}@db/main",
+    # Where something lives is not a secret.
+    "The agent's token: WORKSHOP_AGENT_TOKEN in the env",
+    "The API key: STRIPE_SECRET_KEY in the host's secrets",
+    "Auth: MyAppWeb.Plugs.RequireOwner on every route",
+    "auth: lib/my_app_web/plugs/auth.ex holds the check",
+    "Session token: stored-in-a-signed-cookie",
+    "token = Phoenix.Token.sign(conn, ...)",
+    "password_hash: Bcrypt.hash_pwd_salt/1",
+    "auth_url: https://accounts.example.com/o/oauth2/auth",
+    "ssh deploy@app.example.com",
+    "ssh -T git@github.com"
   ]
 
   describe "the content check" do
@@ -168,8 +188,11 @@ defmodule Workshop.TruthsRulesTest do
       deployer = %{kind: "deployer"}
       bo = %{kind: "builder", id: 3}
       refute Truths.agent_may_change?(bo, %{agent_id: 3, pinned: false, reviewed: true})
+      # Fails closed: a map that does not say both is refused.
+      refute Truths.agent_may_change?(bo, %{agent_id: 3, pinned: false})
+      refute Truths.agent_may_change?(bo, %{agent_id: 3, reviewed: false})
+      assert Truths.agent_may_change?(bo, %{agent_id: 3, pinned: false, reviewed: false})
       assert Truths.agent_may_change?(deployer, %{agent_id: 3, pinned: true})
-      assert Truths.agent_may_change?(bo, %{agent_id: 3, pinned: false})
       refute Truths.agent_may_change?(bo, %{agent_id: 3, pinned: true})
       refute Truths.agent_may_change?(bo, %{agent_id: nil, pinned: false})
       refute Truths.agent_may_change?(bo, %{agent_id: 4, pinned: false})

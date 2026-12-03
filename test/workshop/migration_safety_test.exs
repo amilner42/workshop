@@ -388,6 +388,9 @@ defmodule Workshop.MigrationSafetyTest do
     DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_truth_events_kind' AND conrelid = to_regclass('workshop_truth_events')) THEN ALTER TABLE workshop_truth_events ADD CONSTRAINT workshop_truth_events_kind CHECK (kind IN ('disputed', 'flagged', 'resolved', 'pin_dropped')); END IF; END $$
     """,
     ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_truth_events_actor_kind' AND conrelid = to_regclass('workshop_truth_events')) THEN ALTER TABLE workshop_truth_events ADD CONSTRAINT workshop_truth_events_actor_kind CHECK (actor_kind IS NULL OR actor_kind IN ('user', 'deployer', 'builder')); END IF; END $$
+    """,
+    ~S"""
     DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_truth_cites_by_kind' AND conrelid = to_regclass('workshop_truth_cites')) THEN ALTER TABLE workshop_truth_cites ADD CONSTRAINT workshop_truth_cites_by_kind CHECK (by_kind IN ('deployer', 'builder')); END IF; END $$
     """,
     ~S"""

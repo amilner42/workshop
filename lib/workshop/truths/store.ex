@@ -259,8 +259,12 @@ defmodule Workshop.Truths.Store do
     unreviewed =
       truths(
         "SELECT #{@cols} FROM workshop_truths t WHERE #{live_sql()} AND t.pinned_at IS NULL " <>
-          "AND #{@unreviewed} ORDER BY t.id DESC LIMIT $1",
-        [unreviewed_cap + 1]
+          "AND #{@unreviewed} AND t.id IN (SELECT r.id FROM (SELECT x.id, row_number() OVER " <>
+          "(PARTITION BY coalesce(x.agent_id::text, x.author_person::text, '') ORDER BY x.id DESC) AS n " <>
+          "FROM workshop_truths x WHERE x.state = 'active' AND x.pinned_at IS NULL " <>
+          "AND x.author_kind = 'builder' AND x.reviewed_at IS NULL) r WHERE r.n <= $2) " <>
+          "ORDER BY t.id DESC LIMIT $1",
+        [unreviewed_cap + 1, Truths.brief_unreviewed_each()]
       )
 
     tags =
@@ -287,7 +291,8 @@ defmodule Workshop.Truths.Store do
       index_more: length(index) > index_cap,
       tags: tags,
       unreviewed: Enum.take(unreviewed, unreviewed_cap),
-      unreviewed_more: length(unreviewed) > unreviewed_cap,
+      # More than shown: past the cap, or past an author's ten.
+      unreviewed_more: unreviewed_n > min(length(unreviewed), unreviewed_cap),
       counts: %{
         live: live,
         pinned: length(pinned),
@@ -788,6 +793,8 @@ defmodule Workshop.Truths.Store do
   """
   def link(from, to, note, agent_id, ok?) do
     in_tx(fn ->
+      # Both ends in one statement, ascending: crossing links never deadlock.
+      lock_all!([from, to])
       locked = lock(from) || repo().rollback(Workshop.Rules.not_found())
       ok!(ok?, locked)
       if locked.state != "active", do: repo().rollback(Truths.changed_error())

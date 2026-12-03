@@ -61,6 +61,7 @@ defmodule Workshop.Truths do
   def people_page, do: 50
   def brief_index, do: 300
   def brief_unreviewed, do: 50
+  def brief_unreviewed_each, do: 10
   def history_depth, do: 50
 
   @doc "The states."
@@ -141,7 +142,13 @@ defmodule Workshop.Truths do
     ~r/\bgh[pousr]_[A-Za-z0-9]{20,}/,
     ~r/\bgithub_pat_[A-Za-z0-9_]{20,}/,
     # An sk- key.
-    ~r/\bsk-[A-Za-z0-9_\-]{20,}/
+    ~r/\bsk-[A-Za-z0-9_\-]{20,}/,
+    # Payment, chat, cloud and registry keys.
+    ~r/\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/,
+    ~r/\bxox[bpa]-[A-Za-z0-9\-]{10,}/,
+    ~r/\bAIza[0-9A-Za-z_\-]{30,}/,
+    ~r/\bnpm_[A-Za-z0-9]{30,}/,
+    ~r/\bglpat-[A-Za-z0-9_\-]{20,}/
   ]
 
   # `key=value` or `key: value` where the key names a secret: the value is
@@ -163,6 +170,9 @@ defmodule Workshop.Truths do
   # Role addresses name nobody: allowed.
   @role_local ~w(noreply no-reply donotreply do-not-reply support hello info contact team security
                  privacy abuse postmaster webmaster)
+
+  # An ssh login at a host names a machine's account, not a person.
+  @ssh_local ~w(git deploy ops root ubuntu admin app debian centos ec2-user www-data)
 
   @doc "The words as the content check reads them: NFKC, without invisible characters."
   def fold(text) do
@@ -209,9 +219,11 @@ defmodule Workshop.Truths do
 
   @doc """
   Whether a value after a secret's key looks like a secret: no whitespace,
-  16 characters or more (after trailing punctuation), mixed character
-  classes or high entropy, and not a placeholder, a path, a file name or a
-  plain word.
+  16 characters or more (after trailing punctuation), two character
+  classes and high entropy (both), and not where something lives: a
+  placeholder, an environment variable's name, a module or function
+  reference, a path or URL, call syntax, a file name, a plain word or a
+  phrase of words joined by `-` or `_`.
   """
   def secret_value?(raw) do
     v = String.trim_trailing(raw, ".") |> String.trim_trailing(",") |> String.trim_trailing(";")
@@ -223,20 +235,29 @@ defmodule Workshop.Truths do
       String.length(v) < 16 ->
         false
 
-      String.starts_with?(v, ["/", "./", "../", "~/"]) ->
+      # A path or a URL (a URL's password is judged on its own), or a call.
+      String.contains?(v, ["/", "("]) or String.starts_with?(v, "~") ->
         false
 
+      # A file's name.
       Regex.match?(~r/\A[\w\-]+\.[A-Za-z]{1,5}\z/u, v) and not Regex.match?(~r/\d{4,}/, v) ->
         false
 
-      Regex.match?(~r/\A[A-Za-z]+\z/u, v) ->
+      # A plain word, or words joined by hyphens or underscores.
+      Regex.match?(~r/\A[A-Za-z]+(?:[\-_][A-Za-z]+)*\z/u, v) ->
         false
 
-      classes(v) >= 2 or entropy(v) >= 3.5 ->
-        true
+      # An environment variable's name: where the secret lives.
+      Regex.match?(~r/\A[A-Z][A-Z0-9_]+\z/, v) ->
+        false
 
+      # A module or function reference, with an optional arity.
+      Regex.match?(~r/\A[A-Z][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_?!]*)+(?:\/\d+)?\z/, v) ->
+        false
+
+      # A secret: two character classes and high entropy, both.
       true ->
-        false
+        classes(v) >= 2 and entropy(v) >= 3.5
     end
   end
 
@@ -267,7 +288,10 @@ defmodule Workshop.Truths do
   end
 
   defp personal_email?([_, local, _domain, tld]) do
-    String.downcase(tld) not in @file_ext and String.downcase(local) not in @role_local
+    local = String.downcase(local)
+
+    String.downcase(tld) not in @file_ext and local not in @role_local and
+      local not in @ssh_local
   end
 
   # ---------- Words ----------
@@ -457,9 +481,13 @@ defmodule Workshop.Truths do
   # has reviewed)
   def agent_may_change?(%{kind: "deployer"}, _truth), do: true
 
-  def agent_may_change?(%{kind: "builder", id: id}, %{agent_id: id, pinned: false} = t)
+  def agent_may_change?(%{kind: "builder", id: id}, %{
+        agent_id: id,
+        pinned: false,
+        reviewed: false
+      })
       when is_integer(id),
-      do: not Map.get(t, :reviewed, false)
+      do: true
 
   def agent_may_change?(_agent, _truth), do: false
 

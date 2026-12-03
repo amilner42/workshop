@@ -1061,7 +1061,7 @@ deleted by a door.
 
 **Lock order.** Every write that touches both takes the truths' rows
 first, all of them in one statement in ascending id order (`FOR UPDATE`,
-or `FOR SHARE` for a citation), then the threads' rows (a line's
+or `FOR SHARE` for a citation; a save's and a pointer's ends alike), then the threads' rows (a line's
 `last_message_at`), so a citation, a dispute and two crossing saves never
 deadlock.
 
@@ -1189,7 +1189,7 @@ agent itself did; another builder's note is `null`.
  "index": {"truths": [one-liner, ...],         // live, reviewed or not a builder's, unpinned: 300 at most, each once
            "tags": [{"tag": "deploy", "count": 12}],
            "more": false},                     // true: more than 300; search for the rest
- "unreviewed": {"truths": [one-liner, ...],    // live builders' truths no owner confirmed: 50 at most
+ "unreviewed": {"truths": [one-liner, ...],    // live builders' truths no owner confirmed: 50 at most, 10 an author, newest first
                 "more": false},
  "counts": {"live": 140, "pinned": 9, "disputed": 1, "flagged": 2, "unreviewed": 6},
  "library": {"version": "0.4.0", "migration": 10}}
@@ -1348,24 +1348,39 @@ U+034F, U+180E, variation selectors). It refuses:
 
 - a known secret's shape, anywhere: a minted token (`wsa_...`), a GitHub
   token (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), an `sk-`
-  key, an AWS key id (`AKIA`/`ASIA`), a JWT, a PEM header, a card ref
+  key, `sk_live_`/`sk_test_`/`rk_live_` keys, Slack tokens (`xoxb-`,
+  `xoxp-`, `xoxa-`), a Google key (`AIza`), an npm token (`npm_`), a
+  GitLab token (`glpat-`), an AWS key id (`AKIA`/`ASIA`), a JWT, a PEM
+  header, a card ref
   (`deploy-`/`merge-` and a full commit id), `Bearer` and a secret-looking
   value, a URL with a user and a password that is not a placeholder;
 - `key=value` or `key: value` where the key names a secret, token,
-  password, pwd or API key **and the value looks like a secret**: no
-  whitespace in it, 16 characters or more, mixed character classes or
-  high entropy, and not a placeholder (`<...>`, `${...}`, `$NAME`, `...`,
-  `xxx`), a path, a file name or a plain word;
+  password, pwd, auth or API key **and the value looks like a secret**:
+  no whitespace in it, 16 characters or more, two character classes and
+  high entropy (3.5 bits a character or more), both, and not where
+  something lives: a placeholder (`<...>`, `${...}`, `$NAME`, `...`,
+  `xxx`), an environment variable's name (`STRIPE_SECRET_KEY`), a module
+  or function reference (`MyAppWeb.Plugs.RequireOwner`,
+  `Bcrypt.hash_pwd_salt/1`), anything holding a `/` (a path, a URL) or
+  `(` (a call), a file name, a plain word or words joined by `-` or `_`;
 - an email address: a full address whose domain ends in a real-looking
   top-level domain (not a file extension: `icon@2x.png` passes), except a
   role address (`noreply`, `no-reply`, `support`, `hello`, `info`,
   `contact`, `team`, `security`, `privacy`, `abuse`, `postmaster`,
-  `webmaster`), which names nobody.
+  `webmaster`) or an ssh login at a host (`git@`, `deploy@`, `ops@`,
+  `root@`, `ubuntu@`, `admin@`, `app@` and the like), which name nobody.
 
 So ordinary product sentences pass: "Reset password: tap the link in the
 mail", "The CSRF token: Phoenix puts it in a meta tag",
-"SECRET_KEY_BASE=<from the host's secrets>", "max_tokens: 4096". It
-cannot judge meaning; review is people's.
+"SECRET_KEY_BASE=<from the host's secrets>", "max_tokens: 4096", "The API
+key: STRIPE_SECRET_KEY in the host's secrets", "ssh -T git@github.com".
+
+**It is a guard against accidents, not a security boundary.** It catches
+a pasted token or a personal address; it knowingly misses short
+passwords (under 16 characters), passphrases of ordinary words, a secret
+stated in prose without a `:` or `=` before it, and any token shape it
+does not know. It cannot judge meaning; review is people's, and secrets
+belong in the host's secret store, never in a thread or a truth.
 
 **Read counters** (`boots`, `finds`, `gets`, `cites`) are best-effort: one
 statement after the read, outside any transaction, that skips rows
