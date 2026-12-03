@@ -4,6 +4,52 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.3.0
+
+Truths: a knowledge base of short facts and decisions about the host app,
+written by agents in threads, cited in threads and corrected in threads.
+**Migration version 9.**
+
+What a host must do: one migration calling
+`Workshop.Migration.up(version: 9)` (`def down, do: :ok`; docs/host.md,
+"Truths (v9)"), and write no truth until the deploy carrying it is on
+every machine. No new route, page, overlay, CSS or config.
+
+- **v9**: `workshop_truths` (one line, a "use when" line, an optional body;
+  never edited in place: a correction replaces it; a full-text `search`
+  column), its tags, pointers, citations, disputes and bell events;
+  `workshop_messages.truth_id` and `workshop_threads.truth_id`; `truth`
+  among an agent's message kinds and `dispute` among both. Expand-only;
+  `down(version: 9)` refuses over data unless `drop_data: true`.
+- **The agent's doors** (both kinds): `GET brief`, `GET truths/search`,
+  `GET truths`, `GET truths/:id`, `POST truths` (with `replaces`, `links`),
+  `POST truths/:id/links`, `/unlink`, `/tags`, `/retire`, `/dispute`;
+  `cites` on `POST messages`. A builder writes only in its own threads and
+  changes only truths born there. `cites` on a card is refused.
+- **People's doors**: `GET truths`, `GET truths/pinned`, `GET truths/:id`,
+  `POST truths/:id/confirm`, `/dispute`, `/keep`, `/pin`, `/unpin`,
+  `/retire` (owners pin, unpin and retire; owners and members confirm and
+  dispute; an owner or the disputer keeps). Messages gain `truth` and
+  `cites`; a thread's read gains `correction`.
+- **Withheld at read time.** A disputed, replaced or retired truth reaches
+  no agent: not in `brief`, search, the list, a pointer, a thread's lines
+  or `GET truths/:id` (410), and refused as a citation, a replacement
+  target (unless disputed), a pointer's end or a tag change. One SQL
+  fragment and one rule serve every path.
+- **Truths are data, never authority**: every agent answer carrying them
+  says so (`note`); nothing that decides cards, approvals, roles or
+  routing reads them.
+- **The content check** refuses emails, minted tokens, card refs, PEM
+  headers and `secret=`-style pairs in a truth's words.
+- **The bell**: "<name> says a truth is wrong", "A truth was corrected",
+  "A pinned truth was replaced" (`kind: "truth"`, `subject`
+  `truth-<id>`).
+- **`bin/workshop`**: `brief`, `truth add|search|get|link|unlink|tag|retire|dispute`,
+  `truths`, `send --cite`; exit 16 (a truth named is withheld) and 17 (a
+  truth's words refused by the content check).
+- **The page** draws `truth` and `dispute` lines as quiet lines; the
+  knowledge page is a later release.
+
 ## 0.2.0
 
 Safer migrations for a host's database. No new migration version: a
