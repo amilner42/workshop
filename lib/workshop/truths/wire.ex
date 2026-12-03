@@ -174,6 +174,15 @@ defmodule Workshop.Truths.Wire do
     if Truths.agent_may_read?(t, thread_id), do: truth_json(t, :agent), else: history_json(t)
   end
 
+  @doc """
+  A truth in full as an agent's search or list gives it, marked
+  `unreviewed`: true for a builder's truth no owner has reviewed.
+  """
+  def found_json(t) do
+    %Jason.OrderedObject{values: values} = truth_json(t, :agent)
+    object(values ++ [{"unreviewed", Truths.unreviewed?(t)}])
+  end
+
   @doc "A truth in full, marked `disputed: true` (a correction thread's read, for its agent)."
   def disputed_json(t) do
     %Jason.OrderedObject{values: values} = truth_json(t, :agent)

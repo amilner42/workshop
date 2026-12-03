@@ -88,7 +88,7 @@ defmodule Workshop.Handlers.Truths do
   `GET brief`: `{note, pinned, withheld_pinned, index, unreviewed, counts,
   library}` (docs/workshop.md, the wire: agents). Counts `boots`.
   """
-  def brief_json(_agent, _now_ms) do
+  def brief_json(agent, _now_ms) do
     b =
       if Truths.on?(),
         do: Store.brief(Truths.brief_index(), Truths.brief_unreviewed()),
@@ -128,23 +128,47 @@ defmodule Workshop.Handlers.Truths do
           {"disputed", b.counts.disputed},
           {"flagged", b.counts.flagged},
           {"unreviewed", b.counts.unreviewed}
-        ])},
-       {"library",
-        object([
-          {"version", Workshop.version()},
-          {"migration", Workshop.Migration.current_version()}
         ])}
+       | library(agent)
      ])}
   end
 
-  @doc "`GET truths/search?q=&tag=&limit=`: `{note, truths}`, live only. Counts `finds`."
-  def search_json(_agent, params) do
+  # The library's version and migration: the deployer's only (it runs the
+  # host's deploys); a builder is told neither.
+  defp library(%{kind: "builder"}), do: []
+
+  defp library(_deployer),
+    do: [
+      {"library",
+       object([
+         {"version", Workshop.version()},
+         {"migration", Workshop.Migration.current_version()}
+       ])}
+    ]
+
+  @doc """
+  `GET truths/search?q=&tag=&limit=&unreviewed=`: `{note, truths}`, live
+  only; a builder's truths no owner has reviewed only with `unreviewed=1`
+  (a builder's own always). Each says `unreviewed`. Counts `finds`.
+  """
+  def search_json(agent, params) do
     with {:ok, q} <- query(params["q"]),
          {:ok, tag} <- tag_param(params["tag"]),
-         {:ok, limit} <- limit(params["limit"]) do
-      found = if Truths.on?(), do: Store.search_live(q, tag, limit), else: []
+         {:ok, limit} <- limit(params["limit"]),
+         {:ok, scope} <- scope(agent, params["unreviewed"]) do
+      found = if Truths.on?(), do: Store.search_live(q, tag, limit, scope), else: []
       Store.bump(:finds, Enum.map(found, & &1.id))
-      {:ok, ok([note(), {"truths", Enum.map(found, &TW.truth_json(&1, :agent))}])}
+      {:ok, ok([note(), {"truths", Enum.map(found, &TW.found_json/1)}])}
+    end
+  end
+
+  # `unreviewed=1`: every live truth; else a builder's unreviewed ones
+  # only when the caller wrote them.
+  defp scope(agent, raw) do
+    case raw do
+      flag when flag in [nil, "", "0", "false"] -> {:ok, {:own, store_id(agent)}}
+      flag when flag in ["1", "true"] -> {:ok, :all}
+      _ -> {:error, invalid("unreviewed is 1 or 0.")}
     end
   end
 
@@ -190,12 +214,17 @@ defmodule Workshop.Handlers.Truths do
     end
   end
 
-  @doc "`GET truths?tag=&before=`: `{note, truths, more}`, live only, newest first, 100 a page."
-  def list_json(_agent, params) do
-    with {:ok, tag} <- tag_param(params["tag"]) do
+  @doc """
+  `GET truths?tag=&before=&unreviewed=`: `{note, truths, more}`, live
+  only, newest first, 100 a page; a builder's unreviewed truths as in
+  search.
+  """
+  def list_json(agent, params) do
+    with {:ok, tag} <- tag_param(params["tag"]),
+         {:ok, scope} <- scope(agent, params["unreviewed"]) do
       page =
         if Truths.on?(),
-          do: Store.list_live(tag, before(params["before"]), Truths.agent_page() + 1),
+          do: Store.list_live(tag, before(params["before"]), Truths.agent_page() + 1, scope),
           else: []
 
       more? = length(page) > Truths.agent_page()
@@ -204,7 +233,7 @@ defmodule Workshop.Handlers.Truths do
       {:ok,
        ok([
          note(),
-         {"truths", Enum.map(page, &TW.truth_json(&1, :agent))},
+         {"truths", Enum.map(page, &TW.found_json/1)},
          {"more", if(more?, do: List.last(page).id)}
        ])}
     end
