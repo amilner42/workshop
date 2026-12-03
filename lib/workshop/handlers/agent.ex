@@ -40,6 +40,7 @@ defmodule Workshop.Handlers.Agent do
   import Workshop.Json, only: [object: 1, ok: 1, invalid: 1]
 
   alias Workshop.Handlers.People
+  alias Workshop.Handlers.Truths, as: TruthDoors
   alias Workshop.{Agents, Rules, Wire}
 
   @store Application.compile_env(:workshop, :store, Workshop.Store)
@@ -237,6 +238,9 @@ defmodule Workshop.Handlers.Agent do
         {found, _} ->
           found
       end
+      # What each line carries of truths, withheld as the agent must
+      # (docs/workshop.md, "Truths").
+      |> TruthDoors.agent_lines()
 
     titles = People.titles(found)
     cursor = Enum.reduce(found, cursor0, &max(&2, &1.id))
@@ -322,9 +326,11 @@ defmodule Workshop.Handlers.Agent do
          {:ok, title} <- optional(body, "title", nil, &(is_nil(&1) or is_binary(&1))),
          {:ok, text} <- optional(body, "text", "", &is_binary/1),
          {:ok, replies} <- optional(body, "replies", [], &strings?/1),
-         {:ok, kind} <- optional(body, "kind", "text", &is_binary/1) do
-      {:ok, {thread_id, title, text, replies, kind}}
+         {:ok, kind} <- optional(body, "kind", "text", &is_binary/1),
+         {:ok, cites} <- TruthDoors.cites_field(Map.get(body, "cites")) do
+      {:ok, {thread_id, title, text, replies, kind, cites}}
     else
+      {:error, {:invalid, _, _} = e} -> {:error, e}
       _ -> {:error, invalid("That is not a request.")}
     end
   end
@@ -340,37 +346,45 @@ defmodule Workshop.Handlers.Agent do
   (a quiet line); up to four quick replies of 1 to 40 characters; the
   words may be empty only with an image. The deployer writes in any
   thread; a builder only in a thread it owns (403 otherwise), and a new
-  thread (`title`) is owned by the agent that starts it.
+  thread (`title`) is owned by the agent that starts it. `cites` (v9): up
+  to ten truths the message leans on, each live (else 422 `withheld`,
+  nothing written), recorded with the message in one transaction.
   """
   def post_json(agent, body, files, now_ms) do
-    with {:ok, {thread_id, title, text, replies, kind}} <- decode_post(body),
+    with {:ok, {thread_id, title, text, replies, kind, cites}} <- decode_post(body),
          {:ok, existing} <- existing_target(agent, thread_id),
          {:ok, kind} <- post_kind(kind),
          {:ok, uploads} <- checked_images(files),
          {:ok, text} <- validated(Rules.check_text(text, uploads != [])),
          {:ok, replies} <- validated(Rules.check_replies(replies)),
+         # Before anything is written (a new thread included).
+         :ok <- TruthDoors.cites_live(cites),
          # A first look, so a refused post makes no empty thread; the real
          # check is the write's own, under the store's lock.
          :ok <- store_room(uploads),
          %{} = thread <- target(agent, existing, title, text) || {:error, Rules.not_found()},
          {:ok, message} <-
-           post_in_store(%{
-             thread_id: thread.id,
-             user_id: nil,
-             kind: kind,
-             body: text,
-             replies: replies,
-             card: nil,
-             answer_of: nil,
-             uploads: uploads,
-             agent_id: store_id(agent)
-           }) do
-      People.announce_message(thread, message, nil)
+           TruthDoors.with_cites(agent, cites, fn ->
+             post_in_store(%{
+               thread_id: thread.id,
+               user_id: nil,
+               kind: kind,
+               body: text,
+               replies: replies,
+               card: nil,
+               answer_of: nil,
+               uploads: uploads,
+               agent_id: store_id(agent)
+             })
+           end) do
+      [shown] = TruthDoors.people_lines([message])
+      People.announce_message(thread, shown, nil)
       thread = @store.agent_thread(thread.id) || thread
+      [line] = TruthDoors.agent_lines([message])
 
       {:ok,
        ok([
-         {"message", Wire.agent_message_json(message, thread.title)},
+         {"message", Wire.agent_message_json(line, thread.title)},
          {"thread", Wire.thread_json(thread, 0, now_ms)}
        ])}
     end
@@ -387,10 +401,12 @@ defmodule Workshop.Handlers.Agent do
   `POST approvals {thread_id, title, body, ref}` with up to ten images,
   under a message's checks: a card, pending until an owner answers it.
   Each field arrives as a string or nil (the controller's reading of the
-  form or the JSON). `{message}`.
+  form or the JSON). A card never cites a truth: `cites` (anything there)
+  is 422 `no_cites`, before anything is written. `{message}`.
   """
-  def approval_json(agent, thread_id, title, body, ref, files) do
+  def approval_json(agent, thread_id, title, body, ref, files, cites \\ nil) do
     with :ok <- deployer_only(agent),
+         :ok <- no_cites(cites),
          {:ok, thread} <- find_thread(parse_int(thread_id, 0)),
          {:ok, title} <- card_title(title),
          {:ok, body} <- validated(Rules.check_text(body || "", true)),
@@ -413,6 +429,14 @@ defmodule Workshop.Handlers.Agent do
       {:ok, ok([{"message", Wire.agent_message_json(message, thread.title)}])}
     end
   end
+
+  # A card stands on an owner's tap alone: it never rests on a truth.
+  defp no_cites(nil), do: :ok
+
+  defp no_cites(_),
+    do:
+      {:error,
+       {:invalid, "no_cites", "A card never cites a truth: it stands on an owner's tap alone."}}
 
   defp card_title(nil), do: {:error, invalid("A card needs a title.")}
 
@@ -647,13 +671,17 @@ defmodule Workshop.Handlers.Agent do
 
       more? = length(page) > People.page_size()
       page = if more?, do: Enum.drop(page, 1), else: page
+      # What each line carries of truths, withheld as the agent must.
+      page = TruthDoors.agent_lines(page)
 
       {:ok,
        ok([
          {"thread", Wire.thread_json(thread, 0, now_ms)},
          {"messages",
           Enum.map(page, &Wire.agent_message_json(&1, thread.title, card_facts: deployer?))},
-         {"more", more?}
+         {"more", more?},
+         # v9: on a correction thread, the truth under correction in full.
+         {"correction", TruthDoors.agent_correction(thread.id)}
        ])}
     end
   end

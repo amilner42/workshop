@@ -105,6 +105,38 @@ defmodule Workshop.Router do
 
         post "/releases", Workshop.Web.AgentController, :post_release,
           private: %{workshop_agent_kinds: :deployer}
+
+        # The knowledge base (docs/workshop.md, "Truths"): both kinds; a
+        # builder's writes are its own threads' and their truths'.
+        get "/brief", Workshop.Web.TruthsController, :brief,
+          private: %{workshop_agent_kinds: :both}
+
+        get "/truths/search", Workshop.Web.TruthsController, :search,
+          private: %{workshop_agent_kinds: :both}
+
+        get "/truths", Workshop.Web.TruthsController, :list,
+          private: %{workshop_agent_kinds: :both}
+
+        get "/truths/:id", Workshop.Web.TruthsController, :get,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/truths", Workshop.Web.TruthsController, :create,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/truths/:id/links", Workshop.Web.TruthsController, :link,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/truths/:id/unlink", Workshop.Web.TruthsController, :unlink,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/truths/:id/tags", Workshop.Web.TruthsController, :tags,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/truths/:id/retire", Workshop.Web.TruthsController, :retire,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/truths/:id/dispute", Workshop.Web.TruthsController, :dispute,
+          private: %{workshop_agent_kinds: :both}
       end
 
       scope @workshop_path, alias: false do
@@ -142,6 +174,15 @@ defmodule Workshop.Router do
         post "/agents/route", Workshop.Web.PeopleController, :agent_route
         post "/agents/:id/revoke", Workshop.Web.PeopleController, :agent_revoke
         post "/threads/:id/agent", Workshop.Web.PeopleController, :move
+        get "/truths", Workshop.Web.TruthsController, :people_list
+        get "/truths/pinned", Workshop.Web.TruthsController, :people_pinned
+        get "/truths/:id", Workshop.Web.TruthsController, :people_get
+        post "/truths/:id/confirm", Workshop.Web.TruthsController, :confirm
+        post "/truths/:id/dispute", Workshop.Web.TruthsController, :people_dispute
+        post "/truths/:id/keep", Workshop.Web.TruthsController, :keep
+        post "/truths/:id/pin", Workshop.Web.TruthsController, :pin
+        post "/truths/:id/unpin", Workshop.Web.TruthsController, :unpin
+        post "/truths/:id/retire", Workshop.Web.TruthsController, :people_retire
       end
     end
   end

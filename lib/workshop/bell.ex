@@ -10,7 +10,9 @@ defmodule Workshop.Bell do
   showed). Also, for every owner (and the person it is about), each time
   someone adds, asks for, approves, declines or removes an agent
   (`agent_note/1`, subject `agent-<event id>`, opening the "My agent"
-  panel): an agent never appears quietly. The bell itself is
+  panel): an agent never appears quietly. And each truth disputed,
+  corrected or, pinned, replaced (`truth_note/1`, subject `truth-<event
+  id>`, kind `truth`; docs/workshop.md, "Truths"). The bell itself is
   `Workshop.Bell` in the client half
   (elm/src/Workshop/Bell.elm), on the people's `GET <path>/bell` and
   `POST <path>/bell/read` (`Workshop.Handlers.People.bell_json/2`); a
@@ -143,7 +145,12 @@ defmodule Workshop.Bell do
           |> @store.agent_bell_notes(clamp_ms(before_ms), limit)
           |> Enum.map(&agent_note/1)
 
-        (threads ++ agents)
+        truths =
+          user_id
+          |> Workshop.Truths.Store.bell_notes(clamp_ms(before_ms), limit)
+          |> Enum.map(&truth_note/1)
+
+        (threads ++ agents ++ truths)
         |> Enum.sort_by(& &1.latest_ms, :desc)
         |> Enum.take(limit)
 
@@ -198,6 +205,40 @@ defmodule Workshop.Bell do
   end
 
   @doc """
+  A truth event as a bell entry (docs/workshop.md, "Truths", the bell):
+  "<name> says a truth is wrong", "A truth was corrected", "A pinned truth
+  was replaced"; the truth's line as the excerpt, the thread's title
+  under it, the path the thread. `kind` "truth", subject `truth-<id>`.
+  """
+  def truth_note(event) do
+    line =
+      case event.kind do
+        "disputed" -> (event.actor || "Someone") <> " says a truth is wrong"
+        "resolved" -> "A truth was corrected"
+        "pin_dropped" -> "A pinned truth was replaced"
+      end
+
+    path =
+      case event.thread_id do
+        nil -> Config.page_path()
+        id -> Config.page_path() <> "/t/" <> Integer.to_string(id)
+      end
+
+    %{
+      kind: "truth",
+      subject: "truth-" <> Integer.to_string(event.id),
+      note: false,
+      line: line,
+      excerpt: Workshop.Text.slice(event.line, 0, Workshop.Wire.preview_chars()),
+      sub: event.title || "Truths",
+      path: path,
+      latest_ms: event.latest_ms,
+      unread: event.unread,
+      card: false
+    }
+  end
+
+  @doc """
   The bell's mark for one thread, up to `at_ms`: only a role-holder's; a
   subject that is not a bounded whole number names nothing, and the
   moment is clamped.
@@ -206,6 +247,15 @@ defmodule Workshop.Bell do
     with {:ok, {user_id, _}} <- Rules.enter(reader),
          {:ok, event_id} <- Rules.parse_bounded(raw) do
       @store.mark_agent_events(user_id, event_id)
+    end
+
+    :ok
+  end
+
+  def mark(reader, "truth-" <> raw, _at_ms) do
+    with {:ok, {user_id, _}} <- Rules.enter(reader),
+         {:ok, event_id} <- Rules.parse_bounded(raw) do
+      Workshop.Truths.Store.mark_events(user_id, event_id)
     end
 
     :ok
@@ -223,8 +273,12 @@ defmodule Workshop.Bell do
   @doc "How many threads have news for the reader (0 without a role)."
   def unread(reader) do
     case Rules.enter(reader) do
-      {:ok, {user_id, _}} -> @store.bell_unread(user_id) + @store.agent_bell_unread(user_id)
-      _ -> 0
+      {:ok, {user_id, _}} ->
+        @store.bell_unread(user_id) + @store.agent_bell_unread(user_id) +
+          Workshop.Truths.Store.bell_unread(user_id)
+
+      _ ->
+        0
     end
   end
 end

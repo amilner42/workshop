@@ -178,6 +178,8 @@ defmodule Workshop.Wire do
       {"status", _, _} -> nil
       {"handover", _, _} -> nil
       {"move", _, _} -> nil
+      {"truth", _, _} -> nil
+      {"dispute", _, _} -> nil
       {"approval", %{} = card, _} -> preview.(card.title, card.state)
       {"answer", _, %{} = of} -> preview.(words, of.card && of.card.state)
       _ -> preview.(words, nil)
@@ -264,7 +266,9 @@ defmodule Workshop.Wire do
   written}]`: whom, their name now, and the tag as written) and
   `reactions` are people's alone. `refs` (`[{id, title}]`) are the
   threads its words reference (`#12`) that exist, each titled as it is
-  now (docs/workshop.md, "Thread references").
+  now (docs/workshop.md, "Thread references"). `truth` and `cites` are
+  what it carries of truths (docs/workshop.md, "Truths"), as
+  `Workshop.Truths.Wire.decorate_people/1` put them on the message.
   """
   def message_json(message, client_ref) do
     base = Workshop.Config.path() <> "/files/"
@@ -291,7 +295,12 @@ defmodule Workshop.Wire do
       {"reactions", reactions_json(Map.get(message, :reactions, []))},
       {"refs",
        Enum.map(Map.get(message, :refs, []), &object([{"id", &1.id}, {"title", &1.title}]))},
-      {"handover_ref", Map.get(message, :handover_ref)}
+      {"handover_ref", Map.get(message, :handover_ref)},
+      # v9: a `truth` or `dispute` line's truth, and the truths an agent
+      # cited on it (`Workshop.Truths.Wire.decorate_people/1`); else null
+      # and none.
+      {"truth", Map.get(message, :truth_json)},
+      {"cites", Map.get(message, :cites_json, [])}
     ])
   end
 
@@ -386,6 +395,8 @@ defmodule Workshop.Wire do
     text =
       case {facts?, message.kind, message.card} do
         {false, "approval", %{title: title}} -> title <> "\n\n" <> message.body
+        # A `truth` line whose truth the agent may not read: never its words.
+        {_, "truth", _} -> Map.get(message, :withheld_text) || message.body
         _ -> message.body
       end
 
@@ -404,7 +415,14 @@ defmodule Workshop.Wire do
       {"approval", approval},
       {"at_ms", message.inserted_ms},
       {"ref", Map.get(message, :handover_ref)},
-      {"agent", writer_json(message)}
+      {"agent", writer_json(message)},
+      # v9 (`Workshop.Truths.Wire.decorate_agent/1`): a `truth` or
+      # `dispute` line's truth `{id, line, state}` (`line` null unless the
+      # agent may read it here), the ids it cites, and `{truth_id}` on a
+      # line in a correction thread.
+      {"truth", Map.get(message, :agent_truth)},
+      {"cites", Map.get(message, :agent_cites, [])},
+      {"correction", Map.get(message, :correction)}
     ])
   end
 
