@@ -4,6 +4,27 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.7.1
+
+A skill on visual hierarchy. No migration (the database stays at version
+11), no new route, port, overlay or Config field. What a host must do:
+`mix workshop.skills --write` and commit the new folder and the lock.
+
+- **`visual-hierarchy`** (skills/visual-hierarchy/): load it before
+  designing or changing any screen, panel, list, form, empty state or
+  navigation. Decide the screen's one purpose and one primary action
+  first, rank what the eye hits, one filled button per view (destructive
+  never primary, verb labels), whitespace before boxes (a box only for a
+  stated reason, never a box in a box, lists as rows, long text on the
+  surface at a capped measure, chips only for real tags and states),
+  "where am I" and the selection unmistakable, empty states that offer the
+  action, and the glance tests (one second, squint, greyscale, count the
+  loud things and the boxes) run on the agent's own stills. Written here
+  from design-system guidance and agent skills read in full; one sentence
+  quoted under the Open Government Licence v3.0 (its `VENDOR.md` and
+  `LICENSE-upstream.txt`).
+- `frontend-components` and `mocks-first` point to it.
+
 ## 0.7.0
 
 The library's skills, readable in the Workshop: read only, so nobody has

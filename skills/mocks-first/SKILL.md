@@ -23,6 +23,7 @@ first, let them pick, then build to the picked image.
   many items.
 - Capture each option at the host's required phone and desktop sizes, light
   and dark (the host's instructions name the sizes).
+- Judge each option with skill:visual-hierarchy's glance tests first.
 - Separate images, one per option and size. A long sheet of everything can
   be added, never instead: people zoom into one image on a phone.
 
