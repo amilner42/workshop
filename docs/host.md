@@ -185,7 +185,7 @@ more for it.
 ```elixir
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
-  def up, do: Workshop.Migration.up(version: 10)
+  def up, do: Workshop.Migration.up(version: 11)
   # Never reverse the Workshop over what people wrote in it.
   def down, do: :ok
 end
@@ -242,12 +242,13 @@ issues anything.
 | 8 | personal pins: `workshop_pins` (`(user_id, thread_id)`, `pinned_at`; goes with the account and the thread). `down(version: 8)` drops it |
 | 9 | an owner's Telegram: `workshop_telegram` (`user_id` the key, `REFERENCES users(id) ON DELETE CASCADE`; the sealed bot token, the bot's username, the paired chat, the pairing code's keyed digest and expiry, the two switches, a problem; docs/workshop.md, "Telegram"). `down(version: 9)` drops it, and refuses while it holds a row |
 | 10 | truths, the knowledge base: `workshop_truths` (its `search` column generated, GIN-indexed), `workshop_truth_tags`, `workshop_truth_links`, `workshop_truth_cites`, `workshop_truth_disputes`, `workshop_truth_events`, `workshop_truth_event_reads`; `workshop_messages.truth_id` and `workshop_threads.truth_id` (nullable); the author check and v5's builder check relaxed (`truth` an agent's kind, `dispute` either's) and one new check (`truth_id` exactly on those two kinds), validated as it is added (a scan of `workshop_messages` under its lock). `down(version: 10)` deletes the `truth` and `dispute` lines, puts both checks back as v9 had them and drops the rest ("Truths (v10)") |
+| 11 | SHA-256 commits: `workshop_releases_sha` relaxed from 40 lowercase hex to 40 or 64 (a check replaced by a wider one, validated as it is added: one scan of `workshop_releases` under its lock), so a host whose git uses SHA-256 can record a release. Nothing else, and nothing outside `workshop_releases`. `down(version: 11)` puts the 40-hex check back; it counts and refuses over any release recorded with a 64-hex commit, and with `drop_data: true` deletes those releases first ("SHA-256 commits (v11)") |
 
 Each `down(version: N)` above first locks, then counts, what it would
 take away: a table's rows, the rows whose value in a dropped column is
 set (an `aside`, a `named` thread, an `agent_id`, a `routed` line, any
-read mark's `reactions_seen_at`, any account's `workshop_role`), and the
-handovers and moves it deletes. Any count above zero and it refuses,
+read mark's `reactions_seen_at`, any account's `workshop_role`, a release
+with a 64-hex `sha`), and the handovers and moves it deletes. Any count above zero and it refuses,
 changing nothing, unless `drop_data: true` (which skips the locks and
 counts). A `version:` that is not an integer from 1 to the newest raises
 an `ArgumentError` before anything, for `up/1` and `down/1` alike.
@@ -279,7 +280,7 @@ defmodule MyApp.Repo.Migrations.AdoptWorkshop do
     # Checks the tables are v1's shape and records version 1; nothing else.
     Workshop.Migration.adopt()
     # Then the later versions, as for any host.
-    Workshop.Migration.up(version: 10)
+    Workshop.Migration.up(version: 11)
   end
 
   # The tables held data before this migration: never drop them here.
@@ -386,7 +387,7 @@ Taking the strongest lock first leaves no such cycle: the migration only
 ever waits, and with `lock_timeout` it gives up whole and can be retried.
 
 **The exact contact with the host's `users` table**, adopting a v1-shaped
-database and then `up(version: 10)` in one migration, in the order the
+database and then `up(version: 11)` in one migration, in the order the
 statements run:
 
 | # | statement | lock on `users` | why |
@@ -414,7 +415,7 @@ length grows with the Workshop's messages, never with `users`.
 `lock_timeout` bounds how long the migration waits for a lock, never how
 long it holds it.
 
-From an empty database `up(version: 10)` runs the same way: first, v1's
+From an empty database `up(version: 11)` runs the same way: first, v1's
 one statement on `users` itself, `ALTER TABLE users ADD COLUMN
 workshop_role text, ADD CONSTRAINT users_workshop_role_known CHECK
 (...)` (ACCESS EXCLUSIVE: no rewrite, one pass over `users` to check the
@@ -445,7 +446,7 @@ defmodule MyApp.Repo.Migrations.WorkshopToV10 do
 
   # v3..v10: SHARE ROW EXCLUSIVE on users from the first foreign key to the
   # commit: writes to users wait, reads do not.
-  def up, do: Workshop.Migration.up(version: 10)
+  def up, do: Workshop.Migration.up(version: 11)
   def down, do: :ok
 end
 ```
@@ -461,7 +462,7 @@ exactly these two and holds what each touches.
 
 ## Keeping one owner
 
-`up(version: 10, keep_one_owner_index: true)` passes over v2 without
+`up(version: 11, keep_one_owner_index: true)` passes over v2 without
 dropping `users_one_workshop_owner`: the adoption with the least contact
 with `users` (no ACCESS EXCLUSIVE at all; only the later tables' foreign
 keys, SHARE ROW EXCLUSIVE). From an empty database it makes the index
@@ -890,6 +891,35 @@ A host whose `users` is busy keeps the two-migration pattern above
 against an old server: every truth command is a 404 (exit 4); `brief`
 says "This server has no truths yet (library before 0.4.0)." on stderr,
 knowing it from `whoami`, which names `truths` from 0.4.0 on.
+
+## SHA-256 commits (v11)
+
+A host whose git repository uses SHA-256 object ids has 64-hex commits.
+From 0.5.0 the Workshop takes them everywhere it names a commit: a deploy
+card's ref `deploy-<64 hex>`, a merge card's `merge-<64 hex>` (the only
+refs over 64 characters, at most 71; `Workshop.Rules.check_ref/1`), a
+release's `sha` (`bin/workshop release --sha`, `POST releases`) and the
+running build's commit (`WORKSHOP_BUILD_SHA`), so such a card reads
+"Shipping" and then "Live in" exactly as a 40-hex one does. A host on
+SHA-1 (40 hex) sees no change.
+
+Adopt v11 with a migration of its own:
+
+```elixir
+defmodule MyApp.Repo.Migrations.WorkshopSha256 do
+  use Ecto.Migration
+  # One check on workshop_releases replaced by a wider one: a relaxation,
+  # validated as it is added (a scan of the releases, a moment).
+  def up, do: Workshop.Migration.up(version: 11)
+  def down, do: :ok
+end
+```
+
+It holds ACCESS EXCLUSIVE on `workshop_releases` alone, for the scan, and
+names no other table. Code still running 0.4.0 on the v11 schema is
+unchanged: it never writes a 64-hex sha (its own check refuses one), and
+it reads every release row as before. Record no 64-hex release until the
+deploy carrying 0.5.0 is on every machine.
 
 ## Usernames
 

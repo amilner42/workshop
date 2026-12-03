@@ -101,7 +101,11 @@ is on. A
   token is good, and the caller no stranger. A card's or release's door
   refuses a builder before its body is read; every handler asks again.
 - **Approvals.** The agent posts a card with a title, a body, up to ten
-  images and an opaque `ref`. Only an account with role `owner` can answer
+  images and an opaque `ref`: 1 to 64 letters, digits or `-_.:/#@`, or
+  exactly `deploy-` or `merge-` and a full commit id (40 or 64 lowercase
+  hex), so the only refs over 64 characters are those two shapes with a
+  SHA-256 commit, at most 71 (`Workshop.Rules.check_ref/1`; anything else
+  is 422). A ref names one card for good. Only an account with role `owner` can answer
   it (`POST <path>/messages/:id/answer`), and any owner may; a member gets
   404. The answer is stored with the answering owner's id, the role they
   held and the time, and only once: the write is `WHERE approval_state =
@@ -376,8 +380,9 @@ an owner), and never to an agent or on a channel.
 
 `Workshop.Migration` v1, v2 (which only drops v1's one-owner index), v3
 (asides, tags and reactions), v4 (thread names), v5 (agents), v6
-(reaction notes), v7 (my agent), v8 (pins), v9 (an owner's Telegram) and v10
-(truths; their rows are in "Truths", below; docs/host.md, "The migration"):
+(reaction notes), v7 (my agent), v8 (pins), v9 (an owner's Telegram), v10
+(truths; their rows are in "Truths", below) and v11 (a release's `sha` may
+be a SHA-256 commit; docs/host.md, "The migration"):
 
 | table | what |
 |---|---|
@@ -396,7 +401,7 @@ an owner), and never to an agent or on a channel.
 | `workshop_reads` | `(user_id, thread_id) -> last_read_message_id` (it only moves forward); v6: `reactions_seen_at` (timestamp, not null; its default the moment of the migration, so every reaction before it counts as seen): until when the reader has seen the reactions on their messages in the thread |
 | `workshop_pins` | v8: `(user_id, thread_id)` (the key) and `pinned_at`: a thread a person pinned for themselves; goes with the account and with the thread |
 | `workshop_telegram` | v9: `user_id` (the key; an owner's), `token_box` (their bot's token sealed: AES-256-GCM, never in clear), `bot_username`, `chat_id` (the private chat paired; null until then), `code_hash` and `code_expires_at` (the waiting pairing code's HMAC; null when none), `enabled`, `excerpt`, `problem` (`refused`, or null), `updated_at`; goes with the account, and with the owner role ("Telegram") |
-| `workshop_releases` | one row per deploy: `version` (`v553`, unique) and its `number`, `sha` (40 hex), `body`, `thread_ids` (bigint[]), `shipped_at`, `inserted_at`, `updated_at` |
+| `workshop_releases` | one row per deploy: `version` (`v553`, unique) and its `number`, `sha` (the full commit: 40 lowercase hex, or 64 in a SHA-256 repository; a check, relaxed to both in v11), `body`, `thread_ids` (bigint[]), `shipped_at`, `inserted_at`, `updated_at` |
 
 An owner's answer is a row of its own (`kind = 'answer'`, body "Ship it"
 or "Not yet"), so the agent's cursor picks it up. Its meaning comes from
@@ -845,7 +850,7 @@ The agent, under `<path>/agent`:
 | `GET whoami` | either kind (its poll does not count as a check-in; the inbox does): `{agent: {id, name, kind}, works_for}` (`kind` `deployer` or `builder`; the deployer's `id` and `works_for` null, its name "Agent"; a builder's `works_for` its person's username) |
 | `GET inbox?after=<id>&wait=<0..25>` | the agent's own lines after the cursor, never an aside ("Agents", who hears what): `{messages, cursor, latest_id}` (`latest_id` the newest message an agent may read). A message is `{id, thread_id, thread_title, kind, author, author_id, name, role, text, replies, file_ids, approval, at_ms, ref, agent}`; `approval` (for an answer, or a card) is `{message_id, ref, title, state, approved_by_owner, answered_by, answered_at_ms}`; `ref` a handover's (else null); `agent` the agent that wrote an agent's line, `{id, name, kind}` (null for a person's) |
 | `POST messages` | `{thread_id \| title, text, replies?, kind?: text\|status}` as JSON, or the same fields (`replies[]`) as multipart with up to ten `images[]` (the older `image` counts with them; then `text` may be empty). The deployer in any thread; a builder in its own (403 `not_your_thread`); a new thread is the starting agent's |
-| `POST approvals` | the deployer only (a builder: 403 `deployer_only`, before the body is read): `thread_id, title, body, ref`, plus up to ten `images[]` |
+| `POST approvals` | the deployer only (a builder: 403 `deployer_only`, before the body is read): `thread_id, title, body, ref` ("Approvals": 1 to 64 letters, digits or `-_.:/#@`, or exactly `deploy-` or `merge-` and a full 40- or 64-hex commit; else 422), plus up to ten `images[]` |
 | `PUT status` | `{thread_id, state: idle\|thinking\|building\|gate\|deploying\|waiting\|queued, text}` (`queued` does not expire: "Work in hand"): the deployer in any thread, a builder in its own. `{status}`: `{state, text, expires_at_ms, agent}` (`agent` the builder that set it, `{id, name}`, else null), as a thread's `status` reads everywhere |
 | `POST handover` | a builder only, in a thread it owns (the deployer: 403 `builder_only`): `{thread_id, ref, text}` as JSON. `{message, thread}` ("Agents", a handover) |
 | `POST threads/:id/title` | `{title}`: the thread's name, while no person has named it (else 409 `named`, "A person named this thread."); a title's rules (422 "Give it a name."); a thread holding only asides is 404. The deployer in any thread, a builder in its own (403 `not_your_thread`). Not a message. `{thread}` ("Thread names") |
@@ -854,7 +859,7 @@ The agent, under `<path>/agent`:
 | `POST approvals/:message_id/spend` | the deployer only: `spent_at` set once; only a card an owner approved (else 409) |
 | `POST approvals/:message_id/withdraw` | the deployer only: a pending card taken back, once; an answered card is 409; not a card 404 |
 | `GET files/:id` | an image (never one an aside holds); a builder only one in a thread it owns (else 403) |
-| `POST releases` | the deployer only: `{version, sha, text, thread_ids?, shipped_at?}`: an upsert by `version`. `version` is `v` and digits, `sha` the full 40-hex commit, `text` 1 to 2,000 characters and at most 8,000 bytes, `thread_ids` at most 10 threads that exist, `shipped_at` ISO 8601 with a zone (else now; not more than ten minutes ahead, not before 2026). `{release, live}` |
+| `POST releases` | the deployer only: `{version, sha, text, thread_ids?, shipped_at?}`: an upsert by `version`. `version` is `v` and digits, `sha` the full commit (40 hex, or 64 in a SHA-256 repository; lowercased), `text` 1 to 2,000 characters and at most 8,000 bytes, `thread_ids` at most 10 threads that exist, `shipped_at` ISO 8601 with a zone (else now; not more than ten minutes ahead, not before 2026). `{release, live}` |
 | `GET releases?before=` | as the people's |
 | `GET brief`, `GET truths...`, `POST truths...` | either kind: the knowledge base ("Truths", the wire: agents) |
 
@@ -907,7 +912,7 @@ or `http://` only to `localhost` or `127.0.0.1`.
     bin/workshop thread ID [--before ID]
     bin/workshop threads [--before CURSOR]
     bin/workshop file ID --out path
-    bin/workshop release --version v553 --sha <full 40> --text "..." [--thread ID]... [--at ISO8601]
+    bin/workshop release --version v553 --sha <full sha> --text "..." [--thread ID]... [--at ISO8601]
     bin/workshop releases [--before N]
     bin/workshop handover --thread ID --ref pr-12@<full sha> --text "..."     # a builder's
     bin/workshop send --thread ID --text "..." --cite 41 [--cite 17]...       # the truths it leans on
