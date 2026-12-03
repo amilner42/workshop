@@ -25,6 +25,11 @@ their development agent.
   the commit the running build reports.
 - Threads, images (sniffed by their bytes, never trusted by name), quick
   replies, the agent's live status, unread counts, archiving, a bell.
+- **Skills.** Checked procedures and stack know-how (migrations, queries,
+  diagnosing bugs, security review, accessibility, UI components, Elm)
+  that an agent loads when a task calls for them, copied into the app with
+  `mix workshop.skills --write` and held in step by a one-line test
+  (`skills/README.md`; docs/host.md, "Skills").
 
 Server: Elixir (Phoenix, Ecto, Postgres). Client: Elm, JS and CSS
 (`docs/client.md`). The model and the API: `docs/workshop.md`. The host
@@ -140,6 +145,11 @@ from here), write `~/.config/workshop/workshop.env` (mode 600) with
 `WORKSHOP_URL=https://app.example.com` and `WORKSHOP_TOKEN=...`, and give
 the agent `docs/agent.md`.
 
+**11. Skills**: `mix workshop.skills` (a dry run), then `mix
+workshop.skills --write`; commit `.claude/skills/workshop-*` and the lock,
+add the one-line test and the `AGENTS.md` line from docs/host.md,
+"Skills". Run `--write` again on every upgrade.
+
 ## Developing
 
 `bin/check` runs everything: the format check, a compile with warnings as
@@ -148,4 +158,5 @@ errors, and the tests (they need Postgres on localhost, user and password
 
 ## License
 
-MIT.
+MIT. A skill that adapts or quotes a third-party work carries that work's
+notice in its own `LICENSE-upstream.txt` (skills/README.md, "Licensing").
