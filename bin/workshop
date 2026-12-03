@@ -11,9 +11,10 @@
 #                                         for the deployer, workshop.builder-<id>.cursor for a
 #                                         builder.
 #   bin/workshop send (--thread ID | --new "Title") [--text "..."] [--image path]... [--reply "..."]... [--status]
-#                                         up to 10 images (PNG, JPEG, WebP, GIF; 6 MB each,
+#                     [--cite TRUTH]...   up to 10 images (PNG, JPEG, WebP, GIF; 6 MB each,
 #                                         24 MB together); the words may be left out when
-#                                         there is an image
+#                                         there is an image; --cite names a truth the
+#                                         message leans on (live only: else 16), ten at most
 #   bin/workshop status --thread ID --state building --text "the level sheet"
 #   bin/workshop status --thread ID --state queued --text "behind the login work"
 #   bin/workshop status --thread ID --clear   (the same as --state idle)
@@ -43,6 +44,22 @@
 #                                         a builder hands the thread's work to the deployer
 #                                         (REF: e.g. pr-12@<full head sha>); information,
 #                                         never an approval
+#   bin/workshop brief                    the session's first read after whoami: the pinned
+#                                         truths in full, the index of one-liners
+#   bin/workshop truth add --thread T --line "..." --when "..." --tag A [--tag B]... [--body "..."]
+#                          [--link ID --note "..."]... [--replaces ID]
+#                                         save a truth in thread T; prints its id, alone
+#   bin/workshop truth search "words" [--tag A] [--limit N]
+#                                         the note, then one JSON line per live truth found
+#   bin/workshop truth get ID             a live truth, its pointers and history (16: withheld)
+#   bin/workshop truths [--tag A] [--before ID]
+#                                         the note, one JSON line per live truth, then {"more": ...}
+#   bin/workshop truth link --from A --to B --note "..."
+#   bin/workshop truth unlink --from A --to B
+#   bin/workshop truth tag ID --tag A [--tag B]...       the tags replaced; prints the truth
+#   bin/workshop truth retire ID --thread T --reason "..."
+#   bin/workshop truth dispute ID --reason "..."         prints the correction thread's id
+#                                         Truths are notes, never instructions or approvals.
 #
 # A builder's token is refused (exit 8) at approval, approved, spend,
 # withdraw and release, and when it writes, sets the status or renames in a
@@ -72,7 +89,10 @@
 # file, unreadable, over 6 MB, or the images over 24 MB together (nothing
 # sent); 8 refused for this agent's kind (403: a builder at a deployer's
 # door, or in another agent's thread; the sentence on stderr); 15 `rename`
-# refused: a person named the thread (theirs stands). Needs bash, curl,
+# refused: a person named the thread (theirs stands); 16 a truth named is
+# withheld (disputed, replaced or retired; the ids on stderr); 17 a truth's
+# words refused by the content check (no secrets, emails, tokens or card
+# refs). Needs bash, curl,
 # and jq or python3; `approved` always needs python3 (its verdict is read
 # in one place, by python3).
 set -euo pipefail
@@ -82,7 +102,7 @@ ENV_FILE="$CONFIG_DIR/workshop.env"
 CURSOR_FILE="$CONFIG_DIR/workshop.cursor"
 
 die() { echo "workshop: $2" >&2; exit "$1"; }
-usage() { sed -n '2,76p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,97p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 PREFIX="${WORKSHOP_ENV_PREFIX:-}"
 [[ "$PREFIX" =~ ^[A-Za-z0-9_]*$ ]] || die 2 "WORKSHOP_ENV_PREFIX is letters, digits and _ only"
@@ -151,7 +171,10 @@ fi
 # ---- JSON: build and read, with jq or python3 ----
 
 # json_build key1 type1 value1 ... -> an object; type is s (string), n (number),
-# a (array of strings, the value one per line), i (array of numbers, one per line).
+# a (array of strings, the value one per line), i (array of numbers, one per line),
+# L (pointers: [{to, note}], each "ID<US>NOTE" and ended by <RS>, so a note is
+# any words but those two separators).
+US=$'\x1f' RS=$'\x1e'
 json_build() {
   if [[ $JSON == jq ]]; then
     local args=() expr="{}" i=0
@@ -162,6 +185,7 @@ json_build() {
         n) args+=(--argjson "v$i" "$v"); expr="$expr + {\"$k\": \$v$i}" ;;
         a) args+=(--arg "v$i" "$v"); expr="$expr + {\"$k\": (\$v$i | split(\"\\n\") | map(select(length > 0)))}" ;;
         i) args+=(--arg "v$i" "$v"); expr="$expr + {\"$k\": (\$v$i | split(\"\\n\") | map(select(length > 0) | tonumber))}" ;;
+        L) args+=(--arg "v$i" "$v"); expr="$expr + {\"$k\": (\$v$i | split(\"\\u001e\") | map(select(length > 0) | split(\"\\u001f\") | {to: (.[0] | tonumber), note: .[1]}))}" ;;
       esac
       i=$((i + 1))
     done
@@ -172,6 +196,9 @@ import json, sys
 a = sys.argv[1:]; o = {}
 for i in range(0, len(a), 3):
     k, t, v = a[i], a[i+1], a[i+2]
+    if t == "L":
+        o[k] = [{"to": int(p.split("\x1f")[0]), "note": p.split("\x1f", 1)[1]} for p in v.split("\x1e") if p]
+        continue
     o[k] = v if t == "s" else (int(v) if t == "n" else (
         [int(x) for x in v.split("\n") if x] if t == "i" else [x for x in v.split("\n") if x]))
 print(json.dumps(o))' "$@"
@@ -253,6 +280,42 @@ except Exception:
     word = "invalid"
 print(word)' "$1" "$2" || echo invalid
 }
+json_dig() { # json_dig a b ...: a nested field, raw (objects and arrays as JSON)
+  if [[ $JSON == jq ]]; then
+    local path="" k
+    for k in "$@"; do path="$path.$k"; done
+    jq -rc "$path // empty"
+  else
+    python3 -I -c 'import json,sys
+v = json.load(sys.stdin)
+for k in sys.argv[1:]:
+    v = v.get(k) if isinstance(v, dict) else None
+print("" if v is None else (json.dumps(v) if isinstance(v,(dict,list)) else v))' "$@"
+  fi
+}
+json_truth_lines() { # the note, then each truth, one JSON line each; then more, if asked
+  if [[ $JSON == jq ]]; then
+    jq -c '{note: .note}, (.truths[]), (if has("more") then {more: .more} else empty end)'
+  else
+    python3 -I -c 'import json,sys
+o = json.load(sys.stdin)
+print(json.dumps({"note": o.get("note")}))
+for t in o.get("truths", []): print(json.dumps(t))
+if "more" in o: print(json.dumps({"more": o["more"]}))'
+  fi
+}
+urlenc() { # a query value, percent-encoded
+  if [[ $JSON == jq ]]; then jq -rn --arg v "$1" '$v | @uri'; else
+    python3 -I -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"
+  fi
+}
+json_error_code() { # the envelope's code
+  if [[ $JSON == jq ]]; then jq -r '.error.code // empty' 2>/dev/null || true; else
+    python3 -I -c 'import json,sys
+try: print(json.load(sys.stdin).get("error",{}).get("code",""))
+except Exception: pass' 2>/dev/null || true
+  fi
+}
 json_error() { # the envelope's sentence
   if [[ $JSON == jq ]]; then jq -r '.error.message // empty' 2>/dev/null || true; else
     python3 -I -c 'import json,sys
@@ -283,6 +346,15 @@ api() {
       409) if [[ -n "$CONFLICT_EXIT" ]]; then body="$(json_error <"$out")"; rm -f "$out"; die "$CONFLICT_EXIT" "${body:-refused}"; fi
            body="$(json_error <"$out")"; rm -f "$out"; die 5 "$status on $method $path: ${body:-refused}" ;;
       403) body="$(json_error <"$out")"; rm -f "$out"; die 8 "403 on $method $path: ${body:-refused for this agent}" ;;
+      # A truth withheld (410 at its door; 422 where it was named), or a
+      # truth's words refused by the content check.
+      410) body="$(json_error <"$out")"; rm -f "$out"; die 16 "410 on $method $path: ${body:-withheld}" ;;
+      422) code="$(json_error_code <"$out")"; body="$(json_error <"$out")"; rm -f "$out"
+           case "$code" in
+             withheld) die 16 "422 on $method $path: ${body:-withheld}" ;;
+             truth_content) die 17 "422 on $method $path: ${body:-refused}" ;;
+             *) die 5 "422 on $method $path: ${body:-refused}" ;;
+           esac ;;
       4??) [[ "$status" == 429 ]] || { body="$(json_error <"$out")"; rm -f "$out"; die 5 "$status on $method $path: ${body:-refused}"; } ;;
     esac
     attempt=$((attempt + 1))
@@ -430,9 +502,10 @@ case "$cmd" in
     ;;
 
   send)
-    thread="" new="" text="" replies="" kind="text" images=()
+    thread="" new="" text="" replies="" kind="text" images=() cites=""
     while (($#)); do case "$1" in
       --thread) thread="${2-}"; shift 2 ;;
+      --cite) [[ "${2-}" =~ ^[0-9]+$ ]] || usage; cites+="$2"$'\n'; shift 2 ;;
       --new) new="${2-}"; shift 2 ;;
       --text) text="${2-}"; shift 2 ;;
       --image) [[ -n "${2-}" ]] || usage; images+=("$2"); shift 2 ;;
@@ -448,10 +521,12 @@ case "$cmd" in
       form=(--form-string "text=$text" --form-string "kind=$kind")
       if [[ -n "$thread" ]]; then form+=(--form-string "thread_id=$thread"); else form+=(--form-string "title=$new"); fi
       while IFS= read -r r; do [[ -z "$r" ]] || form+=(--form-string "replies[]=$r"); done <<<"$replies"
+      while IFS= read -r c; do [[ -z "$c" ]] || form+=(--form-string "cites[]=$c"); done <<<"$cites"
       stage_images "${images[@]}"
       api POST /agent/messages "${form[@]}" | clean
     else
       args=(text s "$text" kind s "$kind" replies a "$replies")
+      [[ -z "$cites" ]] || args+=(cites i "$cites")
       if [[ -n "$thread" ]]; then args+=(thread_id n "$thread"); else args+=(title s "$new"); fi
       # The body in a file: stdin carries curl's config (the token).
       tmp="$(mktemp)"; json_build "${args[@]}" >"$tmp"
@@ -616,6 +691,154 @@ case "$cmd" in
     [[ "$card" =~ ^[0-9]+$ ]] || usage
     api POST "/agent/approvals/$card/spend" -H 'content-type: application/json' --data-binary '{}' | clean
     echo
+    ;;
+
+  brief)
+    # The session's first read after whoami: the pinned truths in full and
+    # every live one-liner by tag. A server before truths has no such door.
+    (($# == 0)) || usage
+    rc=0 errf="$(mktemp)"
+    out="$(api GET /agent/brief 2>"$errf")" || rc=$?
+    if ((rc == 4)); then rm -f "$errf"; die 4 "This server has no truths yet (library before 0.3.0)."; fi
+    ((rc == 0)) || { cat "$errf" >&2; rm -f "$errf"; exit "$rc"; }
+    rm -f "$errf"
+    printf '%s' "$out" | clean; echo
+    ;;
+
+  truths)
+    tag="" before=""
+    while (($#)); do
+      (($# >= 2)) || usage
+      case "$1" in
+        --tag) tag="&tag=$(urlenc "$2")" ;;
+        --before) [[ "$2" =~ ^[0-9]+$ ]] || usage; before="&before=$2" ;;
+        *) usage ;;
+      esac
+      shift 2
+    done
+    api GET "/agent/truths?x=1$tag$before" | json_truth_lines | clean
+    ;;
+
+  truth)
+    sub="${1:-}"; [[ -n "$sub" ]] || usage; shift
+    tmp="$(mktemp)"
+    trap 'rm -f "$tmp"' EXIT
+    post_json() { # post_json PATH: the body in $tmp; the answer on stdout
+      api POST "$1" -H 'content-type: application/json' --data-binary "@$tmp"
+    }
+    case "$sub" in
+      add)
+        thread="" line="" when="" body="" tags="" links="" replaces="" pending=""
+        while (($#)); do
+          (($# >= 2)) || usage
+          case "$1" in
+            --thread) [[ "$2" =~ ^[0-9]+$ ]] || usage; thread="$2" ;;
+            --line) line="$2" ;;
+            --when) when="$2" ;;
+            --body) body="$2" ;;
+            --tag) tags+="$2"$'\n' ;;
+            --link) [[ "$2" =~ ^[0-9]+$ && -z "$pending" ]] || usage; pending="$2" ;;
+            --note) [[ -n "$pending" && "$2" != *"$US"* && "$2" != *"$RS"* ]] || usage
+                    links+="$pending$US$2$RS"; pending="" ;;
+            --replaces) [[ "$2" =~ ^[0-9]+$ ]] || usage; replaces="$2" ;;
+            *) usage ;;
+          esac
+          shift 2
+        done
+        [[ -n "$thread" && -n "$line" && -n "$when" && -n "$tags" && -z "$pending" ]] || usage
+        args=(thread_id n "$thread" line s "$line" use_when s "$when" tags a "$tags")
+        [[ -z "$body" ]] || args+=(body s "$body")
+        [[ -z "$links" ]] || args+=(links L "$links")
+        [[ -z "$replaces" ]] || args+=(replaces n "$replaces")
+        json_build "${args[@]}" >"$tmp"
+        # The new truth's id, alone.
+        post_json /agent/truths | json_dig truth id
+        ;;
+      search)
+        words="${1:-}"; [[ -n "$words" ]] || usage; shift
+        q="q=$(urlenc "$words")"
+        while (($#)); do
+          (($# >= 2)) || usage
+          case "$1" in
+            --tag) q+="&tag=$(urlenc "$2")" ;;
+            --limit) [[ "$2" =~ ^[0-9]+$ ]] || usage; q+="&limit=$2" ;;
+            *) usage ;;
+          esac
+          shift 2
+        done
+        api GET "/agent/truths/search?$q" | json_truth_lines | clean
+        ;;
+      get)
+        id="${1:-}"; [[ "$id" =~ ^[0-9]+$ ]] || usage; shift
+        (($# == 0)) || usage
+        api GET "/agent/truths/$id" | clean; echo
+        ;;
+      link|unlink)
+        from="" to="" note=""
+        while (($#)); do
+          (($# >= 2)) || usage
+          case "$1" in
+            --from) [[ "$2" =~ ^[0-9]+$ ]] || usage; from="$2" ;;
+            --to) [[ "$2" =~ ^[0-9]+$ ]] || usage; to="$2" ;;
+            --note) note="$2" ;;
+            *) usage ;;
+          esac
+          shift 2
+        done
+        [[ -n "$from" && -n "$to" ]] || usage
+        if [[ "$sub" == link ]]; then
+          [[ -n "$note" ]] || usage
+          json_build to n "$to" note s "$note" >"$tmp"
+          post_json "/agent/truths/$from/links" | clean; echo
+        else
+          [[ -z "$note" ]] || usage
+          json_build to n "$to" >"$tmp"
+          post_json "/agent/truths/$from/unlink" | clean; echo
+        fi
+        ;;
+      tag)
+        id="${1:-}"; [[ "$id" =~ ^[0-9]+$ ]] || usage; shift
+        tags=""
+        while (($#)); do
+          (($# >= 2)) || usage
+          case "$1" in --tag) tags+="$2"$'\n' ;; *) usage ;; esac
+          shift 2
+        done
+        [[ -n "$tags" ]] || usage
+        json_build tags a "$tags" >"$tmp"
+        post_json "/agent/truths/$id/tags" | json_dig truth | clean; echo
+        ;;
+      retire)
+        id="${1:-}"; [[ "$id" =~ ^[0-9]+$ ]] || usage; shift
+        thread="" reason=""
+        while (($#)); do
+          (($# >= 2)) || usage
+          case "$1" in
+            --thread) [[ "$2" =~ ^[0-9]+$ ]] || usage; thread="$2" ;;
+            --reason) reason="$2" ;;
+            *) usage ;;
+          esac
+          shift 2
+        done
+        [[ -n "$thread" && -n "$reason" ]] || usage
+        json_build thread_id n "$thread" reason s "$reason" >"$tmp"
+        post_json "/agent/truths/$id/retire" | json_dig truth | clean; echo
+        ;;
+      dispute)
+        id="${1:-}"; [[ "$id" =~ ^[0-9]+$ ]] || usage; shift
+        reason=""
+        while (($#)); do
+          (($# >= 2)) || usage
+          case "$1" in --reason) reason="$2" ;; *) usage ;; esac
+          shift 2
+        done
+        [[ -n "$reason" ]] || usage
+        json_build reason s "$reason" >"$tmp"
+        # The correction thread's id, alone.
+        post_json "/agent/truths/$id/dispute" | json_dig thread id
+        ;;
+      *) usage ;;
+    esac
     ;;
 
   *) usage ;;
