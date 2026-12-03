@@ -791,6 +791,31 @@ its diff shows how the procedures changed. What `--write` does:
   file already where a library file goes, and different, counts as an
   edit.
 - `--dir PATH` writes somewhere else (default `.claude/skills`).
+- No symlink is followed: every path from the destination down (the
+  directory, each `workshop-*` folder, each file, the lock) is checked
+  first, and one symlink refuses the whole run, `--force` or not. Each file
+  is written under a temporary name in its folder and renamed into place,
+  the lock last: a run that dies part way is healed by the next `--write`.
+- A run that cannot go on says why in one line and exits 1: a symlink, a
+  lock this tool did not write, a library file with CRLF line endings, a
+  library with no `skills/`.
+
+**Line endings.** The copies are checked byte for byte, so git must not
+convert them. Add this line to the app's `.gitattributes` (`--write` says
+so while it is missing; it never edits the file itself):
+
+```
+.claude/skills/workshop-*/** -text
+```
+
+Without it, a checkout with `core.autocrlf` turns every copy's line
+endings and the test reports every file as edited. The library's own
+`.gitattributes` keeps its `skills/` unconverted the same way.
+
+**The lock is trusted only as far as the repo is.** It says which files
+the tool manages; anyone who can commit to the host can change it, and so
+what the tool overwrites or removes (always inside `workshop-*` folders
+under the destination). Review a change to it like any other.
 
 `mix workshop.skills --check` exits 1 with the list when any managed
 file is missing, stale (an older copy of the library's: the library moved
@@ -809,7 +834,9 @@ end
 ```
 
 It reads `.claude/skills` relative to the current directory (the app's
-root under `mix test`); pass `check!(dir: "...")` for another.
+root under `mix test`); pass `check!(dir: "...")` for another. It is a
+development-time check: a release ships no `skills/`, and there it raises
+`Workshop.Skills.Error` saying so.
 
 **The line for the host's `AGENTS.md`**, read at every session start:
 

@@ -386,7 +386,7 @@ defmodule Workshop.SkillsTest do
 
   test "a library SKILL.md whose name is not its folder is refused", ctx do
     put(ctx.library, "skills/beta/SKILL.md", String.replace(@beta_skill, "name: beta", "name: b"))
-    assert_raise ArgumentError, ~r/skills\/beta\/SKILL\.md/, fn -> Skills.diff(ctx.opts) end
+    assert_raise Skills.Error, ~r/^skills\/beta\/SKILL\.md: /, fn -> Skills.diff(ctx.opts) end
   end
 
   test "a skill:<name> cross-reference becomes the host's name, wherever it is in Markdown",
@@ -432,8 +432,8 @@ defmodule Workshop.SkillsTest do
   test "a skill:<name> the library does not have refuses the copy, writing nothing", ctx do
     put(ctx.library, "skills/beta/VENDOR.md", "See skill:gamma.\n")
 
-    assert_raise ArgumentError,
-                 ~r/skills\/beta\/VENDOR\.md: no library skill named skill:gamma/,
+    assert_raise Mix.Error,
+                 ~r/^skills\/beta\/VENDOR\.md: no library skill named skill:gamma$/,
                  fn ->
                    task(["--write"], ctx)
                  end
@@ -441,7 +441,7 @@ defmodule Workshop.SkillsTest do
     assert tree(ctx.host) == %{}
 
     put(ctx.library, "skills/beta/VENDOR.md", "See skill:beta-.\n")
-    assert_raise ArgumentError, ~r/skill:beta-/, fn -> Skills.diff(ctx.opts) end
+    assert_raise Skills.Error, ~r/skill:beta-/, fn -> Skills.diff(ctx.opts) end
   end
 
   test "references/1 finds only markers" do

@@ -85,6 +85,25 @@ defmodule Workshop.SkillsLibraryTest do
     end
   end
 
+  test "no symlink and no dotfile anywhere under skills/" do
+    all = Path.wildcard(Path.join(@skills, "**"), match_dot: true)
+
+    for path <- [@skills | all] do
+      rel = Path.relative_to(path, @root)
+      {:ok, %File.Stat{type: type}} = File.lstat(path)
+      assert type in [:regular, :directory], "#{rel} is a #{type}"
+      refute String.starts_with?(Path.basename(path), "."), "#{rel}: no dotfiles in skills"
+    end
+  end
+
+  test "LF only, and git never converts them (.gitattributes)" do
+    for name <- skill_names(), path <- files(name) do
+      refute File.read!(path) =~ "\r", "#{Path.relative_to(path, @root)} has a CR"
+    end
+
+    assert File.read!(Path.join(@root, ".gitattributes")) =~ ~r/^skills\/\*\* -text$/m
+  end
+
   test "markdown and plain text only: no script, no hook, nothing executable" do
     for name <- skill_names(), path <- files(name) do
       rel = Path.relative_to(path, @root)

@@ -38,10 +38,14 @@ defmodule Mix.Tasks.Workshop.Skills do
         dir = Keyword.get(opts, :dir, ".claude/skills")
         skill_opts = [dir: dir, library: library, force: Keyword.get(opts, :force, false)]
 
-        cond do
-          opts[:check] -> check(skill_opts)
-          opts[:write] -> write(skill_opts)
-          true -> dry_run(skill_opts)
+        try do
+          cond do
+            opts[:check] -> check(skill_opts)
+            opts[:write] -> write(skill_opts)
+            true -> dry_run(skill_opts)
+          end
+        rescue
+          e in Skills.Error -> Mix.raise(e.message)
         end
 
       _ ->
@@ -72,6 +76,7 @@ defmodule Mix.Tasks.Workshop.Skills do
       {:ok, plan} ->
         say("wrote #{head(plan, opts)}")
         report(plan, opts[:force])
+        if plan.gitattributes_hint, do: say(plan.gitattributes_hint)
 
       {:error, {:host_edited, paths}} ->
         Mix.raise(

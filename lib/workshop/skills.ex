@@ -29,11 +29,29 @@ defmodule Workshop.Skills do
   `diff/1` and `check!/1` compare the files (and the lock's hashes) with
   what the library would write now; the lock's version and commit are a
   record, rewritten by the next write.
+
+  Safety: no symlink is ever followed. Every path component from `dir`
+  down (the dir, each `workshop-*` folder and subfolder, each file, the
+  lock) is `lstat`ed before anything under the dir is read or written, and
+  one symlink refuses the whole run, `force` or not. In the library, a
+  symlinked skill folder or file, a dotfile in a skill and a file with CRLF
+  line endings are refused (nothing is normalised). Each file is written
+  under a temporary name in its own folder, then renamed; the lock is
+  written last, so a run that dies part way leaves files the next write
+  recognises. The lock is trusted only as far as the host's repository is:
+  anyone who can commit to the host can change what the tool manages.
+
+  A run that cannot go on raises `Workshop.Skills.Error`, one line.
   """
 
   @lock_name ".workshop-skills.lock"
   @prefix "workshop-"
   @root Path.expand("../..", __DIR__)
+
+  defmodule Error do
+    @moduledoc "A refused run: a symlink, an unreadable lock, a bad library file. One line."
+    defexception [:message]
+  end
 
   defmodule OutOfDate do
     @moduledoc "Raised by `Workshop.Skills.check!/1`: the message lists every difference."
@@ -54,22 +72,28 @@ defmodule Workshop.Skills do
 
   @doc """
   What a write would do, without writing: `%{dir, version, commit,
-  entries, lock}`. Each entry is `%{path, action}` (`path` relative to
-  `dir`), `action` one of `:create`, `:update`, `:unchanged`,
-  `:host_edited` (would overwrite only with force), `:remove`,
-  `:remove_edited` (gone from the library and edited in the host: removed
-  only with force) or `:forget` (gone from the library and from the disk:
-  the lock alone drops it). Removals come first, then the rest by path.
-  `lock` is `:create`, `:update` or `:unchanged`.
+  entries, lock, gitattributes_hint}`. Each entry is `%{path, action}`
+  (`path` relative to `dir`), `action` one of `:create`, `:update`,
+  `:unchanged`, `:host_edited` (would overwrite only with force),
+  `:remove`, `:remove_edited` (gone from the library and edited in the
+  host: removed only with force) or `:forget` (gone from the library and
+  from the disk: the lock alone drops it). Removals come first, then the
+  rest by path. `lock` is `:create`, `:update` or `:unchanged`.
+  `gitattributes_hint` is a sentence while the host's `.gitattributes` (in
+  `root`) has no `<dir>/workshop-*/** -text` line, else nil.
 
   Options: `dir:` (default `.claude/skills`), `library:` (default
-  `library_root/0`).
+  `library_root/0`), `root:` (the host's root, default the current
+  directory).
   """
   def plan(opts \\ []) do
     dir = Path.expand(Keyword.get(opts, :dir, ".claude/skills"))
     library = Keyword.get(opts, :library, @root)
+    root = Path.expand(Keyword.get(opts, :root, File.cwd!()))
     wanted = library_files(library)
+    no_symlinks!(dir, [@lock_name])
     {lock_state, locked} = read_lock(dir)
+    no_symlinks!(dir, Map.keys(wanted) ++ Map.keys(locked))
 
     present =
       Enum.map(wanted, fn {path, content} ->
@@ -106,7 +130,8 @@ defmodule Workshop.Skills do
       lock: lock,
       lock_files: files,
       lock_json: lock_json,
-      locked: locked
+      locked: locked,
+      gitattributes_hint: gitattributes_hint(root, dir)
     }
   end
 
@@ -121,12 +146,17 @@ defmodule Workshop.Skills do
     plan = plan(opts)
     force = Keyword.get(opts, :force, false)
     edited = for e <- plan.entries, e.action in [:host_edited, :remove_edited], do: e.path
+    # Test hooks: a crash between files, a look at a file before its rename.
+    hooks = Keyword.take(opts, [:before_rename, :after_put])
 
     if edited != [] and not force do
       {:error, {:host_edited, edited}}
     else
-      Enum.each(plan.entries, &apply_entry(plan.dir, &1))
-      if plan.lock != :unchanged, do: put(Path.join(plan.dir, @lock_name), plan.lock_json)
+      Enum.each(plan.entries, &apply_entry(plan.dir, &1, hooks))
+
+      if plan.lock != :unchanged,
+        do: put(Path.join(plan.dir, @lock_name), plan.lock_json, hooks)
+
       {:ok, plan}
     end
   end
@@ -164,6 +194,9 @@ defmodule Workshop.Skills do
   `mix workshop.skills --check`). A host's test, in one line:
 
       test "skills match the library", do: assert Workshop.Skills.check!() == :ok
+
+  It is a development-time check: in a release, where the library's
+  `skills/` is not shipped, it raises `Workshop.Skills.Error` saying so.
   """
   def check!(opts \\ []) do
     case diff(opts) do
@@ -200,35 +233,87 @@ defmodule Workshop.Skills do
   defp library_files(library) do
     skills = Path.join(library, "skills")
 
+    case File.lstat(skills) do
+      {:ok, %File.Stat{type: :directory}} ->
+        :ok
+
+      {:ok, %File.Stat{type: :symlink}} ->
+        fail!("skills is a symlink in the workshop library at #{library}; refused")
+
+      _ ->
+        fail!(
+          "no skills/ in the workshop library at #{library}: the skills are a " <>
+            "development-time check; run it from the app's root under mix " <>
+            "(mix workshop.skills, mix test), not in a release"
+        )
+    end
+
+    # Top-level files (the folder's README) and dotfiles are not skills.
     names =
       skills
       |> File.ls!()
       |> Enum.sort()
-      |> Enum.filter(&File.dir?(Path.join(skills, &1)))
       |> Enum.reject(&String.starts_with?(&1, "."))
+      |> Enum.filter(fn entry ->
+        case File.lstat!(Path.join(skills, entry)).type do
+          :directory -> true
+          :symlink -> fail!("skills/#{entry} is a symlink in the workshop library; refused")
+          _ -> false
+        end
+      end)
 
     names
     |> Enum.flat_map(fn name ->
-      folder = Path.join(skills, name)
+      "skills/#{name}"
+      |> walk!(library)
+      |> Enum.map(fn shown ->
+        rel = Path.relative_to(shown, "skills/#{name}")
+        text = File.read!(Path.join(library, shown))
 
-      Path.wildcard(Path.join(folder, "**"))
-      |> Enum.filter(&File.regular?/1)
-      |> Enum.map(fn file ->
-        rel = Path.relative_to(file, folder)
-        text = File.read!(file)
-        text = if Path.extname(rel) == ".md", do: link(text, names, file), else: text
-        {@prefix <> name <> "/" <> rel, copy(name, rel, text, file)}
+        if String.contains?(text, "\r\n") do
+          fail!(
+            "#{shown} has CRLF line endings; the library's skills are LF and are copied " <>
+              "byte for byte: fetch the dependency again with git's conversion off " <>
+              "(the library's .gitattributes says skills/** -text)"
+          )
+        end
+
+        text = if Path.extname(rel) == ".md", do: link(text, names, shown), else: text
+        {@prefix <> name <> "/" <> rel, copy(name, rel, text, shown)}
       end)
     end)
     |> Map.new()
   end
 
-  defp copy(name, "SKILL.md", text, file) do
+  # Every regular file under `rel` (relative to the library), refusing a
+  # symlink, a dotfile, or anything that is neither file nor folder.
+  defp walk!(rel, library) do
+    library
+    |> Path.join(rel)
+    |> File.ls!()
+    |> Enum.sort()
+    |> Enum.flat_map(fn entry ->
+      shown = rel <> "/" <> entry
+
+      if String.starts_with?(entry, "."),
+        do: fail!("#{shown}: a dotfile in a skill; skills hold no dotfiles")
+
+      case File.lstat!(Path.join(library, shown)).type do
+        :regular -> [shown]
+        :directory -> walk!(shown, library)
+        :symlink -> fail!("#{shown} is a symlink in the workshop library; refused")
+        other -> fail!("#{shown} is a #{other}, not a file; refused")
+      end
+    end)
+  end
+
+  defp fail!(message), do: raise(Error, message: message)
+
+  defp copy(name, "SKILL.md", text, shown) do
     case Regex.run(~r/\A---\n(.*?\n)---\n(.*)\z/s, text) do
       [_, front, body] ->
         unless front =~ ~r/^name: #{Regex.escape(name)}\n/m do
-          raise ArgumentError,
-                "#{Path.relative_to(file, @root)}: the frontmatter's name must be #{name}"
+          fail!("#{shown}: the frontmatter's name must be #{name}")
         end
 
         front =
@@ -237,11 +322,11 @@ defmodule Workshop.Skills do
         "---\n" <> front <> "---\n" <> notice() <> "\n" <> body
 
       nil ->
-        raise ArgumentError, "#{Path.relative_to(file, @root)}: no frontmatter"
+        fail!("#{shown}: no frontmatter")
     end
   end
 
-  defp copy(_name, rel, text, _file) do
+  defp copy(_name, rel, text, _shown) do
     if Path.extname(rel) == ".md", do: notice() <> "\n\n" <> text, else: text
   end
 
@@ -258,15 +343,16 @@ defmodule Workshop.Skills do
     for [_, name] <- Regex.scan(@marker, text), do: name
   end
 
-  defp link(text, names, file) do
+  defp link(text, names, shown) do
     case Enum.reject(references(text), &(&1 in names)) do
       [] ->
         Regex.replace(@marker, text, fn _, name -> @prefix <> name end)
 
       unknown ->
-        raise ArgumentError,
-              "#{Path.relative_to(file, @root)}: no library skill named " <>
-                Enum.map_join(Enum.uniq(unknown), ", ", &"skill:#{&1}")
+        fail!(
+          "#{shown}: no library skill named " <>
+            Enum.map_join(Enum.uniq(unknown), ", ", &"skill:#{&1}")
+        )
     end
   end
 
@@ -303,17 +389,18 @@ defmodule Workshop.Skills do
     end
   end
 
-  defp apply_entry(dir, %{action: a, path: path, content: content})
+  defp apply_entry(dir, %{action: a, path: path, content: content}, hooks)
        when a in [:create, :update, :host_edited],
-       do: put(Path.join(dir, path), content)
+       do: put(Path.join(dir, path), content, hooks)
 
-  defp apply_entry(dir, %{action: a, path: path}) when a in [:remove, :remove_edited] do
+  defp apply_entry(dir, %{action: a, path: path}, _hooks)
+       when a in [:remove, :remove_edited] do
     file = Path.join(dir, path)
     File.rm!(file)
     prune(Path.dirname(file), dir)
   end
 
-  defp apply_entry(_dir, _entry), do: :ok
+  defp apply_entry(_dir, _entry, _hooks), do: :ok
 
   # Empty folders left by a removal, up to (never including) the dir.
   defp prune(folder, dir) do
@@ -323,9 +410,84 @@ defmodule Workshop.Skills do
     end
   end
 
-  defp put(path, content) do
-    File.mkdir_p!(Path.dirname(path))
-    File.write!(path, content)
+  # A temporary name in the same folder, then a rename: a reader (or a
+  # crash) sees the old file or the new one, never half of one.
+  defp put(path, content, hooks) do
+    folder = Path.dirname(path)
+    File.mkdir_p!(folder)
+    unique = System.unique_integer([:positive])
+    tmp = Path.join(folder, ".#{Path.basename(path)}.workshop-tmp-#{unique}")
+
+    try do
+      File.write!(tmp, content, [:exclusive])
+      if f = hooks[:before_rename], do: f.(tmp, path)
+      File.rename!(tmp, path)
+    after
+      File.rm(tmp)
+    end
+
+    if f = hooks[:after_put], do: f.(path)
+  end
+
+  # From the dir down, every component of every path: one symlink refuses
+  # the run before anything under the dir is read or written.
+  defp no_symlinks!(dir, rels) do
+    exists!(dir, dir)
+
+    for rel <- rels do
+      rel
+      |> Path.split()
+      |> Enum.reduce_while(dir, fn part, at ->
+        at = Path.join(at, part)
+        if exists!(at, Path.relative_to(at, dir)), do: {:cont, at}, else: {:halt, at}
+      end)
+    end
+
+    :ok
+  end
+
+  # True when the path exists (and is no symlink), false when it does not.
+  defp exists!(path, shown) do
+    case File.lstat(path) do
+      {:ok, %File.Stat{type: :symlink}} ->
+        fail!("#{shown} is a symlink under the skills directory; refused, nothing written")
+
+      {:ok, _} ->
+        true
+
+      {:error, :enoent} ->
+        false
+
+      {:error, reason} ->
+        fail!("#{shown} cannot be read (#{:file.format_error(reason)})")
+    end
+  end
+
+  defp gitattributes_hint(root, dir) do
+    rel = Path.relative_to(dir, root)
+    line = rel <> "/workshop-*/** -text"
+    pattern = rel <> "/workshop-*/**"
+
+    present =
+      case File.read(Path.join(root, ".gitattributes")) do
+        {:ok, text} ->
+          text
+          |> String.split("\n")
+          |> Enum.map(&String.split/1)
+          |> Enum.any?(fn
+            [^pattern | attrs] -> "-text" in attrs
+            _ -> false
+          end)
+
+        _ ->
+          false
+      end
+
+    if present,
+      do: nil,
+      else:
+        "Add `#{line}` to the app's .gitattributes: git must not convert line " <>
+          "endings in the managed copies, or the check sees every file as edited."
   end
 
   # The lock: {:missing | :present, %{path => sha}}. Only entries the
@@ -333,13 +495,31 @@ defmodule Workshop.Skills do
   # absolute path): any other is ignored, so the lock can never point a
   # removal outside the managed folders.
   defp read_lock(dir) do
-    with {:ok, text} <- File.read(Path.join(dir, @lock_name)),
-         {:ok, %{"files" => files}} when is_map(files) <- Jason.decode(text) do
-      {:present,
-       for({path, sha} <- files, managed_path?(path), is_binary(sha), into: %{}, do: {path, sha})}
-    else
-      {:error, :enoent} -> {:missing, %{}}
-      _ -> {:present, %{}}
+    case File.read(Path.join(dir, @lock_name)) do
+      {:error, :enoent} ->
+        {:missing, %{}}
+
+      {:error, reason} ->
+        fail!("#{@lock_name} cannot be read (#{:file.format_error(reason)})")
+
+      {:ok, text} ->
+        case Jason.decode(text) do
+          {:ok, %{"files" => files}} when is_map(files) ->
+            {:present,
+             for(
+               {path, sha} <- files,
+               managed_path?(path),
+               is_binary(sha),
+               into: %{},
+               do: {path, sha}
+             )}
+
+          _ ->
+            fail!(
+              "#{@lock_name} is not a lock this tool wrote (JSON with a \"files\" map): " <>
+                "restore it from git, or delete it and run --write"
+            )
+        end
     end
   end
 

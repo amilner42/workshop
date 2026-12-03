@@ -35,7 +35,9 @@ a change belongs here.
 - **Markdown only.** `.md` files and plain-text licence notices: no
   script, no hook, no tool grant, no remote endpoint, no instruction to
   fetch, install or run anything from the internet. No URL in a `SKILL.md`
-  or a reference file (sources are cited in `VENDOR.md`).
+  or a reference file (sources are cited in `VENDOR.md`). No symlink, no
+  dotfile, LF line endings only (`.gitattributes` keeps git from
+  converting them; the copy refuses all three).
 - **Third-party text only where its licence allows**, with its notice
   carried verbatim beside it in `LICENSE-upstream.txt`. Share-alike
   wording is restated in new words or left out.
@@ -80,7 +82,7 @@ host's copy carries the same files.
 | `frontend-components` | adding or changing a UI element in an app with shared view modules, tokens or a gallery | written here; three short MIT quotes | MIT; two upstream MIT notices |
 | `postgres-migrations` | writing or reviewing an Ecto migration that runs while the previous release serves | short code passages from an MIT guide; other ideas restated | MIT; one upstream MIT notice |
 | `postgres-queries` | a PostgreSQL or Ecto query is slow or about to run on a large table | ideas restated from an MIT skill, checked against the manual | MIT; upstream MIT notice as a courtesy |
-| `security-review` | security-reviewing a change, or a change touching auth, sessions, uploads, raw SQL, redirects, outbound HTTP or sockets (Elixir, Phoenix, Ecto, Elm; detail in `elixir-phoenix.md`) | written here from primary docs; ideas only from an Apache-2.0 skill | MIT; upstream Apache-2.0 text kept as a precaution |
+| `security-review` | asked to security-review or audit a change, above all one touching auth, sessions, uploads, raw SQL, redirects, outbound HTTP or sockets (Elixir, Phoenix, Ecto, Elm; detail in `elixir-phoenix.md`) | written here from primary docs; ideas only from an Apache-2.0 skill | MIT; upstream Apache-2.0 text kept as a precaution |
 | `verify-before-done` | right before reporting work done, a bug fixed, tests passing or a pull request ready | adapted from an MIT skill | MIT; one upstream MIT notice |
 
 Each skill's `VENDOR.md` names its sources and pinned commits.
