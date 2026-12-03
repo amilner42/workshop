@@ -89,7 +89,8 @@ VALIDATE or backfill: in `after_begin` also `SET LOCAL statement_timeout TO 0`
 (or a generous limit). With no transaction `SET LOCAL` only warns, and Ecto may
 send each statement on another pooled connection: run a concurrent build with
 `repo().query!` inside `repo().checkout(fn -> ... end)`, `SET statement_timeout
-TO 0` before it, `RESET statement_timeout` in an `after`.
+TO 0` before it, `RESET statement_timeout` in an `after`. Put it in `up/0` and
+`down/0`, never `change/0`: a direct query is not reversed and runs on rollback.
 
 ## 6. Recipes
 **Add a column.** Nullable, or with a non-volatile default, is metadata-only
@@ -121,7 +122,6 @@ concurrently, retry.
 **Foreign key.** Migration A adds it unvalidated (no scan; with the new column
 a brief ACCESS EXCLUSIVE on `posts`); migration B validates it (scans, under
 SHARE UPDATE EXCLUSIVE). Ecto names it `"#{table}_#{column}_fkey"`:
-
 ```elixir
 # A
 alter table(:posts), do: add(:group_id, references(:groups, validate: false))
@@ -137,9 +137,10 @@ check: "price > 0", validate: false)` (brief ACCESS EXCLUSIVE; checks new writes
 only), then `VALIDATE CONSTRAINT price_positive` in a later migration.
 
 **NOT NULL on an existing column.** `SET NOT NULL` alone scans the table under
-ACCESS EXCLUSIVE. First give the column a default (metadata-only) or confirm
-no running release writes NULL to it: the unvalidated CHECK rejects NULL writes
-at once, the old release's included. Then: (1) add `CHECK (active IS NOT NULL)`
+ACCESS EXCLUSIVE. The unvalidated CHECK rejects NULL writes at once, the old
+release's included. A default (metadata-only) covers only writes that omit the
+column: also confirm no running release writes NULL explicitly (an update to
+nil, `insert_all` with nil). Then: (1) add `CHECK (active IS NOT NULL)`
 with `validate: false`; (2) backfill nulls; (3) validate it; (4) next migration,
 `execute "ALTER TABLE products ALTER COLUMN active SET NOT NULL", "ALTER TABLE products ALTER COLUMN active DROP NOT NULL"`
 (no scan: the valid CHECK proves it), then drop the CHECK.
@@ -162,7 +163,6 @@ Not in the boot migration (one transaction holding row locks; a slow boot
 holds up the deploy). Use an operator task in raw SQL (never the app's schemas,
 which change later): keyset batches on the primary key, each its own short
 transaction, a short sleep between them:
-
 ```sql
 WITH batch AS (
   UPDATE posts SET approved = false
