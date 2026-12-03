@@ -74,6 +74,23 @@ overlay or CSS.
 - **The page** draws `truth` and `dispute` lines as quiet lines; the
   knowledge page is a later release.
 
+## 0.3.3
+
+Six process skills. No migration (the migration version stays 9).
+
+What a host must do: `mix workshop.skills --write` and commit the six new
+folders and the lock; the one-line test then holds them.
+
+- **Process skills** (`skills/README.md` says how they differ from the
+  stack skills): `the-loop` (every session starts here), `briefing-a-builder`,
+  `independent-review`, `mocks-first`, `shipping` and `production-data`.
+  Written for this library from practice, no third-party text; each
+  statement about the Workshop's commands, exit codes, roles and cards was
+  checked against docs/agent.md, docs/workshop.md and `bin/workshop`, and
+  where they disagreed the skill was corrected (each in its `VENDOR.md`).
+- docs/agent.md, "Skills": load `workshop-the-loop` at the start of every
+  session.
+
 ## 0.3.2
 
 Follow-ups to the skills. No migration (the migration version stays 9).
