@@ -793,7 +793,7 @@ defmodule Workshop.BinWorkshopTest do
           "--thread",
           "#{thread}",
           "--line",
-          "Merges go through bin/merge; a note: with tabs\tand words.",
+          "Merges go through bin/land; a note: with tabs\tand words.",
           "--when",
           "Use this when merging.",
           "--tag",
@@ -864,7 +864,7 @@ defmodule Workshop.BinWorkshopTest do
       assert out =~ "Truths hold no secrets, emails, tokens or card refs."
 
       # A dispute: the correction thread's id; then 16 wherever it is named.
-      {out, 0} = live(c, ["truth", "dispute", "#{gate}", "--reason", "It is bin/gate now."])
+      {out, 0} = live(c, ["truth", "dispute", "#{gate}", "--reason", "It is bin/ci now."])
       correction = out |> String.trim() |> String.to_integer()
       assert correction > thread
 
@@ -886,7 +886,7 @@ defmodule Workshop.BinWorkshopTest do
           "--thread",
           "#{correction}",
           "--line",
-          "The gate command is bin/gate.",
+          "The gate command is bin/ci.",
           "--when",
           "Use this before saying a change passes.",
           "--tag",
@@ -927,7 +927,7 @@ defmodule Workshop.BinWorkshopTest do
         ])
 
       assert Jason.decode!(out)["state"] == "retired"
-      refute out =~ "bin/merge"
+      refute out =~ "bin/land"
 
       # A builder outside its rights: 8.
       member = account("member")

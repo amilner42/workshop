@@ -428,7 +428,7 @@ defmodule Workshop.Web.TruthsTest do
       person_post(owner, "/truths/#{old["id"]}/pin") |> ok!()
 
       new =
-        save(t, %{"line" => "The gate is bin/gate.", "replaces" => old["id"]})
+        save(t, %{"line" => "The gate is bin/ci.", "replaces" => old["id"]})
 
       assert new["replaces"] == old["id"]
       refute new["pinned"]
@@ -442,12 +442,12 @@ defmodule Workshop.Web.TruthsTest do
       assert {state, replaced_by, ended_kind} == {"replaced", new["id"], "agent"}
 
       line = Enum.find(people_thread(owner, t)["messages"], &(&1["truth"]["id"] == new["id"]))
-      assert line["body"] == "Replaced ##{old["id"]}: The gate is bin/gate."
+      assert line["body"] == "Replaced ##{old["id"]}: The gate is bin/ci."
 
       bell = person_get(owner, "/bell") |> ok!()
       item = Enum.find(bell["items"], &(&1["kind"] == "truth"))
       assert item["line"] == "A pinned truth was replaced"
-      assert item["excerpt"] == "The gate is bin/gate."
+      assert item["excerpt"] == "The gate is bin/ci."
       assert item["path"] == "/workshop/t/#{t}"
 
       # The old one is history: replaced again, retired, tagged: withheld.

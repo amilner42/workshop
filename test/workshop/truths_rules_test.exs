@@ -37,7 +37,7 @@ defmodule Workshop.TruthsRulesTest do
             "Secrets live in the host's secret store, never in a thread.",
             "Run the gate before any merge.",
             "deploy-script lives in bin/",
-            "Ports 4400 and 4401 are people's."
+            "Ports 4000 and 4001 are people's."
           ] do
         assert Truths.check_content(words) == :ok, words
       end
