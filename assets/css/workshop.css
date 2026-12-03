@@ -1131,7 +1131,7 @@ a.ws-truth-state:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .ws-ask-label { font-size: var(--fs-sm); font-weight: 700; color: var(--fg); }
 .ws-ask-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .ws-ask-input {
-  flex: 1 1 180px; min-width: 0; height: 36px; box-sizing: border-box; padding: 0 10px; font: inherit; font-size: 16px;
+  flex: 1 1 100%; min-width: 0; height: 36px; box-sizing: border-box; padding: 0 10px; font: inherit; font-size: 16px;
   color: var(--fg); background: var(--ws-field); border: 1px solid var(--ws-line); border-radius: var(--round-md);
 }
 .ws-ask-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; border-color: var(--border-strong); }
