@@ -394,7 +394,7 @@ statements run:
 | 8 | v6: `ALTER TABLE workshop_reads ADD COLUMN reactions_seen_at ...` | (held) | reaction notes |
 | 9 | v7: `CREATE TABLE IF NOT EXISTS` for `workshop_presence`, `workshop_agent_prefs`, `workshop_agent_requests`, `workshop_agent_events`, `workshop_agent_event_reads` (four of them `REFERENCES "users"("id")`), their checks and indexes; `ALTER TABLE workshop_messages` adding `routed`, `routed_agent_id`, `move_agent_id`; the author check replaced and one new check, validated by passes over `workshop_messages` | (held) | my agent |
 | 10 | v8: `CREATE TABLE IF NOT EXISTS "workshop_pins"` (`REFERENCES "users"("id")`) | (held) | pins |
-| 11 | v9: `CREATE TABLE IF NOT EXISTS` for `workshop_truths` (four references to `"users"("id")` in that one statement: `asked_by`, `confirmed_by`, `pinned_by`, `ended_by`), `workshop_truth_tags`, `workshop_truth_links`, `workshop_truth_disputes` (`opened_by`, `resolved_by`), `workshop_truth_events` (`actor_id`), `workshop_truth_event_reads` (`user_id`), `workshop_truth_cites`, their checks and indexes; `ALTER TABLE` adding `workshop_messages.truth_id` and `workshop_threads.truth_id`; the author and builder checks replaced and one new check, validated by passes over `workshop_messages` | (held) | truths |
+| 11 | v9: `CREATE TABLE IF NOT EXISTS` for `workshop_truths` (five references to `"users"("id")` in that one statement: `asked_by`, `confirmed_by`, `reviewed_by`, `pinned_by`, `ended_by`), `workshop_truth_tags`, `workshop_truth_links`, `workshop_truth_disputes` (`opened_by`, `resolved_by`), `workshop_truth_events` (`actor_id`), `workshop_truth_event_reads` (`user_id`), `workshop_truth_cites`, their checks and indexes; `ALTER TABLE` adding `workshop_messages.truth_id` and `workshop_threads.truth_id`; the author and builder checks replaced and one new check, validated by passes over `workshop_messages` | (held) | truths |
 | 12 | the stamp `COMMENT ON TABLE public.workshop_threads IS '9'`, then the commit | all released at the commit | the version |
 
 So in one migration, **reads and writes of `users` wait from statement
@@ -519,7 +519,7 @@ Only that `users` table, and only:
   `DROP INDEX IF EXISTS`, first in its call (ACCESS EXCLUSIVE, no pass),
   as does `allow_several_owners/1`.
 - **Foreign keys to `users(id)`** from the Workshop's own new tables (v1:
-  three tables; v3, v5, v7, v8: eight more; v9: four more tables, eight
+  three tables; v3, v5, v7, v8: eight more; v9: four more tables, nine
   foreign keys): SHARE ROW EXCLUSIVE, no scan
   of `users`.
 - **Reads**: the catalog; `down/1`'s count (`SELECT count(*) FROM users
@@ -749,36 +749,56 @@ defmodule MyApp.Repo.Migrations.WorkshopTruths do
 end
 ```
 
-That is all a host does: no new page route, no overlay, no CSS, no
-config. The doors are among `workshop_routes/1`'s (docs/workshop.md,
-"Truths"), and the page draws `truth` and `dispute` lines as quiet lines;
-the knowledge page comes in a later release.
+**Then turn truths on, in a later deploy.** They are off until the host
+says so:
+
+```elixir
+config :workshop, truths: true   # default false
+```
+
+While off, every truth write (an agent's or a person's, a citation
+included) is refused with 409 `truths_off`, "Truths are not turned on for
+this app yet." (`bin/workshop` exit 18), every truth read answers empty,
+and `whoami` says `truths: "off"`. Ship the migration first; once that
+deploy has reached every machine, ship the config line. An old machine
+(the library before 0.3.0) would hand an agent a `dispute` line, or a
+withheld truth's `truth` line, as plain words, and its page lacks the new
+keys; with the switch off nothing is ever written that it could mishandle.
+A single machine may ship both together.
+
+No new route, page, overlay or CSS: the doors are among
+`workshop_routes/1`'s (docs/workshop.md, "Truths"), and the page draws
+`truth` and `dispute` lines as quiet lines.
 
 **What v9 touches outside `workshop_*`**: four `CREATE TABLE` statements
 naming `users` (`workshop_truths`, `workshop_truth_disputes`,
-`workshop_truth_events`, `workshop_truth_event_reads`; eight foreign keys
-to `users(id)` among them: `asked_by`, `confirmed_by`, `pinned_by`,
-`ended_by`, `opened_by`, `resolved_by`, `actor_id` and the event reads'
-`user_id`): SHARE ROW EXCLUSIVE on `users`, no scan, held until the host
-migration commits, so writes to `users` wait for v9's length (new, empty
-tables, and one pass over `workshop_messages` to validate its new check).
-No ACCESS EXCLUSIVE on `users`, and no statement names another host
-table. `down(version: 9)` counts and refuses over truths, their rows, and
-any `truth` or `dispute` line, unless `drop_data: true`.
+`workshop_truth_events`, `workshop_truth_event_reads`; nine foreign keys
+to `users(id)` among them: `asked_by`, `confirmed_by`, `reviewed_by`,
+`pinned_by`, `ended_by`, `opened_by`, `resolved_by`, `actor_id` and the
+event reads' `user_id`): SHARE ROW EXCLUSIVE on `users`, no scan, held to
+the commit, so writes to `users` wait for v9's length. No ACCESS
+EXCLUSIVE on `users`, and no statement names another host table.
 
-**Rolling deploys.** v9 adds only: code from before it runs on the new
-schema (it never writes the new kinds, and every new column is nullable),
-and an old machine ignores the new tables. But an old machine's people's
-wire lacks `truth`, `cites` and `correction` (its page draws a `truth` or
-`dispute` line as a message, by its words: "Saved: ...", "... says a truth
-used here is wrong"), and an old machine's agent inbox would hand a
-`dispute` line to an agent as words, and would hand a withheld truth's
-`truth` line in a thread read with its words. So: **write no truth, and
-dispute none, until the deploy carrying v9 is done on every machine** (as
-with v5's builders). A single machine has no such window. A new
-`bin/workshop` against an old server: every truth command is a 404 (exit
-4); `brief` says "This server has no truths yet (library before 0.3.0)."
-on stderr.
+**Which scans run, under which lock.** v9 scans one table,
+`workshop_messages`, three times, each under ACCESS EXCLUSIVE on
+`workshop_messages` (held from the first to the commit): replacing the
+author check, replacing the builder check, and adding the `truth_id`
+check each validates every row. Splitting them into `NOT VALID` and
+`VALIDATE` in the same migration would not shorten that hold (the
+`ADD`'s ACCESS EXCLUSIVE is kept to the commit), so the library does not.
+What waits: the Workshop's own reads and writes of messages (its pages
+and the agent API), never the host's tables, and writes to `users` (the
+foreign keys above). A pass over a few hundred thousand short rows takes
+well under a second; at millions of messages, run it at a quiet moment.
+A host whose `users` is busy keeps the two-migration pattern above
+("A busy `users` table"): the first migration's ACCESS EXCLUSIVE on
+`users` is instant, and the second holds only SHARE ROW EXCLUSIVE on it.
+
+`down(version: 9)` counts and refuses over truths, their rows, and any
+`truth` or `dispute` line, unless `drop_data: true`. A new `bin/workshop`
+against an old server: every truth command is a 404 (exit 4); `brief`
+says "This server has no truths yet (library before 0.3.0)." on stderr,
+knowing it from `whoami`, which names `truths` from 0.3.0 on.
 
 ## Usernames
 
