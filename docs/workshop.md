@@ -1359,10 +1359,15 @@ U+034F, U+180E, variation selectors). It refuses:
   no whitespace in it, 16 characters or more, two character classes and
   high entropy (3.5 bits a character or more), both, and not where
   something lives: a placeholder (`<...>`, `${...}`, `$NAME`, `...`,
-  `xxx`), an environment variable's name (`STRIPE_SECRET_KEY`), a module
-  or function reference (`MyAppWeb.Plugs.RequireOwner`,
-  `Bcrypt.hash_pwd_salt/1`), anything holding a `/` (a path, a URL) or
-  `(` (a call), a file name, a plain word or words joined by `-` or `_`;
+  `xxx`), an environment variable's name (all capitals with an
+  underscore: `STRIPE_SECRET_KEY`), a module or function reference
+  (`MyAppWeb.Plugs.RequireOwner`, `Bcrypt.hash_pwd_salt/1`), a whole URL
+  (`scheme://...`), a whole path (every segment lowercase letters, digits,
+  `_`, `-` or `.`: `lib/my_app_web/plugs/auth.ex`, `/srv/app`), a call
+  at its start (`Phoenix.Token.sign(conn, ...)`), a file name, a plain
+  word or words joined by `-` or `_`. A slash or a bracket inside an
+  otherwise secret-looking value exempts nothing, and 16 or more capitals
+  and digits with no underscore count as a secret (a base32 key);
 - an email address: a full address whose domain ends in a real-looking
   top-level domain (not a file extension: `icon@2x.png` passes), except a
   role address (`noreply`, `no-reply`, `support`, `hello`, `info`,
@@ -1378,8 +1383,10 @@ key: STRIPE_SECRET_KEY in the host's secrets", "ssh -T git@github.com".
 **It is a guard against accidents, not a security boundary.** It catches
 a pasted token or a personal address; it knowingly misses short
 passwords (under 16 characters), passphrases of ordinary words, a secret
-stated in prose without a `:` or `=` before it, and any token shape it
-does not know. It cannot judge meaning; review is people's, and secrets
+stated in prose without a `:` or `=` before it, any token shape it
+does not know, and by design whatever fits an exemption above: a secret
+that looks like a lowercase path, a URL, a call, a module reference or
+an all-capitals name with an underscore passes. It cannot judge meaning; review is people's, and secrets
 belong in the host's secret store, never in a thread or a truth.
 
 **Read counters** (`boots`, `finds`, `gets`, `cites`) are best-effort: one

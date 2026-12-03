@@ -235,9 +235,29 @@ defmodule Workshop.Truths do
       String.length(v) < 16 ->
         false
 
-      # A path or a URL (a URL's password is judged on its own), or a call.
-      String.contains?(v, ["/", "("]) or String.starts_with?(v, "~") ->
+      # Call syntax at the start: `Phoenix.Token.sign(conn, ...)`.
+      Regex.match?(~r/\A[\w.]+\(/u, v) ->
         false
+
+      # A URL (one carrying a password is refused on its own, above).
+      Regex.match?(~r/\A[a-z][a-z0-9+.\-]*:\/\/\S+\z/i, v) ->
+        false
+
+      # A module or function reference, with an optional arity.
+      Regex.match?(~r/\A[A-Z][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_?!]*)+(?:\/\d+)?\z/, v) ->
+        false
+
+      # A path: every segment lowercase letters, digits, `_`, `-` or `.`.
+      path?(v) ->
+        false
+
+      # An environment variable's name: all caps with an underscore.
+      Regex.match?(~r/\A[A-Z][A-Z0-9_]*_[A-Z0-9_]+\z/, v) ->
+        false
+
+      # All caps and digits, 16 or more, no underscore: a base32 secret.
+      Regex.match?(~r/\A[A-Z0-9]{16,}\z/, v) and Regex.match?(~r/\d/, v) ->
+        true
 
       # A file's name.
       Regex.match?(~r/\A[\w\-]+\.[A-Za-z]{1,5}\z/u, v) and not Regex.match?(~r/\d{4,}/, v) ->
@@ -247,18 +267,20 @@ defmodule Workshop.Truths do
       Regex.match?(~r/\A[A-Za-z]+(?:[\-_][A-Za-z]+)*\z/u, v) ->
         false
 
-      # An environment variable's name: where the secret lives.
-      Regex.match?(~r/\A[A-Z][A-Z0-9_]+\z/, v) ->
-        false
-
-      # A module or function reference, with an optional arity.
-      Regex.match?(~r/\A[A-Z][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_?!]*)+(?:\/\d+)?\z/, v) ->
-        false
-
       # A secret: two character classes and high entropy, both.
       true ->
         classes(v) >= 2 and entropy(v) >= 3.5
     end
+  end
+
+  # A path, whole: `/srv/app`, `./x`, `~/y`, `lib/my_app_web/plugs/auth.ex`.
+  # A slash inside an otherwise secret-looking value is no path.
+  defp path?(v) do
+    rest = Regex.replace(~r/\A(?:\.\.\/|\.\/|~\/|\/)/, v, "")
+    segments = rest |> String.trim_trailing("/") |> String.split("/")
+
+    String.contains?(v, "/") and segments != [""] and
+      Enum.all?(segments, &Regex.match?(~r/\A[a-z0-9_.\-]+\z/, &1))
   end
 
   @doc "A placeholder, never a secret: `<...>`, `${...}`, `$NAME`, `...`, `xxx`, `***`."

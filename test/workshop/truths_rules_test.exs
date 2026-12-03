@@ -47,6 +47,13 @@ defmodule Workshop.TruthsRulesTest do
     "Google AIza" <> "SyD-9tSrke72PouQMnMX-a7eZSW0jkFMBWY",
     "npm_" <> "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8",
     "glpat-" <> "xYz12AbCdEfGhIjKlMnOp",
+    # A slash or a bracket inside a secret does not make it a path or a call.
+    "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    "token=abc/REALSECRETVALUE123456",
+    "password=(S3cr3tV@lue9xQ2mLp7)",
+    "Bearer wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    # An all-caps base32 secret is no environment variable's name.
+    "totp_secret: JBSWY3DPEHPK3PXP",
     "to\uFE0Fken=" <> @hex40
   ]
 
