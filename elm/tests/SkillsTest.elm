@@ -179,6 +179,14 @@ tab =
                     , \_ -> withVersion 0 |> Query.find [ id "ws-ver" ] |> Query.has [ text "v553" ]
                     ]
                     ()
+        , test "the bar says when it holds all four sections (has-four), as a class the page sets" <|
+            \_ ->
+                Expect.all
+                    [ \_ -> start Route.Inbox True 3 |> html |> Query.find [ class "ws-sections" ] |> Query.has [ class "has-four" ]
+                    , \_ -> start Route.Inbox False 3 |> html |> Query.find [ class "ws-sections" ] |> Query.hasNot [ class "has-four" ]
+                    , \_ -> start Route.Inbox True 0 |> html |> Query.find [ class "ws-sections" ] |> Query.hasNot [ class "has-four" ]
+                    ]
+                    ()
         , test "each section is selected on its own addresses, never both" <|
             \_ ->
                 let
@@ -244,7 +252,12 @@ pane =
         , test "a skill's page: its name, what it is for, the version line, its text; sources folded until asked" <|
             \_ ->
                 Expect.all
-                    [ \m -> m |> html |> Query.find [ id "ws-sk-card" ] |> Query.has [ text "workshop-shipping", text "Use when you are the deployer." ]
+                    [ \m -> m |> html |> Query.find [ id "ws-sk-card" ] |> Query.has [ text "Use when you are the deployer." ]
+
+                    -- One title, the head's: the document does not repeat the name.
+                    , \m -> m |> html |> Query.find [ class "ws-pane" ] |> Query.find [ class "ws-head-title" ] |> Query.has [ text "workshop-shipping" ]
+                    , \m -> m |> html |> Query.find [ id "ws-sk-card" ] |> Query.findAll [ tag "h1" ] |> Query.count (Expect.equal 0)
+                    , \m -> m |> html |> Query.find [ id "ws-sk-card" ] |> Query.find [ class "ws-doc-lead" ] |> Query.has [ text "Use when you are the deployer." ]
                     , \m -> m |> html |> Query.find [ id "ws-sk-version" ] |> Query.has [ text "The library's text, version 0.7.0. The agents load this app's own copy; this app's own instructions win where they differ." ]
                     , \m -> m |> html |> Query.find [ id "ws-sk-body" ] |> Query.has [ tag "h2", text "Shipping", tag "code", text "bin/workshop approved", tag "ul" ]
                     , \m -> m |> html |> Query.findAll [ id "ws-sk-sources" ] |> Query.count (Expect.equal 0)

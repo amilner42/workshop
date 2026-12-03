@@ -735,8 +735,12 @@ html.ws-viewer-open, html.ws-viewer-open body { overflow: hidden; }
   border-radius: var(--round-pill); font-size: var(--fs-md); font-weight: 700; color: var(--fg-muted); text-decoration: none; white-space: nowrap;
   transition: color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
 }
-.ws-tab:hover { color: var(--fg); background: var(--ws-active); }
+/* Exactly one section looks selected: the filled pill. Hover only
+   changes the ink, and only where a pointer hovers (never sticky after a
+   tap); focus is the ring, never a fill. */
+@media (hover: hover) { .ws-tab:not(.is-on):hover { color: var(--fg); } }
 .ws-tab.is-on { color: var(--fg-strong); background: var(--ws-field); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.ws-tab:focus { outline: none; }
 .ws-tab:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .ws-tabs.is-sub .ws-tab::after {
   content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 3px; border-radius: 3px 3px 0 0;
@@ -1364,14 +1368,14 @@ a.ws-kn-step-line { text-decoration: line-through; }
    (the Releases column's head says what is live). Never a second row,
    never a bar that scrolls. */
 @media (max-width: 419.98px) {
-  .ws-sections { padding-left: 4px; gap: 0; }
+  .ws-sections { padding-left: 10px; gap: 0; }
   .ws-sections .ws-tab { padding: 0 8px; gap: 5px; }
   .ws-sections .ws-icon-btn { width: 40px; }
 }
 @media (max-width: 360px) {
   .ws-sections .ws-tab { padding: 0 6px; }
   .ws-sections .ws-ver { max-width: 52px; }
-  .ws-sections:has(#ws-tab-knowledge):has(#ws-tab-skills) .ws-ver { display: none; }
+  .ws-sections.has-four .ws-ver { display: none; }
 }
 .ws-kn-standing .ws-truth-state { white-space: nowrap; }
 
@@ -1519,8 +1523,9 @@ ol.ws-md-list { list-style: decimal outside; }
 
 /* The item side lines up with its head; no card around an item. */
 @media (min-width: 1024px) {
-  .ws-detail { padding-left: 4px; padding-right: 4px; }
-  .ws-doc { max-width: var(--ws-measure); padding-left: 4px; padding-right: 4px; }
+  .ws-detail { padding-left: 0; padding-right: 0; }
+  .ws-doc { max-width: var(--ws-measure); padding-left: 0; padding-right: 0; }
+  .ws-pane #ws-truth-page .ws-kn { padding-left: 0; padding-right: 0; }
 }
 .ws-rel-detail .ws-rel-top { gap: 10px; }
 .ws-rel-detail .ws-rel-version { font-size: var(--fs-xl); font-weight: 800; background: none; padding: 0; color: var(--fg-strong); }
@@ -1534,7 +1539,8 @@ ol.ws-md-list { list-style: decimal outside; }
 .ws-list .ws-kn-note-words {
   flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; min-height: 0;
 }
-.ws-list .ws-kn-fresh, .ws-list .ws-kn-fresh.is-room { flex: none; width: 8.5em; align-self: auto; white-space: normal; text-align: right; min-height: 0; }
+/* One line, room kept: wide enough for "99+ new or changed · Show". */
+.ws-list .ws-kn-fresh, .ws-list .ws-kn-fresh.is-room { flex: none; width: 12.8em; align-self: auto; white-space: nowrap; overflow: hidden; text-align: right; min-height: 0; }
 .ws-tabs.is-sub .ws-tab.is-on, .ws-tabs.is-sub .ws-tab:hover { background: none; box-shadow: none; }
 /* In a list a repeated action is quiet (a text button), so no row shouts;
    the truth's own page keeps Confirm as its one filled button. */
@@ -1547,3 +1553,9 @@ ol.ws-md-list { list-style: decimal outside; }
 .ws-rel-detail .ws-rel-body { font-size: 16px; }
 .ws-rel-detail .ws-rel-body { margin: 0 0 16px; }
 .ws-rel-detail .ws-rel-live-chip { display: inline-block; margin-bottom: 12px; }
+
+/* A detail head and its body share one left edge from 1024px: the head's
+   title and the body's text both start at the reading measure's edge. */
+.ws-doc-lead { font-size: var(--fs-md); line-height: 1.5; color: var(--fg-muted); }
+@media (min-width: 1024px) { .ws-pane #ws-truth-page .ws-kn { padding-left: 0; padding-right: 0; } }
+.ws-pane #ws-truth-page { scrollbar-gutter: stable both-edges; }

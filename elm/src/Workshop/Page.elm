@@ -3590,7 +3590,14 @@ both columns, the gear at its end.
 -}
 sectionBar : Model -> Html Msg
 sectionBar model =
-    Html.nav [ class "ws-sections", A.attribute "aria-label" "Workshop" ]
+    Html.nav
+        [ class "ws-sections"
+
+        -- All four sections: under 360px the version leaves the bar (a class,
+        -- so it holds where `:has()` does not).
+        , classList [ ( "has-four", List.length (readTabs model) == 2 ) ]
+        , A.attribute "aria-label" "Workshop"
+        ]
         [ Html.h1 [ class "ws-sr-only" ] [ Html.text "Workshop" ]
         , tabsView model
         , Html.a

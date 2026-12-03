@@ -1313,6 +1313,16 @@ review =
                             |> Query.has [ text "1 new or changed · Show" ]
                     ]
                     counted
+        , test "a hundred new facts are counted as 99+, on one line's room" <|
+            \_ ->
+                let
+                    born id =
+                        Incoming (E.object [ ( "type", E.string "activity" ), ( "payload", E.object [ ( "kind", E.string "truth" ), ( "id", E.int id ), ( "state", E.string "active" ), ( "pinned", E.bool False ) ] ) ])
+                in
+                List.foldl (\i m -> step (born (1000 + i)) m) (knowledgeOf "owner" ann.id) (List.range 1 100)
+                    |> html
+                    |> Query.find [ id "ws-kn-fresh" ]
+                    |> Query.has [ text "99+ new or changed · Show" ]
         , test "M3: Escape in the reason's box cancels it; its control has the id the focus returns to" <|
             \_ ->
                 let
