@@ -324,17 +324,17 @@ defmodule Workshop.BinWorkshopTest do
   test "WORKSHOP_DEFAULT_URL only when neither the environment nor the env file names a URL" do
     default = [{"WORKSHOP_DEFAULT_URL", "http://default.example"}]
 
-    # Nothing names a URL: the default is used, and checked as any URL is
-    # (refused here: no request is made).
+    # Nothing names a URL: the default is used, said on stderr with its
+    # origin, and checked as any URL is (refused here: no request is made).
     assert {out, 2} = run(["threads"], default)
-    assert out =~ "default.example"
+    assert out =~ "workshop: no URL set; using the default, http://default.example\n"
 
     # The environment's URL wins.
     assert {out, 2} = run(["threads"], [{"WORKSHOP_URL", "http://env.example"} | default])
     assert out =~ "env.example"
-    refute out =~ "default.example"
+    refute out =~ "default"
 
-    # The env file's URL wins.
+    # The env file's URL wins, whether the token comes from the file ...
     d = dir()
     file = Path.join(d, "workshop.env")
     File.write!(file, "WORKSHOP_TOKEN=t\nWORKSHOP_URL=http://file.example\n")
@@ -342,23 +342,36 @@ defmodule Workshop.BinWorkshopTest do
     env = [{"WORKSHOP_TOKEN", nil}, {"WORKSHOP_CONFIG_DIR", d} | default]
     assert {out, 2} = run(["threads"], env)
     assert out =~ "file.example"
-    refute out =~ "default.example"
+    refute out =~ "default"
+
+    # ... or from the environment: a URL in the file is never passed over.
+    from_env = [{"WORKSHOP_TOKEN", "t"}, {"WORKSHOP_CONFIG_DIR", d} | default]
+    assert {out, 2} = run(["threads"], from_env)
+    assert out =~ "file.example"
+    refute out =~ "default"
 
     # A file without a URL: the default.
     File.write!(file, "WORKSHOP_TOKEN=t\n")
     assert {out, 2} = run(["threads"], env)
-    assert out =~ "default.example"
+    assert out =~ "using the default, http://default.example"
 
-    # Under a prefix, its default first; the plain one after.
+    # Under a prefix only the prefixed default counts: one app's token never
+    # goes to another's default.
     prefixed = [
       {"WORKSHOP_ENV_PREFIX", "APP_"},
-      {"APP_WORKSHOP_DEFAULT_URL", "http://prefixed-default.example"} | default
+      {"APP_WORKSHOP_DEFAULT_URL", "http://prefixed-default.example:8443/x"} | default
     ]
 
-    assert {out, 2} = run(["threads"], prefixed)
-    assert out =~ "prefixed-default.example"
-    assert {out, 2} = run(["threads"], [{"WORKSHOP_ENV_PREFIX", "APP_"} | default])
-    assert out =~ "http://default.example"
+    assert {out, 2} =
+             run(["threads"], [{"WORKSHOP_TOKEN", nil}, {"APP_WORKSHOP_TOKEN", "t"} | prefixed])
+
+    assert out =~ "using the default, http://prefixed-default.example:8443\n"
+
+    assert {out, 2} =
+             run(["threads"], [{"WORKSHOP_ENV_PREFIX", "APP_"} | default])
+
+    assert out =~ "no URL"
+    refute out =~ "default.example"
 
     # Unset: no URL, as before.
     assert {out, 2} = run(["threads"])
@@ -399,7 +412,9 @@ defmodule Workshop.BinWorkshopTest do
           stderr_to_stdout: true
         )
 
-      assert Jason.decode!(out)["agent"]["kind"] == "deployer"
+      [said, json] = String.split(out, "\n", trim: true)
+      assert said == "workshop: no URL set; using the default, #{c.url}"
+      assert Jason.decode!(json)["agent"]["kind"] == "deployer"
     end
 
     test "an aside is never the agent's: wait, thread, threads and file pass over it", c do

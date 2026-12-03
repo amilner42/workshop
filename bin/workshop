@@ -56,11 +56,12 @@
 #                        first (from the environment and from workshop.env)
 #   WORKSHOP_API_PATH    where the app mounts the Workshop; default /papi/workshop
 #   WORKSHOP_DEFAULT_URL used only when neither the environment nor workshop.env names a URL
-#                        (e.g. a wrapper's local server); read from the environment only,
-#                        MYAPP_WORKSHOP_DEFAULT_URL first under the prefix
+#                        (said on stderr); from the environment only; under a prefix only
+#                        MYAPP_WORKSHOP_DEFAULT_URL counts
 #
 # WORKSHOP_URL and WORKSHOP_TOKEN come from the environment, else from
-# workshop.env as KEY=value lines (never sourced). The token rides in the
+# workshop.env as KEY=value lines (never sourced; read whenever either is
+# missing). The token rides in the
 # Authorization header through curl's config on stdin: never in argv, a
 # URL, a log or this script's output.
 #
@@ -81,7 +82,7 @@ ENV_FILE="$CONFIG_DIR/workshop.env"
 CURSOR_FILE="$CONFIG_DIR/workshop.cursor"
 
 die() { echo "workshop: $2" >&2; exit "$1"; }
-usage() { sed -n '2,75p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,76p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 PREFIX="${WORKSHOP_ENV_PREFIX:-}"
 [[ "$PREFIX" =~ ^[A-Za-z0-9_]*$ ]] || die 2 "WORKSHOP_ENV_PREFIX is letters, digits and _ only"
@@ -98,7 +99,7 @@ pick() { # pick NAME: the value of ${PREFIX}NAME, else NAME, from the environmen
 TOKEN="$(pick WORKSHOP_TOKEN)"
 URL="$(pick WORKSHOP_URL)"
 
-if [[ -z "$TOKEN" && -f "$ENV_FILE" ]]; then
+if [[ ( -z "$TOKEN" || -z "$URL" ) && -f "$ENV_FILE" ]]; then
   # Never sourced: the known keys are read as KEY=value lines, and the
   # file must be this user's and mode 600.
   mode="$(stat -f '%Lp' "$ENV_FILE" 2>/dev/null || stat -c '%a' "$ENV_FILE" 2>/dev/null)" || die 3 "cannot stat $ENV_FILE"
@@ -118,11 +119,25 @@ if [[ -z "$TOKEN" && -f "$ENV_FILE" ]]; then
       WORKSHOP_URL=*) plain_url="${line#WORKSHOP_URL=}" ;;
     esac
   done <"$ENV_FILE"
-  TOKEN="${file_token:-$plain_token}"
+  [[ -n "$TOKEN" ]] || TOKEN="${file_token:-$plain_token}"
   [[ -n "$URL" ]] || URL="${file_url:-$plain_url}"
 fi
-# The default, only when nothing above named a URL; checked as any URL is.
-[[ -n "$URL" ]] || URL="$(pick WORKSHOP_DEFAULT_URL)"
+# The default, only when neither the environment nor the file named a URL;
+# checked as any URL is. Under a prefix only the prefixed default counts
+# (one app's token never goes to another's default), and the origin it
+# will talk to is said on stderr.
+if [[ -z "$URL" ]]; then
+  if [[ -n "$PREFIX" ]]; then
+    URL="$(printenv "${PREFIX}WORKSHOP_DEFAULT_URL" || true)"
+  else
+    URL="$(printenv WORKSHOP_DEFAULT_URL || true)"
+  fi
+  if [[ -n "$URL" ]]; then
+    origin="$URL"
+    [[ "$URL" =~ ^([A-Za-z]+://[^/]*) ]] && origin="${BASH_REMATCH[1]}"
+    echo "workshop: no URL set; using the default, $origin" >&2
+  fi
+fi
 URL="${URL%/}"
 # The token goes wherever this points, so the address is parsed, not
 # globbed: no userinfo (`http://localhost:x@evil.com` is evil.com), no

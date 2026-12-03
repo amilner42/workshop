@@ -759,12 +759,17 @@ from `$WORKSHOP_CONFIG_DIR/workshop.env` (default `~/.config/workshop`;
 the file must be mode 600 and the user's own; read as `KEY=value` lines,
 never sourced). With `WORKSHOP_ENV_PREFIX=MYAPP_` it reads
 `MYAPP_WORKSHOP_URL` and `MYAPP_WORKSHOP_TOKEN` first, from both places.
-`WORKSHOP_DEFAULT_URL` (optional; `MYAPP_WORKSHOP_DEFAULT_URL` first under
-that prefix; read from the environment only) is used only when no URL was
-found that way, neither in the environment nor in `workshop.env` (which
-is read when the token is not in the environment): a host's wrapper can
-point a fresh laptop at its local server without overriding anyone's own
-URL. It is checked as any URL is.
+`workshop.env` is read whenever the token or the URL is missing from the
+environment, so a URL written there is used even when the token comes
+from the environment. `WORKSHOP_DEFAULT_URL` (optional; read from the
+environment only) is used only when neither the environment nor
+`workshop.env` names a URL: a host's wrapper can point a fresh laptop at
+its local server without overriding anyone's own URL. Under
+`WORKSHOP_ENV_PREFIX=MYAPP_` only `MYAPP_WORKSHOP_DEFAULT_URL` counts,
+never the plain one, so one app's token never goes to another app's
+default. When the default is used, one line on stderr names the origin
+(`workshop: no URL set; using the default, http://localhost:4000`). It is
+checked as any URL is.
 `WORKSHOP_API_PATH` (default `/papi/workshop`) is where the app mounts the
 Workshop. The token goes to curl as a config file on stdin, so it never
 appears in argv, a URL or the script's output. The URL is parsed, not
