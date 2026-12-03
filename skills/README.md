@@ -39,6 +39,10 @@ a change belongs here.
 - **Third-party text only where its licence allows**, with its notice
   carried verbatim beside it in `LICENSE-upstream.txt`. Share-alike
   wording is restated in new words or left out.
+- **A reference to another skill is written `skill:<name>`** (the
+  library's name, as in `skill:postgres-migrations`). The copy turns it
+  into the host's name, `workshop-<name>`; a name that is no skill here
+  fails the copy and a test. Never write the `workshop-` name by hand.
 - **Short.** A `SKILL.md` is at most about 180 lines, frontmatter
   included (a test fails past 185). Detail that only some tasks need goes
   in a reference file the skill names.

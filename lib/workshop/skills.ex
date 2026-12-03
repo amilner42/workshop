@@ -11,7 +11,9 @@ defmodule Workshop.Skills do
       carries `notice/0` on a line of its own (in a `SKILL.md`, the first
       line after the frontmatter, so the frontmatter still parses), and a
       `SKILL.md`'s frontmatter `name` becomes `workshop-<name>`, its folder's
-      name, so an agent loads it under that name;
+      name, so an agent loads it under that name; in a Markdown file a
+      cross-reference written `skill:<name>` becomes `workshop-<name>`
+      (`references/1`), and a name the library lacks refuses the copy;
     * `<dir>/.workshop-skills.lock` (JSON) records the library's version,
       its commit when the library's checkout is a git checkout, and the
       sha256 of every managed file as written. A file is managed exactly
@@ -198,11 +200,14 @@ defmodule Workshop.Skills do
   defp library_files(library) do
     skills = Path.join(library, "skills")
 
-    skills
-    |> File.ls!()
-    |> Enum.sort()
-    |> Enum.filter(&File.dir?(Path.join(skills, &1)))
-    |> Enum.reject(&String.starts_with?(&1, "."))
+    names =
+      skills
+      |> File.ls!()
+      |> Enum.sort()
+      |> Enum.filter(&File.dir?(Path.join(skills, &1)))
+      |> Enum.reject(&String.starts_with?(&1, "."))
+
+    names
     |> Enum.flat_map(fn name ->
       folder = Path.join(skills, name)
 
@@ -210,7 +215,9 @@ defmodule Workshop.Skills do
       |> Enum.filter(&File.regular?/1)
       |> Enum.map(fn file ->
         rel = Path.relative_to(file, folder)
-        {@prefix <> name <> "/" <> rel, copy(name, rel, File.read!(file), file)}
+        text = File.read!(file)
+        text = if Path.extname(rel) == ".md", do: link(text, names, file), else: text
+        {@prefix <> name <> "/" <> rel, copy(name, rel, text, file)}
       end)
     end)
     |> Map.new()
@@ -236,6 +243,31 @@ defmodule Workshop.Skills do
 
   defp copy(_name, rel, text, _file) do
     if Path.extname(rel) == ".md", do: notice() <> "\n\n" <> text, else: text
+  end
+
+  @marker ~r/(?<![A-Za-z0-9_-])skill:([a-z0-9][a-z0-9-]*)/
+
+  @doc """
+  The library skills a text refers to: each `skill:<name>` marker, in
+  order. A marker is `skill:` not preceded by a letter, digit, `_` or `-`,
+  and followed at once by a lowercase letter or digit; `skill: ` with a
+  space is ordinary prose. The copy turns each into `workshop-<name>`, the
+  skill's name in the host, and refuses a name the library does not have.
+  """
+  def references(text) do
+    for [_, name] <- Regex.scan(@marker, text), do: name
+  end
+
+  defp link(text, names, file) do
+    case Enum.reject(references(text), &(&1 in names)) do
+      [] ->
+        Regex.replace(@marker, text, fn _, name -> @prefix <> name end)
+
+      unknown ->
+        raise ArgumentError,
+              "#{Path.relative_to(file, @root)}: no library skill named " <>
+                Enum.map_join(Enum.uniq(unknown), ", ", &"skill:#{&1}")
+    end
   end
 
   defp commit(library) do

@@ -107,6 +107,16 @@ defmodule Workshop.SkillsLibraryTest do
     end
   end
 
+  test "every skill:<name> cross-reference names a skill in the library" do
+    names = skill_names()
+
+    for name <- names, path <- files(name), Path.extname(path) == ".md" do
+      for ref <- Workshop.Skills.references(File.read!(path)) do
+        assert ref in names, "#{Path.relative_to(path, @root)}: skill:#{ref} is no library skill"
+      end
+    end
+  end
+
   @tag :tmp_dir
   test "every library skill copies cleanly and checks clean", %{tmp_dir: tmp} do
     dir = Path.join(tmp, "skills")
@@ -118,6 +128,7 @@ defmodule Workshop.SkillsLibraryTest do
     for name <- skill_names() do
       copied = File.read!(Path.join([dir, "workshop-#{name}", "SKILL.md"]))
       assert frontmatter!(copied)["name"] == "workshop-#{name}"
+      assert Workshop.Skills.references(copied) == [], "#{name}: a marker left in the copy"
     end
   end
 

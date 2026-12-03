@@ -1,6 +1,6 @@
 ---
 name: elm-client
-description: Use when writing or changing Elm 0.19 client code (pages, update, decoders, ports, routing, elm-test tests) - state modelling, module structure, decoders that survive rolling deploys, APIs checked against the pinned package version. Not for markup or styling decisions (use frontend-components) or non-Elm front ends.
+description: Use when writing or changing Elm 0.19 client code (pages, update, decoders, ports, routing, elm-test tests) - state modelling, module structure, decoders that survive rolling deploys, APIs checked against the pinned package version. Not for markup or styling decisions (use skill:frontend-components) or non-Elm front ends.
 ---
 
 # Elm client

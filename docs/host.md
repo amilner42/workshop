@@ -775,7 +775,8 @@ its diff shows how the procedures changed. What `--write` does:
   byte, except that a Markdown file carries one managed line,
   `Workshop.Skills.notice/0` (in a `SKILL.md`, the first line after the
   frontmatter, so the frontmatter still parses), and a `SKILL.md`'s
-  `name` becomes its folder's, `workshop-<name>`.
+  `name` becomes its folder's, `workshop-<name>`; a cross-reference the
+  library writes `skill:<name>` becomes `workshop-<name>` too.
 - `.claude/skills/.workshop-skills.lock` (JSON) records the library's
   version, its commit when the dependency is a git checkout (else
   `null`), and every managed file's sha256. A file is managed exactly when

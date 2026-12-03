@@ -1,6 +1,6 @@
 ---
 name: postgres-queries
-description: Use when a PostgreSQL or Ecto query is slow or about to run on a large table - reading EXPLAIN, choosing an index, fixing N+1 loads, keyset pagination, counting, statement timeouts, Ecto pool sizing. Not for migrations, locking or schema design (see postgres-migrations).
+description: Use when a PostgreSQL or Ecto query is slow or about to run on a large table - reading EXPLAIN, choosing an index, fixing N+1 loads, keyset pagination, counting, statement timeouts, Ecto pool sizing. Not for migrations, locking or schema design (see skill:postgres-migrations).
 ---
 
 # Postgres queries (PostgreSQL 16, Ecto)
@@ -79,7 +79,7 @@ marked all-visible, so it pays off on slowly changing tables; check
 
 Foreign keys: Postgres does not index the referencing column. Index it when you
 join or filter on it, or delete or update parent rows. On a live table build
-every index concurrently (the postgres-migrations skill has the recipe).
+every index concurrently (the skill:postgres-migrations skill has the recipe).
 
 ## 3. No N+1 in Ecto
 

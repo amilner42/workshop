@@ -388,4 +388,64 @@ defmodule Workshop.SkillsTest do
     put(ctx.library, "skills/beta/SKILL.md", String.replace(@beta_skill, "name: beta", "name: b"))
     assert_raise ArgumentError, ~r/skills\/beta\/SKILL\.md/, fn -> Skills.diff(ctx.opts) end
   end
+
+  test "a skill:<name> cross-reference becomes the host's name, wherever it is in Markdown",
+       ctx do
+    put(ctx.library, "skills/alpha/SKILL.md", """
+    ---
+    name: alpha
+    description: Use when testing links (see skill:beta). Not for anything else.
+    ---
+
+    # Alpha
+
+    The skill:beta skill has the rest; skill:alpha is this one.
+    Prose with a colon, as in this skill: never a marker; nor my-skill:beta.
+    """)
+
+    put(ctx.library, "skills/alpha/notes.md", "Read skill:beta.\n")
+
+    task(["--write"], ctx)
+    skill = File.read!(Path.join(ctx.dir, "workshop-alpha/SKILL.md"))
+
+    assert Workshop.SkillsLibraryTest.frontmatter!(skill)["description"] ==
+             "Use when testing links (see workshop-beta). Not for anything else."
+
+    assert skill =~ "The workshop-beta skill has the rest; workshop-alpha is this one.\n"
+    assert skill =~ "as in this skill: never a marker; nor my-skill:beta.\n"
+    refute skill =~ "skill:beta skill"
+
+    assert File.read!(Path.join(ctx.dir, "workshop-alpha/notes.md")) ==
+             Skills.notice() <> "\n\nRead workshop-beta.\n"
+
+    # A licence is never rewritten.
+    put(ctx.library, "skills/alpha/LICENSE-upstream.txt", "skill:nobody\n")
+    task(["--write"], ctx)
+
+    assert File.read!(Path.join(ctx.dir, "workshop-alpha/LICENSE-upstream.txt")) ==
+             "skill:nobody\n"
+
+    assert task(["--check"], ctx) == :ok
+    assert Skills.check!(ctx.opts) == :ok
+  end
+
+  test "a skill:<name> the library does not have refuses the copy, writing nothing", ctx do
+    put(ctx.library, "skills/beta/VENDOR.md", "See skill:gamma.\n")
+
+    assert_raise ArgumentError,
+                 ~r/skills\/beta\/VENDOR\.md: no library skill named skill:gamma/,
+                 fn ->
+                   task(["--write"], ctx)
+                 end
+
+    assert tree(ctx.host) == %{}
+
+    put(ctx.library, "skills/beta/VENDOR.md", "See skill:beta-.\n")
+    assert_raise ArgumentError, ~r/skill:beta-/, fn -> Skills.diff(ctx.opts) end
+  end
+
+  test "references/1 finds only markers" do
+    assert Skills.references("skill:a, (skill:b-c) x-skill:d skill: e skill:F skill:g9") ==
+             ["a", "b-c", "g9"]
+  end
 end
