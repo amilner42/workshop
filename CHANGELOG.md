@@ -4,6 +4,40 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.9.1
+
+Fixes the first host found on the real page. No migration, no wire
+change, no new route, port, overlay or token.
+
+**A host note** (nothing to change for a host whose router already does
+this): some Workshop places differ only by their query (from 0.8.0,
+`<page_path>/releases?v=<version>`). The host's own client router must
+treat a changed query as a navigation and hand the new URL to the
+Workshop page, comparing the whole route (`Workshop.Route.fromUrl`), not
+only the path. The symptom otherwise: a release row changes the address
+but opens nothing on a narrow screen (docs/host.md, "The router";
+docs/client.md, "Routes").
+
+- **"N new or changed · Show" is one line** at 320 (it wrapped to two):
+  its room is 12.8em on the note's line, enough for the capped "99+ new
+  or changed · Show"; the rows still never move.
+- **The section bar keeps an edge** at every width (10px under 420px; it
+  was 4px), and the four sections and the gear still fit at 320.
+- **Exactly one section looks selected.** A section's hover no longer
+  fills it (only its ink changes, and only where a pointer hovers:
+  `@media (hover: hover)`), so the last tab clicked or tapped never
+  looks selected beside the real one; focus is the ring only.
+- **A skill has one title**, the head's: the document no longer repeats
+  the name as its first heading (`.ws-doc-title` is gone from a skill's
+  page); what the skill is for is a quiet lead line (`.ws-doc-lead`) under
+  it.
+- **A detail's head and body share one left edge** from 1024px (a fact,
+  a release, a skill): the body no longer sits a few pixels in from the
+  head's title.
+- **The version leaves the bar under 360px by a class**, `has-four` on
+  `.ws-sections` while all four sections show, set by the page, so it
+  holds where `:has()` is missing.
+
 ## 0.9.0
 
 Skills is a section of its own, and "truths" are called **facts**

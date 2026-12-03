@@ -122,6 +122,14 @@ lowercase letters, digits and hyphens). Anything else under the base is
 `Nothing`: the host's unknown page. A host serves its app shell at all
 eight (docs/host.md).
 
+**Some Workshop places differ only by their query** (from 0.8.0: one
+release picked is `<page_path>/releases?v=<version>`). The host's own
+router must treat a changed query as a navigation and hand the new URL to
+the Workshop page (`Workshop.Route.fromUrl`, then `Workshop.Page.open`):
+compare the whole route the URL gives, never only the path. The symptom
+when it does not: a release row changes the address but opens nothing on
+a narrow screen.
+
 ### The layout
 
 One rule everywhere (from 0.8.0): **a section bar over everything says

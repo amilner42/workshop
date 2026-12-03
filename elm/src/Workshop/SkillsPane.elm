@@ -266,9 +266,10 @@ pageView model =
 
         Got ( version, s ) ->
             [ Html.article [ class "ws-detail ws-doc ws-sk-card", id "ws-sk-card" ]
+                -- One title: the head's. Under it, what the skill is for, as a
+                -- quiet lead line, then where the text comes from.
                 ([ Html.header [ class "ws-doc-head" ]
-                    [ Html.h1 [ class "ws-doc-title ws-sk-title" ] [ Html.text s.name ]
-                    , Html.p [ class "ws-doc-lead ws-sk-use" ] [ Html.text s.description ]
+                    [ Html.p [ class "ws-doc-lead ws-sk-use" ] [ Html.text s.description ]
                     , Html.p [ class "ws-doc-meta ws-sk-version", id "ws-sk-version" ]
                         [ Html.text ("The library's text, version " ++ version ++ ". The agents load this app's own copy; this app's own instructions win where they differ.") ]
                     ]

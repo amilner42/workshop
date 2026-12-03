@@ -145,6 +145,13 @@ def workshop(conn, _params) do
 end
 ```
 
+On the page, the host's own client router must hand the Workshop every
+URL change under the base, a changed query included (from 0.8.0
+`<page_path>/releases?v=<version>` picks a release with the same path):
+compare the whole route (`Workshop.Route.fromUrl`), not only the path. If
+it compares only the path, a release row changes the address but opens
+nothing on a narrow screen.
+
 ## The endpoint
 
 The Workshop reads its own bodies, after its door. Replace the endpoint's
@@ -644,6 +651,12 @@ and it listens on the same socket and lobby as the page.
 
 **What the client half needs from the host:**
 
+- a router that treats a changed query as a navigation: from 0.8.0 one
+  release picked is `<page_path>/releases?v=<version>`, the same path with
+  a query; hand every new URL to the Workshop page (`Workshop.Route.fromUrl`,
+  then `Workshop.Page.open`), comparing the whole route, never only the
+  path (symptom otherwise: a release row changes the address but opens
+  nothing on a narrow screen; docs/client.md, "Routes");
 - the app shell at the eight page addresses (the list, a thread, the
   releases, "My agent", the knowledge base and one fact:
   `<page_path>/knowledge` and `<page_path>/knowledge/<id>`, from 0.6.0;
