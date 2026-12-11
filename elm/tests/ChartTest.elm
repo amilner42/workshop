@@ -16,6 +16,7 @@ import Time
 import Workshop.Chart as Chart exposing (Cell(..), Draw(..), RunState(..))
 import Workshop.Config as Config exposing (Config)
 import Workshop.DocsPane as Docs
+import Workshop.Http as WHttp
 import Workshop.Markdown as Md
 import Workshop.Page as Page exposing (Msg(..))
 import Workshop.QueriesPane as Q
@@ -114,6 +115,8 @@ states =
                     , \_ -> draw (Just (run [ "day" ] [ [ CText "x" ] ] False)) line |> Query.has [ text "The result has no column n. It has day." ]
                     , \_ -> draw (Just (Chart.Failed "relation \"x\" does not exist" 1000)) line |> Query.has [ text "The query failed: relation \"x\" does not exist" ]
                     , \_ -> draw (Just (Refused "No saved query is named by-day.")) line |> Query.has [ text "No saved query is named by-day." ]
+                    , \_ -> draw (Just (Off "Queries are switched off for this app.")) line |> Query.has [ text "Queries are switched off for this app." ]
+                    , \_ -> draw (Just (Off "Queries are switched off for this app.")) line |> Query.hasNot [ text "Run again" ]
                     , \_ -> draw Nothing "query: q\ndraw: pie" |> Query.has [ class "is-error", text "Unknown draw: pie. It is table, line, bar or combo." ]
                     ]
                     ()
@@ -161,6 +164,11 @@ q _ m =
     DocsMsg (Docs.QueriesMsg m)
 
 
+offError : WHttp.Error
+offError =
+    WHttp.ApiError { code = "queries_off", message = "Queries are switched off for this app." }
+
+
 aQuery : Q.Query
 aQuery =
     { name = "by-day", description = "Three days.", sql = "SELECT g FROM generate_series(1, 3) g", version = 2, latest = 2, deleted = False, why = "Newest first.", by = { kind = "user", name = "Ann" }, atMs = 1795000000000 - 120000 }
@@ -201,6 +209,17 @@ pages =
                     |> Expect.all
                         [ Query.find [ id "ws-queries-off" ] >> Query.has [ text "Queries are off: this app connects to its database as a superuser." ]
                         , Query.find [ class "ws-queries-warning" ] >> Query.has [ text "pg_logical_emit_message" ]
+                        ]
+        , test "queries off: the query's page offers no Run" <|
+            \_ ->
+                start (QueryPage "by-day")
+                    |> step (q "" (Q.GotQuery "by-day" (Ok aQuery)))
+                    |> step (q "by-day" (Q.GotRun "by-day" (Err offError)))
+                    |> Page.view
+                    |> Query.fromHtml
+                    |> Expect.all
+                        [ Query.hasNot [ id "ws-query-run" ]
+                        , Query.find [ id "ws-query-off" ] >> Query.has [ text "Queries are switched off for this app." ]
                         ]
         , test "a query's page: its SQL, Run the one primary action, its rows as a table, where it is used" <|
             \_ ->

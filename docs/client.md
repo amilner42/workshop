@@ -248,8 +248,11 @@ set `--workshop-offset` to the height of what the host draws above it.
 
 `Workshop.Views` (docs/workshop.md, "Views"): the views row in the Docs
 column (`#ws-views-row`: All docs, each view, + view), the view's line
-(List | Board `#ws-layout-list`/`#ws-layout-board`; on a phone the
-board's line repeats it and the bar's New is its plus alone, Edit view
+(List | Board `#ws-layout-list`/`#ws-layout-board`: on the list at
+every width, and in the board's bar from 1024px; under 1024px the board's
+bar hides them and the board's line shows its own,
+`#ws-board-layout-list`/`#ws-board-layout-board`, and the bar's New is
+its plus alone, Edit view
 `#ws-view-edit`), the board (`#ws-board`, a `ws-board-col-<tag>` a
 column: its tag, its count, its cards, "Nothing here." when empty, Show
 all on a phone, More on a wide screen), and a view's settings

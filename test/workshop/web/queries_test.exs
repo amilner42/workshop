@@ -241,7 +241,7 @@ defmodule Workshop.Web.QueriesTest do
   end
 
   @tag :pg_superuser
-  test "a role that could do more than read: off for everyone, with its reason, at the list and the run" do
+  test "a role that could do more than read: off for everyone at the list and the run; the reason to owners and the deployer" do
     owner = account("owner")
     member = account("member")
     _ = new_query(owner) |> ok!()
@@ -249,12 +249,27 @@ defmodule Workshop.Web.QueriesTest do
     Application.put_env(:workshop, :query_repo, Workshop.QueryAdminRepo)
 
     try do
-      assert %{"off" => off} = person_get(member, "/queries") |> ok!()
-      assert off =~ "superuser"
+      # A member and a builder: that queries are off, plainly.
+      assert %{"off" => "Queries are switched off for this app."} =
+               person_get(member, "/queries") |> ok!()
+
+      assert %{"off" => "Queries are switched off for this app."} =
+               agent_get("/queries", builder()) |> ok!()
+
       conn = person_post(member, "/queries/by-day/run", %{})
       assert {409, "queries_off"} = refused(conn)
+
+      assert Jason.decode!(conn.resp_body)["error"]["message"] ==
+               "Queries are switched off for this app."
+
+      # An owner and the deployer: why, and where to look.
+      assert %{"off" => off} = person_get(owner, "/queries") |> ok!()
+      assert off =~ "superuser" and off =~ "docs/host.md"
+      conn = person_post(owner, "/queries/by-day/run", %{})
       assert Jason.decode!(conn.resp_body)["error"]["message"] == off
-      assert {409, "queries_off"} = agent_post("/queries/by-day/run", %{}) |> refused()
+      conn = agent_post("/queries/by-day/run", %{})
+      assert {409, "queries_off"} = refused(conn)
+      assert Jason.decode!(conn.resp_body)["error"]["message"] == off
     after
       Application.put_env(:workshop, :query_repo, Workshop.QueryTestRepo)
       Workshop.Queries.Guard.forget(Workshop.QueryAdminRepo)

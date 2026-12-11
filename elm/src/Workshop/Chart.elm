@@ -78,13 +78,15 @@ type alias Run =
 
 
 {-| A query's rows as asked: on their way, here, the query's own failure
-(with when), or the door's refusal (no such query, too many runs).
+(with when), the door's refusal (no such query, too many runs), or
+queries switched off for this app (no Run again: it cannot help).
 -}
 type RunState
     = Running
     | Ran Run
     | Failed String Int
     | Refused String
+    | Off String
 
 
 
@@ -386,9 +388,15 @@ view ctx body =
                 [ Html.figcaption [ class "ws-chart-head" ]
                     [ Html.span [ class "ws-chart-title" ] [ Html.text (Maybe.withDefault spec.query spec.title) ]
                     , Html.span [ class "ws-chart-meta" ]
-                        [ Html.text (spec.query ++ ranAt ++ " · ")
-                        , Html.button [ A.type_ "button", class "ws-link-btn ws-chart-again", E.onClick (ctx.onAgain spec.query) ] [ Html.text "Run again" ]
-                        ]
+                        (case state of
+                            Just (Off _) ->
+                                [ Html.text spec.query ]
+
+                            _ ->
+                                [ Html.text (spec.query ++ ranAt ++ " · ")
+                                , Html.button [ A.type_ "button", class "ws-link-btn ws-chart-again", E.onClick (ctx.onAgain spec.query) ] [ Html.text "Run again" ]
+                                ]
+                        )
                     ]
                 , case state of
                     Nothing ->
@@ -399,6 +407,9 @@ view ctx body =
 
                     Just (Refused sentence) ->
                         Html.div [ class "ws-chart-body" ] [ sentinel Nothing, Html.p [ class "ws-chart-state ws-chart-error" ] [ Html.text sentence ] ]
+
+                    Just (Off sentence) ->
+                        Html.div [ class "ws-chart-body" ] [ Html.p [ class "ws-chart-state ws-chart-off" ] [ Html.text sentence ] ]
 
                     Just (Failed sentence _) ->
                         Html.div [ class "ws-chart-body" ]

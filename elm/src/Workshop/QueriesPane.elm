@@ -419,17 +419,21 @@ update ctx msg model =
                             s
 
                         Err e ->
-                            Refused
-                                (case Api.errorCode e of
-                                    "not_found" ->
-                                        "No saved query is named " ++ name ++ "."
+                            if Api.errorCode e == "queries_off" then
+                                Off (Api.errorMessage e)
 
-                                    "deleted" ->
-                                        "The query " ++ name ++ " is deleted."
+                            else
+                                Refused
+                                    (case Api.errorCode e of
+                                        "not_found" ->
+                                            "No saved query is named " ++ name ++ "."
 
-                                    _ ->
-                                        Api.errorMessage e
-                                )
+                                        "deleted" ->
+                                            "The query " ++ name ++ " is deleted."
+
+                                        _ ->
+                                            Api.errorMessage e
+                                    )
             in
             ( { model | runs = Dict.insert name state model.runs }, Cmd.none, Nothing )
 
@@ -608,6 +612,22 @@ docs n =
         "in " ++ String.fromInt n ++ " docs"
 
 
+{-| Whether queries are off for this app: the list said so, or a run of
+`name` was refused as off. Then nothing offers to run.
+-}
+isOff : Model -> String -> Bool
+isOff model name =
+    model.off
+        /= Nothing
+        || (case Dict.get name model.runs of
+                Just (Off _) ->
+                    True
+
+                _ ->
+                    False
+           )
+
+
 {-| Queries off on this database role (why, for everyone), and the
 owners' warnings.
 -}
@@ -734,7 +754,7 @@ detailView ctx model =
                         , title = q.name
                         , sub = "Query · saved by " ++ q.by.name ++ ", " ++ WTime.ago ctx.now q.atMs
                         , action =
-                            if q.deleted then
+                            if q.deleted || isOff model name then
                                 Html.text ""
 
                             else
@@ -871,6 +891,9 @@ resultView ctx model name =
 
             Just (Refused e) ->
                 Html.p [ class "ws-chart-state ws-chart-error" ] [ Html.text e ]
+
+            Just (Off e) ->
+                Html.p [ class "ws-chart-state ws-chart-off", id "ws-query-off" ] [ Html.text e ]
 
             _ ->
                 Html.div [ class "ws-skel ws-chart-skel" ] []

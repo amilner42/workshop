@@ -71,25 +71,27 @@ defmodule Workshop.Handlers.Queries do
   end
 
   # Whether queries may run on this database role (`Workshop.Queries.Guard`):
-  # the refusal for everyone; the warnings for an owner and the deployer.
+  # off for everyone (the reason and the pointer to the host's docs for
+  # those who can act on it); the warnings for an owner and the deployer.
   defp status(who) do
     repo = Queries.repo()
 
     case Workshop.Queries.Guard.check(repo, fn sql, params -> repo.query(sql, params) end) do
-      {:off, sentence} ->
-        {sentence, []}
-
-      {:ok, warnings} ->
-        {nil,
-         case who do
-           {:person, _, "owner"} -> warnings
-           {:agent, %{kind: "deployer"}} -> warnings
-           _ -> []
-         end}
+      {:off, sentence} -> {off_sentence(who, sentence), []}
+      {:ok, warnings} -> {nil, if(host_side?(who), do: warnings, else: [])}
     end
   rescue
     _ -> {nil, []}
   end
+
+  # An owner and the deployer can act on the host's setup: they read why
+  # queries are off and where to look; everyone else reads that they are.
+  defp host_side?({:person, _, "owner"}), do: true
+  defp host_side?({:agent, %{kind: "deployer"}}), do: true
+  defp host_side?(_), do: false
+
+  defp off_sentence(who, full),
+    do: if(host_side?(who), do: full, else: "Queries are switched off for this app.")
 
   def get_json(who, name, v) do
     with {:ok, who} <- who,
@@ -336,7 +338,7 @@ defmodule Workshop.Handlers.Queries do
             "You have run a lot of queries this minute. Try again in a minute.", 60}}
 
         {:off, sentence} ->
-          {:error, {:conflict, "queries_off", sentence}}
+          {:error, {:conflict, "queries_off", off_sentence(who, sentence)}}
       end
     end
   end

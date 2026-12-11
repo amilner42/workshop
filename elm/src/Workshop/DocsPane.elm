@@ -1389,8 +1389,9 @@ layoutSwitch =
     layoutSwitchWith True
 
 
-{-| List | Board; `ids` on the one copy a page shows at a time's main
-place (the board's line repeats it on a phone, without ids).
+{-| List | Board. The bar's copy has `#ws-layout-list` and
+`#ws-layout-board` (shown from 1024px); the board's line repeats it
+under 1024px as `#ws-board-layout-list` and `#ws-board-layout-board`.
 -}
 layoutSwitchWith : Bool -> Context -> Model -> Html Msg
 layoutSwitchWith ids ctx model =
@@ -1410,7 +1411,7 @@ layoutSwitchWith ids ctx model =
                                     id ("ws-layout-" ++ String.toLower label)
 
                                   else
-                                    A.attribute "data-layout" (String.toLower label)
+                                    id ("ws-board-layout-" ++ String.toLower label)
                                 , A.href (Route.toPath ctx.config.pageBase (Route.Docs (DocView slug (Just value))))
                                 , A.attribute "aria-current"
                                     (if on then
