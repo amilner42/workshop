@@ -945,6 +945,62 @@ defmodule Workshop.BinWorkshopTest do
       assert {_, 2} = live(c, ["view", "new"])
     end
 
+    test "searching: questions first, docs --q with snippets, a section alone", c do
+      body =
+        "Intro.\n\n## Approving\n\nAn owner approves a deploy by a tap.\n\n## Mail\n\nPostmark."
+
+      {_, 0} =
+        live(c, ["doc", "new", "--title", "Shipping", "--why", "A start.", "--text", body])
+
+      {_, 0} =
+        live(c, [
+          "doc",
+          "question",
+          "add",
+          "shipping",
+          "--text",
+          "Who can approve a deploy?",
+          "--why",
+          "Asked."
+        ])
+
+      {out, 0} = live(c, ["questions", "--q", "who approves deploys"])
+      found = Jason.decode!(out)
+      assert found["note"] == Workshop.Docs.note()
+      assert found["matched"] == "all"
+
+      assert [
+               %{
+                 "question" => "Who can approve a deploy?",
+                 "slug" => "shipping",
+                 "title" => "Shipping"
+               }
+             ] =
+               found["questions"]
+
+      {out, 0} = live(c, ["questions"])
+
+      assert [%{"slug" => "shipping", "questions" => ["Who can approve a deploy?"]}] =
+               Jason.decode!(out)["docs"]
+
+      {out, 0} = live(c, ["docs", "--q", "approves deploy"])
+      found = Jason.decode!(out)
+      assert found["matched"] == "all"
+      assert [%{"slug" => "shipping", "matched_in" => ["question", "body"]} = hit] = found["docs"]
+      assert [%{"heading" => "Approving", "text" => text}] = hit["snippets"]
+      assert text =~ "approves a deploy"
+
+      {out, 0} = live(c, ["doc", "get", "shipping", "--section", "approving"])
+      assert Jason.decode!(out)["section"]["text"] =~ "## Approving"
+
+      {out, 0} = live(c, ["doc", "get", "shipping", "--section", "Mail", "--raw"])
+      assert out == Workshop.Docs.note() <> "\n## Mail\n\nPostmark.\n"
+
+      assert {_, 5} = live(c, ["doc", "get", "shipping", "--section", "Billing"])
+      assert {_, 2} = live(c, ["doc", "history", "shipping", "--section", "Mail"])
+      assert {_, 2} = live(c, ["questions", "--offset", "x"])
+    end
+
     test "docs in the chat: --thread lines, questions, docs --q answers, send --chart", c do
       {out, 0} = live(c, ["send", "--new", "Signups", "--text", "Counting."])
       t = Jason.decode!(out)["thread"]["id"]

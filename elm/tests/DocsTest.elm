@@ -84,12 +84,12 @@ by =
 
 orientation : Docs.Item
 orientation =
-    { slug = "orientation", title = "Orientation: how we work here", tags = [], version = 1, orientation = True, by = { kind = "library", name = "The library" }, atMs = now - 3600000 }
+    { slug = "orientation", title = "Orientation: how we work here", tags = [], version = 1, orientation = True, by = { kind = "library", name = "The library" }, atMs = now - 3600000, matchedQuestions = [], snippets = [] }
 
 
 item : String -> String -> Docs.Item
 item slug title =
-    { slug = slug, title = title, tags = [ "area:ci" ], version = 3, orientation = False, by = by, atMs = now - 7200000 }
+    { slug = slug, title = title, tags = [ "area:ci" ], version = 3, orientation = False, by = by, atMs = now - 7200000, matchedQuestions = [], snippets = [] }
 
 
 doc : Int -> Int -> Docs.Doc

@@ -1189,6 +1189,20 @@ html.ws-viewer-open, html.ws-viewer-open body { overflow: hidden; }
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
 }
 .ws-doc-row:hover .ws-doc-row-title { text-decoration: underline; text-underline-offset: 2px; }
+/* A search's row (docs/client.md, "Docs"): the matched question first,
+   then the title, then up to two snippets under it, each two lines at
+   most; the matched words marked, quietly. */
+.ws-doc-row-q {
+  font-size: var(--fs-sm); font-weight: 600; line-height: 1.4; color: var(--fg-secondary); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+.ws-doc-row-snip {
+  font-size: var(--fs-sm); line-height: 1.45; color: var(--fg-muted); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+.ws-doc-row-head { font-weight: 600; color: var(--fg-secondary); }
+.ws-doc-row-head::after { content: "\00a0\00b7\00a0"; font-weight: 400; color: var(--fg-hint); }
+.ws-found-mark { background: color-mix(in oklab, var(--accent) 38%, transparent); color: var(--fg-strong); font-weight: 600; border-radius: 2px; padding: 0 1px; }
 .ws-doc-row-meta { display: flex; align-items: center; gap: 4px 10px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: var(--fs-xs); color: var(--ws-muted); }
 .ws-doc-tag { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: var(--fs-xs); font-weight: 600; color: var(--fg-secondary); }
 .ws-doc-tag.is-gone { color: var(--ws-muted); font-weight: 400; text-decoration: line-through; }

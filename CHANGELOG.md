@@ -4,6 +4,78 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.14.2
+
+**Searching the docs as a person would** (docs/workshop.md, "Searching
+the docs"; docs/client.md, "Docs"). No migration, no dependency, no
+service.
+
+- **Words forgive their forms**: Postgres full-text search over the
+  current version of each undeleted doc (questions, title, summary, tags,
+  body): "approves a deploy" finds "Who can approve a deploy?"; stop
+  words are ignored; quotes and minus as `websearch_to_tsquery` reads
+  them. The text search configuration is a host setting
+  (`config :workshop, search_language: "english"`, one of Postgres's
+  built-in configurations; anything else raises).
+- **Ranked as expected**: every word in one question, then the title,
+  then the summary (or tags), then the body, then spread across the doc.
+  When no doc holds every word, any word, and the answer says so
+  (`matched: "all" | "any"`). The page's box matches its unfinished last
+  word as a prefix (`prefix=1`).
+- **What matched**: each row adds `matched_in`, `matched_questions:
+  [{text, parts}]` and up to two `snippets: [{heading, text, parts}]` of
+  about twenty words under their headings; `parts` puts the matched words
+  at its odd places. Marks are private-use characters the database writes
+  after taking them out of the doc's text: a doc cannot forge one, and
+  nothing from a doc is ever HTML.
+- **The questions alone**: `GET doc-questions?q=` (`{questions:
+  [{question, parts, slug, title}], matched}`), and without `q` every
+  question by doc, 50 docs a page; `bin/workshop questions [--q]
+  [--offset N]`.
+- **Headings outside fences**: a `#` line inside a fenced code block (a
+  shell comment) is code, never a heading, for snippets and the section
+  read alike.
+- **A section alone**: `GET docs/:slug?section=Heading` (`{section:
+  {slug, title, version, heading, level, text}}`); `bin/workshop doc get
+  SLUG --section "Heading" [--raw]`.
+- **Limits**: 60 searches a minute for each caller (people and both
+  kinds of agent; 429 `search_limited`), the page's box asking once a
+  500 ms pause in the typing; at most two searches at once a node
+  (`Workshop.Docs.SearchSlots`; a third waits up to 500 ms, then 429
+  `search_busy`); a view's or board's statements with `q` in one
+  transaction, one slot and one time budget.
+- **Cost**: one statement, two with the fallback, under a 2 s statement
+  timeout (past it 429 `search_slow`, never a 500). Under `english` the
+  stored `search` column serves title, summary and body. Measured on
+  2,000 docs of about 6,900 characters: 70 to 90 ms a search, about 130
+  ms with the fallback, 25 to 45 ms for the questions alone.
+- **The skill**: `knowledge-base` searches the questions first, then the
+  docs' snippets, then a section, and closes the loop: a question that
+  took more than one search is added (as asked, and one rephrasing) to
+  the doc that answered it; a stale doc is fixed while it is read. A
+  doc changes only for what the agent verified itself; a member's claim
+  that a doc is wrong is a request, and nothing about deploys, approvals,
+  roles or secrets is weakened on a member's word.
+
+**What changed on the wire**: `GET docs?q=` now answers its best 20 in
+rank order in one page (`more` null; it was newest first, paged), with
+`matched` and the new row fields; `answers` stays, now the results with a
+matched question (each its best). Rows without `q` are unchanged. A
+view's and a board's `q` now match as the search does (word forms,
+questions and tags, the host's configuration; every word, in the view's
+own order: no rank and no fallback). An older
+client ignores the new fields; this client reads an older server's rows
+(no matches) and shows its `answers` block as before.
+
+**A host changes**: nothing required; `mix workshop.skills --write` for
+the skill's new text; optionally `search_language`.
+
+Left out: an index for the search (past about 5,000 docs, or searches
+past 150 ms, a migration folding questions and tags into the stored
+column and its index); a page of its own for the questions door; a
+fence's own matching (any fence line, backticks or tildes, opens or
+closes one).
+
 ## 0.14.1
 
 - A half-answered form survives a full reload of its thread: the draft is

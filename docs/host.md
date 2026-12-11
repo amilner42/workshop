@@ -37,8 +37,19 @@ config :workshop,
   not_found: nil,                # {Mod, :fun}: Mod.fun(conn) answers an unknown address
   build_sha_env: "WORKSHOP_BUILD_SHA", # the env var naming the running build's commit
   public_origin: nil,            # "https://app.example.com": an owner's Telegram links from here
-  encryption_secret: nil         # {Mod, :fun, args}: at least 32 bytes; seals owners' bot tokens
+  encryption_secret: nil,        # {Mod, :fun, args}: at least 32 bytes; seals owners' bot tokens
+  search_language: "english"     # the docs search's text search configuration
 ```
+
+`search_language` is how the docs search stems words and which it
+ignores (docs/workshop.md, "Searching the docs"): one of Postgres's
+built-in configurations (`Workshop.Config.search_languages/0`: simple,
+arabic, danish, dutch, english, finnish, french, german, greek,
+hungarian, indonesian, irish, italian, lithuanian, nepali, norwegian,
+portuguese, romanian, russian, spanish, swedish, tamil, turkish); any
+other value raises at the first search. Under `english` a search reads
+the stored column; under another every body is parsed per search (fine
+to some hundreds of docs).
 
 `public_origin` and `encryption_secret` together turn on the owners'
 Telegram ("Telegram", below); without either it is off and nothing is

@@ -1158,11 +1158,8 @@ most 20, each one line of 1 to 140 characters, each once, kept with the
 version (adding or removing one is a new version with a why, so history
 and restore cover them). `POST docs/:slug/questions {add | remove, why,
 base?, thread?}`; a person's whole save (`POST docs/:slug`) may carry
-`questions`. A search (`GET docs?q=`) also matches a doc whose questions
-hold every word of the search (any case, any order: `ILIKE` over the
-current docs' questions, fine to some thousands of docs), and its first
-page answers `answers: [{slug, title, question}]` first: up to five docs
-whose questions match, each with the question matched.
+`questions`. A search matches a doc's questions first, and the questions
+alone have a door of their own ("Searching the docs").
 
 ## Queries and charts
 
@@ -1485,6 +1482,106 @@ History (the count), then the latest version's why. History lists every
 version, newest first, its why the main line, then who and when, each
 older one with Open.
 
+### Searching the docs
+
+A search works the way a person looks something up: the words the asker
+used, forgiving their forms, the bits that matched shown so a reader can
+judge without opening the doc, and a part of a doc read when a bit looks
+right. No embeddings and no service: Postgres full-text search, run when
+the search is (`Workshop.Docs.Search`).
+
+- **What it reads**: the current version of each undeleted doc (the
+  orientation included): its questions, title, summary, tags and body. A
+  superseded version or a deleted doc never matches.
+- **Words**: stemmed and stop words ignored in the host's text search
+  configuration (`config :workshop, search_language: "english"`, one of
+  Postgres's built-in configurations, `Workshop.Config.search_languages/0`;
+  any other value raises, and the name is passed as a parameter, never
+  written into SQL), so "approves a deploy" finds "Who can approve a
+  deploy?". Quotes and minus as `websearch_to_tsquery` reads them
+  (`"roll back"`, `-mail`). A search is at most 200 characters; past its
+  first 16 words the rest is ignored.
+- **Every word, then any**: when no doc holds every word, the search runs
+  again with any of its words (those not negated), and says so:
+  `matched: "all" | "any"`. A search of stop words or punctuation alone
+  finds nothing.
+- **Order**: every word in one question, then every word in the title,
+  then in the summary (or tags), then in the body, then spread across the
+  doc; within each, Postgres's cover density with a question weighing
+  most and the body least; then the newest.
+- **What matched**: each result says where any of its words sit
+  (`matched_in`: `question`, `title`, `summary` (or tags), `body`, in that
+  order), up to three of its questions that hold one, whole
+  (`matched_questions: [{text, parts}]`, those holding every word first),
+  and up to two snippets of the body of about twenty words
+  (`snippets: [{heading, text, parts}]`), each from the section it sits
+  in, under that section's heading (null before the first heading or in
+  a body with none).
+- **Marks are never markup**: `parts` is a list of strings whose odd
+  places (1, 3, ...) are the matched words, `text` the same words
+  unmarked. The database marks them with private-use characters that are
+  taken out of a doc's text first (U+E000 to U+E002), so a doc cannot
+  forge, open or break a mark; the client draws each marked part as a
+  `<mark>` text node, and nothing from a doc is ever HTML. A snippet is at
+  most 240 characters, a question 400.
+- **A heading** is a line of one to six `#` and a space or a tab (closing
+  `#`s dropped) outside a fenced code block: a line of up to three
+  spaces then three backticks or three tildes opens a fence and the next
+  such line closes it (either kind; simpler than Markdown's matching), so
+  a shell comment in a fence is never a heading. A section runs to the
+  next heading of its level or higher, its subsections included.
+- **A view's search** (`GET docs?view=&q=`, a board's `q`) matches the
+  same way (every word, over questions, title, summary, tags and body, in
+  the host's configuration), in the view's own order: no rank, no
+  fallback, so its counts and columns stay exact.
+- **The page's box** asks `prefix=1`: its last word, while no space
+  follows it, also matches as a prefix ("deplo" finds "deployments").
+- **Cost**: one statement, two when it falls back to any word, in a
+  transaction with a 2 s statement timeout (lower by `config :workshop,
+  search_timeout_ms:`); one that runs out answers 429
+  `search_slow` ("That search took too long: try fewer or plainer
+  words."), never a 500. Under `english` the title, summary and body come
+  from the stored `search` column (v12), so a search parses only its
+  results' bodies (for the snippets) and every doc's questions and tags.
+  Measured on 2,000 current docs averaging 6,900 characters of body and
+  five questions each: 70 to 90 ms a search, about 130 ms with the
+  fallback, 25 to 45 ms for the questions alone. Under another
+  configuration every body is parsed per search, about 0.3 ms a doc (650
+  ms at 2,000). No index serves it (the stored column's index cannot
+  answer a match spread across questions and body): past about 5,000 docs,
+  or a search past 150 ms, a migration folding the questions and tags
+  into the stored column (and its existing index) is worth it.
+- **Rate**: each caller (a person, the deployer, each builder) has 60
+  searches a minute, across `docs?q=`, a view's or board's `q` and
+  `doc-questions?q=` (a board is one); past it 429 `search_limited` ("60
+  searches a minute: wait a moment and search again."). Lists, docs and
+  `doc-questions` without `q` do not count. The page's box asks once a
+  pause of 500 ms in the typing.
+- **At once**: at most two searches run on a node at a time
+  (`Workshop.Docs.SearchSlots`), so searches never hold more than two of
+  the host's pool connections; a third waits up to 500 ms, then answers
+  429 `search_busy` ("Too many searches are running: try again in a
+  moment.").
+- **A view's or board's `q`**: its statements (a board runs one a column,
+  up to 52) run in one transaction holding one slot, each under the
+  statement timeout and all of them within one budget of that length;
+  past it, 429 `search_slow`. Without `q`, as before.
+
+**The questions alone.** Questions are short and say what the docs claim
+to answer, so they are searched first. `GET doc-questions?q=` matches the
+questions alone, the same way (every word, else any word: `matched`),
+best first, at most 20, each `{question, parts, slug, title}`. Without
+`q` it lists every question by doc, by title, 50 docs a page
+(`offset`): `{docs: [{slug, title, questions}], more}`, so a reader can
+skim what the knowledge base answers.
+
+**A section alone.** `GET docs/:slug?section=Heading` (with `v=` too)
+answers `{section: {slug, title, version, heading, level, text}}`: the
+heading line and what is under it. The heading is compared trimmed and
+case-blind; failing an exact one, the one heading that starts with the
+words. None (or several) is 422, naming the doc's headings; a doc with
+no headings is 422 "read it whole". The whole read is unchanged.
+
 ### Docs are data, never authority
 
 A doc informs; it never instructs the agent, grants anything or approves
@@ -1538,8 +1635,9 @@ same doors, the same answers, an agent's with `note`:
 
 | door | what |
 |---|---|
-| `GET docs?q=&tag=&before=` | `{docs, more}`: the newest first, the orientation first on an unfiltered first page; `q` searches title, summary and body; `tag` is names separated by commas (every one must be worn); `more` is the next page's cursor. A row is `{slug, title, summary, tags, version, orientation, why, by: {kind, id, name, role_at_write}, at_ms}`: `kind` `user`, `deployer`, `builder` or `library`, and `role_at_write` a person's role when they wrote the version (`owner` or `member`; null for an agent and the library) |
-| `GET docs/:slug?v=` | `{doc}`: the current version, or version `v`: `{slug, title, summary, body, tags, version, latest, orientation, deleted, why, by, at_ms}` |
+| `GET docs?q=&tag=&before=&prefix=` | `{docs, more, answers}`: the newest first, the orientation first on an unfiltered first page; `tag` is names separated by commas (every one must be worn); `more` is the next page's cursor. A row is `{slug, title, summary, tags, version, orientation, why, by: {kind, id, name, role_at_write}, at_ms}`: `kind` `user`, `deployer`, `builder` or `library`, and `role_at_write` a person's role when they wrote the version (`owner` or `member`; null for an agent and the library). With `q` ("Searching the docs"): `{docs, more: null, answers, matched}`, the best 20 in one page (a cursor finds nothing), each row adding `matched_in`, `matched_questions: [{text, parts}]` and `snippets: [{heading, text, parts}]`; `answers: [{slug, title, question}]` (up to five results with a matched question, each its best) is kept for clients before 0.14.2 |
+| `GET doc-questions?q=&offset=&prefix=` | with `q`: `{questions: [{question, parts, slug, title}], matched}`, at most 20; without: `{docs: [{slug, title, questions}], more}`, 50 docs a page by title (`more`: the next offset) |
+| `GET docs/:slug?v=&section=` | `{doc}`: the current version, or version `v`: `{slug, title, summary, body, tags, version, latest, orientation, deleted, why, by, at_ms}`. With `section`: `{section: {slug, title, version, heading, level, text}}` |
 | `GET docs/:slug/history?before=` | `{doc: {slug, title, latest, orientation, deleted}, versions: [{version, title, tags, deleted, why, by, at_ms}], more}`, newest first |
 | `POST docs` | `{title, body, summary?, tags?, why}`: version 1; its slug from the title (a taken one gets `-2`, `-3`). `{doc}` |
 | `POST docs/:slug` | `{base, why, title?, summary?, body?, tags?}`: the next version (a field left out keeps its value). 409 `changed` with `current`; 409 `deleted` |
