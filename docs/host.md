@@ -122,8 +122,8 @@ Each entry is an atom (a function plug in the router), a module, or
 `{plug, opts}`. This defines the pipelines `:workshop_agent` and
 `:workshop_people` and the routes in `docs/workshop.md` ("The API").
 
-The host's own page routes, for the client's eight addresses, serve the
-app shell only to a role-holder:
+The host's own page routes, for the client's addresses, serve the app
+shell only to a role-holder:
 
 ```elixir
 scope "/", MyAppWeb do
@@ -132,6 +132,14 @@ scope "/", MyAppWeb do
   get "/workshop/t/:id", PageController, :workshop
   get "/workshop/releases", PageController, :workshop
   get "/workshop/agent", PageController, :workshop
+  get "/workshop/docs", PageController, :workshop
+  get "/workshop/docs/:slug", PageController, :workshop
+  get "/workshop/docs/:slug/history", PageController, :workshop
+  get "/workshop/docs/:slug/edit", PageController, :workshop
+  get "/workshop/docs/:slug/v/:n", PageController, :workshop
+  # The knowledge base's old addresses (before 0.10.0): the page shows the
+  # docs and puts their address in place. Keep them while links to them
+  # may be about.
   get "/workshop/knowledge", PageController, :workshop
   get "/workshop/knowledge/:id", PageController, :workshop
   get "/workshop/skills", PageController, :workshop
@@ -196,7 +204,7 @@ more for it.
 ```elixir
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
-  def up, do: Workshop.Migration.up(version: 11)
+  def up, do: Workshop.Migration.up(version: 12)
   # Never reverse the Workshop over what people wrote in it.
   def down, do: :ok
 end
@@ -252,8 +260,9 @@ issues anything.
 | 7 | my agent: `workshop_presence`, `workshop_agent_prefs`, `workshop_agent_requests`, `workshop_agent_events`, `workshop_agent_event_reads`; `workshop_messages.routed` (default false: no row rewritten), `routed_agent_id`, `move_agent_id`; a person's `move` among their kinds (the author check relaxed again) and a check keeping `move_agent_id` to a move, validated as it is added (a scan of `workshop_messages` under its lock). `down(version: 7)` drops them, the moves with them, and puts the author check back |
 | 8 | personal pins: `workshop_pins` (`(user_id, thread_id)`, `pinned_at`; goes with the account and the thread). `down(version: 8)` drops it |
 | 9 | an owner's Telegram: `workshop_telegram` (`user_id` the key, `REFERENCES users(id) ON DELETE CASCADE`; the sealed bot token, the bot's username, the paired chat, the pairing code's keyed digest and expiry, the two switches, a problem; docs/workshop.md, "Telegram"). `down(version: 9)` drops it, and refuses while it holds a row |
-| 10 | facts, the knowledge base: `workshop_truths` (its `search` column generated, GIN-indexed), `workshop_truth_tags`, `workshop_truth_links`, `workshop_truth_cites`, `workshop_truth_disputes`, `workshop_truth_events`, `workshop_truth_event_reads`; `workshop_messages.truth_id` and `workshop_threads.truth_id` (nullable); the author check and v5's builder check relaxed (`truth` an agent's kind, `dispute` either's) and one new check (`truth_id` exactly on those two kinds), validated as it is added (a scan of `workshop_messages` under its lock). `down(version: 10)` deletes the `truth` and `dispute` lines, puts both checks back as v9 had them and drops the rest ("Facts (v10)") |
+| 10 | facts, the knowledge base: `workshop_truths` (its `search` column generated, GIN-indexed), `workshop_truth_tags`, `workshop_truth_links`, `workshop_truth_cites`, `workshop_truth_disputes`, `workshop_truth_events`, `workshop_truth_event_reads`; `workshop_messages.truth_id` and `workshop_threads.truth_id` (nullable); the author check and v5's builder check relaxed (`truth` an agent's kind, `dispute` either's) and one new check (`truth_id` exactly on those two kinds), validated as it is added (a scan of `workshop_messages` under its lock). `down(version: 10)` deletes the `truth` and `dispute` lines, puts both checks back as v9 had them and drops the rest ("Facts (v10)"). From 0.10.0 nothing reads or writes these tables; a later release drops them |
 | 11 | SHA-256 commits: `workshop_releases_sha` relaxed from 40 lowercase hex to 40 or 64 (a check replaced by a wider one, validated as it is added: one scan of `workshop_releases` under its lock), so a host whose git uses SHA-256 can record a release. Nothing else, and nothing outside `workshop_releases`. `down(version: 11)` puts the 40-hex check back; it counts and refuses over any release recorded with a 64-hex commit, and with `drop_data: true` deletes those releases first ("SHA-256 commits (v11)") |
+| 12 | docs: `workshop_docs` (a row a version; its `search` column generated, GIN-indexed) and `workshop_doc_tags`, their checks and indexes (docs/workshop.md, "Docs", The rows). Two new, empty tables and nothing else: no column added to any table. `down(version: 12)` drops both; it counts and refuses over any tag and any doc version a person or an agent wrote (the library's seeded orientation is not counted), and with `drop_data: true` drops them anyway ("Docs (v12)") |
 
 Each `down(version: N)` above first locks, then counts, what it would
 take away: a table's rows, the rows whose value in a dropped column is
@@ -291,7 +300,7 @@ defmodule MyApp.Repo.Migrations.AdoptWorkshop do
     # Checks the tables are v1's shape and records version 1; nothing else.
     Workshop.Migration.adopt()
     # Then the later versions, as for any host.
-    Workshop.Migration.up(version: 11)
+    Workshop.Migration.up(version: 12)
   end
 
   # The tables held data before this migration: never drop them here.
@@ -398,7 +407,7 @@ Taking the strongest lock first leaves no such cycle: the migration only
 ever waits, and with `lock_timeout` it gives up whole and can be retried.
 
 **The exact contact with the host's `users` table**, adopting a v1-shaped
-database and then `up(version: 11)` in one migration, in the order the
+database and then `up(version: 12)` in one migration, in the order the
 statements run:
 
 | # | statement | lock on `users` | why |
@@ -415,7 +424,9 @@ statements run:
 | 10 | v8: `CREATE TABLE IF NOT EXISTS "workshop_pins"` (`REFERENCES "users"("id")`) | (held) | pins |
 | 11 | v9: `CREATE TABLE IF NOT EXISTS "workshop_telegram"` (`REFERENCES "users"("id") ON DELETE CASCADE`; a new, empty table: no scan of `users`) | (held) | an owner's Telegram |
 | 12 | v10: `CREATE TABLE IF NOT EXISTS` for `workshop_truths` (six references to `"users"("id")` in that one statement: `author_person`, `asked_by`, `confirmed_by`, `reviewed_by`, `pinned_by`, `ended_by`), `workshop_truth_tags`, `workshop_truth_links` (`by_person`), `workshop_truth_disputes` (`opened_by`, `opened_person`, `resolved_by`), `workshop_truth_events` (`actor_id`, `actor_person`), `workshop_truth_event_reads` (`user_id`), `workshop_truth_cites`, their checks and indexes; `ALTER TABLE` adding `workshop_messages.truth_id` and `workshop_threads.truth_id`; the author and builder checks replaced and one new check, validated by passes over `workshop_messages` | (held) | facts |
-| 13 | the stamp `COMMENT ON TABLE public.workshop_threads IS '10'`, then the commit | all released at the commit | the version |
+| 13 | v11: the release sha check replaced, validated by a pass over `workshop_releases` | (held) | SHA-256 commits |
+| 14 | v12: `CREATE TABLE IF NOT EXISTS "workshop_docs"` (`actor_user`, `actor_person`: `REFERENCES "users"("id")`) and `"workshop_doc_tags"` (`created_by`), their checks and indexes | (held) | docs |
+| 15 | the stamp `COMMENT ON TABLE public.workshop_threads IS '12'`, then the commit | all released at the commit | the version |
 
 So in one migration, **reads and writes of `users` wait from statement
 3 to the commit**: through the catalog changes on new, empty tables and
@@ -426,7 +437,7 @@ length grows with the Workshop's messages, never with `users`.
 `lock_timeout` bounds how long the migration waits for a lock, never how
 long it holds it.
 
-From an empty database `up(version: 11)` runs the same way: first, v1's
+From an empty database `up(version: 12)` runs the same way: first, v1's
 one statement on `users` itself, `ALTER TABLE users ADD COLUMN
 workshop_role text, ADD CONSTRAINT users_workshop_role_known CHECK
 (...)` (ACCESS EXCLUSIVE: no rewrite, one pass over `users` to check the
@@ -434,7 +445,7 @@ new, all-null column), and v2's drop (a no-op there); then v1's three
 tables and the rest.
 
 **A busy `users` table: two migrations, one kind of lock each.** For a
-host that cannot have reads of `users` wait through steps 3 to 13, split
+host that cannot have reads of `users` wait through steps 3 to 15, split
 the upgrade so each transaction holds at most one kind of lock on
 `users`:
 
@@ -455,9 +466,9 @@ end
 defmodule MyApp.Repo.Migrations.WorkshopToV10 do
   use Ecto.Migration
 
-  # v3..v10: SHARE ROW EXCLUSIVE on users from the first foreign key to the
+  # v3..v12: SHARE ROW EXCLUSIVE on users from the first foreign key to the
   # commit: writes to users wait, reads do not.
-  def up, do: Workshop.Migration.up(version: 11)
+  def up, do: Workshop.Migration.up(version: 12)
   def down, do: :ok
 end
 ```
@@ -473,7 +484,7 @@ exactly these two and holds what each touches.
 
 ## Keeping one owner
 
-`up(version: 11, keep_one_owner_index: true)` passes over v2 without
+`up(version: 12, keep_one_owner_index: true)` passes over v2 without
 dropping `users_one_workshop_owner`: the adoption with the least contact
 with `users` (no ACCESS EXCLUSIVE at all; only the later tables' foreign
 keys, SHARE ROW EXCLUSIVE). From an empty database it makes the index
@@ -657,11 +668,14 @@ and it listens on the same socket and lobby as the page.
   then `Workshop.Page.open`), comparing the whole route, never only the
   path (symptom otherwise: a release row changes the address but opens
   nothing on a narrow screen; docs/client.md, "Routes");
-- the app shell at the eight page addresses (the list, a thread, the
-  releases, "My agent", the knowledge base and one fact:
-  `<page_path>/knowledge` and `<page_path>/knowledge/<id>`, from 0.6.0;
-  the skills and one skill: `<page_path>/skills` and
-  `<page_path>/skills/<name>`, from 0.7.0), for a role-holder only;
+- the app shell at the page addresses (the list, a thread, the releases,
+  "My agent"; the docs, from 0.10.0: `<page_path>/docs`,
+  `<page_path>/docs/<slug>`, `<page_path>/docs/<slug>/v/<n>`,
+  `<page_path>/docs/<slug>/history` and `<page_path>/docs/<slug>/edit`,
+  which also serve `/docs/tags` and `/docs/new`; the knowledge base's old
+  `<page_path>/knowledge` and `<page_path>/knowledge/<id>`, which the page
+  sends on to the docs; the skills and one skill: `<page_path>/skills`
+  and `<page_path>/skills/<name>`, from 0.7.0), for a role-holder only;
 - the reader's role in the shell's first frame (`Workshop.role/1`) and in
   the host's `/me` (`Workshop.me/1`: `{role, unread}`);
 - optionally, for a member's "Waiting for ..." under a card, the owner's
@@ -858,43 +872,10 @@ defmodule MyApp.Repo.Migrations.WorkshopTruths do
 end
 ```
 
-**Then turn facts on, in a later deploy.** They are off until the host
-says so:
-
-```elixir
-config :workshop, truths: true   # default false
-```
-
-While off, a fact write is refused with 409 `truths_off`, "Facts are
-not turned on for this app yet." (`bin/workshop` exit 18), a fact list
-or search answers empty, and `whoami` and the people's list say
-`truths: "off"`; the exact answer of each door while off is in
-docs/workshop.md ("Facts", "Off until a host turns it on"): some are a
-404, as an unknown address is. Ship the migration first; once that
-deploy has reached every machine, ship the config line ("Rolling
-deploys", below).
-
-The doors are among `workshop_routes/1`'s (docs/workshop.md, "Facts").
-From 0.6.0 there are two page addresses to serve as the app shell, like
-the other Workshop routes: `<page_path>/knowledge` and
-`<page_path>/knowledge/:id` ("The router"); a host with tokens of its own
-may add `--warning-fg` (docs/client.md, "The tokens"; without it the
-secondary ink). No new overlay, port or Config field. Before 0.6.0 the
-page drew `truth` and `dispute` lines as quiet lines.
-
-### Rolling deploys
-
-Facts ship off, and the switch goes on in a later deploy than the one
-carrying v10 (and the library that knows it), never the same one, on a
-host with more than one machine. During a rolling deploy old and new
-machines answer side by side: a machine on a library before 0.4.0 would
-hand an agent a `dispute` line, or a withheld fact's `truth` line, as
-plain words (it knows nothing of withholding), and its page lacks the
-new keys. While the switch is off nothing is ever written that such a
-machine could mishandle; once every machine runs the new library, turning
-it on is safe. A single machine may ship both together. Turning it off
-again later hides every fact from every door at once (nothing is
-deleted).
+**From 0.10.0 the knowledge base is gone** ("Docs (v12)", below): v10
+is still part of every upgrade, and its tables are made, but nothing
+reads or writes them. Remove `config :workshop, truths: ...` from the
+host's config: nothing reads the key any more.
 
 **What v10 touches outside `workshop_*`**: five `CREATE TABLE` statements
 naming `users` (`workshop_truths`, `workshop_truth_links`,
@@ -924,10 +905,56 @@ A host whose `users` is busy keeps the two-migration pattern above
 `users` is instant, and the second holds only SHARE ROW EXCLUSIVE on it.
 
 `down(version: 10)` counts and refuses over facts, their rows, and any
-`truth` or `dispute` line, unless `drop_data: true`. A new `bin/workshop`
-against an old server: every fact command is a 404 (exit 4); `brief`
-says "This server has no facts yet (library before 0.4.0)." on stderr,
-knowing it from `whoami`, which names `truths` from 0.4.0 on.
+`truth` or `dispute` line, unless `drop_data: true`.
+
+## Docs (v12)
+
+Adopt v12 with a migration of its own:
+
+```elixir
+defmodule MyApp.Repo.Migrations.WorkshopDocs do
+  use Ecto.Migration
+  # Two new, empty tables: expand-only.
+  def up, do: Workshop.Migration.up(version: 12)
+  def down, do: :ok
+end
+```
+
+**What v12 touches outside `workshop_*`**: two `CREATE TABLE` statements
+naming `users`: `workshop_docs` (`actor_user` and `actor_person`) and
+`workshop_doc_tags` (`created_by`), three foreign keys to `users(id)`,
+each `ON DELETE SET NULL`. Each takes SHARE ROW EXCLUSIVE on `users`, no
+scan (the new tables are empty), held to the commit: writes to `users`
+wait for v12's length, a few catalog changes. No column, row or index of
+`users` changes, no ACCESS EXCLUSIVE on it, no statement names another
+host table, and v12 scans no table at all (its checks are on new, empty
+tables).
+
+**Then the page and the router.** The docs' doors are among
+`workshop_routes/1`'s (nothing to add). Serve the app shell at the docs'
+page addresses ("The router", above). The orientation doc is seeded with
+the library's starter text the first time docs are read; edit it to say
+what your app is and how you work. Nothing to configure, and nothing to
+turn on: docs are on for every role-holder.
+
+**What 0.10.0 removed**, and what a host changes:
+
+- the knowledge base: its pages, its doors (`/truths...`, `brief`), its
+  bell entries and Telegram lines, `bin/workshop`'s `brief`, `fact`,
+  `facts`, `truth`, `truths` and `send --cite`, the agent's note, and the
+  people's list's `truths` key. A host's `AGENTS.md` that says to run
+  `bin/workshop brief` says `bin/workshop orientation` instead.
+- `config :workshop, truths:`: remove it (it is not read).
+- the page routes `<page_path>/knowledge` and `<page_path>/knowledge/:id`
+  remain useful (old links land on the docs); add the docs' addresses.
+- v10's tables stay, unread and unwritten, so a rollback to 0.9 finds
+  them as it left them; a later release drops them (an expand-then-
+  contract in two releases).
+
+**Rolling deploys.** Old and new machines answer side by side for a
+moment: a machine still on 0.9 serves the knowledge base (its tables are
+there), a new one serves docs. Nothing a new machine writes is read by an
+old one, and the reverse: no switch to sequence.
 
 ## SHA-256 commits (v11)
 

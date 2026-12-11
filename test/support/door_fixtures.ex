@@ -1,7 +1,6 @@
-defmodule Workshop.TruthFixtures do
+defmodule Workshop.DoorFixtures do
   @moduledoc false
-  # Truths through the doors, as an agent and as people make them
-  # (docs/workshop.md, "Truths").
+  # The doors as an agent and as people call them.
   import Phoenix.ConnTest, only: [build_conn: 0, json_response: 2]
   import Workshop.ConnCase, only: [post: 3]
 
@@ -37,22 +36,6 @@ defmodule Workshop.TruthFixtures do
     agent_post("/messages", %{"title" => title, "text" => "Starting."}, token)
     |> ok!()
     |> get_in(["thread", "id"])
-  end
-
-  @doc "A truth saved by the agent in `thread`: its JSON."
-  def save(thread, attrs \\ %{}, token \\ Workshop.Fixtures.token()) do
-    body =
-      Map.merge(
-        %{
-          "thread_id" => thread,
-          "line" => "The gate command runs every suite.",
-          "use_when" => "Use this before saying a change passes.",
-          "tags" => ["deploy"]
-        },
-        attrs
-      )
-
-    agent_post("/truths", body, token) |> ok!() |> Map.fetch!("truth")
   end
 
   @doc "The error code and status of a refused request."

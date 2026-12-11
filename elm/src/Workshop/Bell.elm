@@ -91,10 +91,6 @@ type alias Item =
     , card : Bool
     , note : Bool
     , excerpt : String
-
-    -- A truth's entry (`kind` "truth"): what happened, `disputed`,
-    -- `flagged`, `resolved` or `pin_dropped`; Nothing for any other
-    , event : Maybe String
     }
 
 
@@ -324,6 +320,10 @@ heard value =
                 Ok "release" ->
                     False
 
+                -- A doc saved rings nothing (docs/workshop.md, "Docs").
+                Ok "doc" ->
+                    False
+
                 _ ->
                     True
 
@@ -407,10 +407,9 @@ itemDecoder =
         (D.oneOf [ D.field "card" D.bool, D.succeed False ])
         |> D.andThen
             (\item ->
-                D.map3 item
+                D.map2 item
                     (D.oneOf [ D.field "note" D.bool, D.succeed False ])
                     (D.oneOf [ D.field "excerpt" D.string, D.succeed "" ])
-                    (D.oneOf [ D.field "event" (D.nullable D.string), D.succeed Nothing ])
             )
 
 
@@ -566,9 +565,7 @@ groups entries =
 
 
 {-| An entry's disc: speech bubbles for a note someone left the reader, a
-rocket for a card waiting, a truth's event (a warning for one disputed or
-flagged, a check for one corrected, a pin for a pinned one replaced), else
-the agent's sparkles.
+rocket for a card waiting, else the agent's sparkles.
 -}
 avatarIcon : Item -> String
 avatarIcon item =
@@ -577,17 +574,6 @@ avatarIcon item =
 
     else if item.card then
         "rocket-launch"
-
-    else if item.kind == "truth" then
-        case item.event of
-            Just "resolved" ->
-                "check"
-
-            Just "pin_dropped" ->
-                "pin"
-
-            _ ->
-                "exclamation-triangle"
 
     else
         "sparkles"
@@ -602,7 +588,7 @@ itemView : Int -> Item -> Html Msg
 itemView now item =
     Html.a
         [ class "ws-bell-item"
-        , classList [ ( "is-unread", item.unread ), ( "is-card", item.card ), ( "is-note", item.note ), ( "is-truth", item.kind == "truth" ) ]
+        , classList [ ( "is-unread", item.unread ), ( "is-card", item.card ), ( "is-note", item.note ) ]
         , href item.path
         , attribute "data-kind" item.kind
         , attribute "data-subject" item.subject

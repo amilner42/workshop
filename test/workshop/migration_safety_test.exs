@@ -24,7 +24,7 @@ defmodule Workshop.MigrationSafetyTest do
   alias Workshop.Migration.{DataError, ShapeError}
 
   # The newest migration version: the one place this file names it.
-  @newest 11
+  @newest 12
   alias Workshop.MigrationRepo, as: Repo
 
   # A host migration whose up and down are whatever the test puts here.
@@ -260,7 +260,11 @@ defmodule Workshop.MigrationSafetyTest do
     ~S{CREATE TABLE IF NOT EXISTS "workshop_truth_links" ("id" bigserial, "from_id" bigint NOT NULL, CONSTRAINT "workshop_truth_links_from_id_fkey" FOREIGN KEY ("from_id") REFERENCES "workshop_truths"("id"), "to_id" bigint NOT NULL, CONSTRAINT "workshop_truth_links_to_id_fkey" FOREIGN KEY ("to_id") REFERENCES "workshop_truths"("id"), "note" text NOT NULL, "by_kind" text NOT NULL, "agent_id" bigint, CONSTRAINT "workshop_truth_links_agent_id_fkey" FOREIGN KEY ("agent_id") REFERENCES "workshop_agents"("id") ON DELETE SET NULL, "by_person" uuid, CONSTRAINT "workshop_truth_links_by_person_fkey" FOREIGN KEY ("by_person") REFERENCES "users"("id") ON DELETE SET NULL, "inserted_at" timestamp NOT NULL, PRIMARY KEY ("id"))},
     ~S{CREATE TABLE IF NOT EXISTS "workshop_truth_disputes" ("id" bigserial, "truth_id" bigint NOT NULL, CONSTRAINT "workshop_truth_disputes_truth_id_fkey" FOREIGN KEY ("truth_id") REFERENCES "workshop_truths"("id"), "thread_id" bigint, CONSTRAINT "workshop_truth_disputes_thread_id_fkey" FOREIGN KEY ("thread_id") REFERENCES "workshop_threads"("id") ON DELETE SET NULL, "opened_kind" text NOT NULL, "opened_by" uuid, CONSTRAINT "workshop_truth_disputes_opened_by_fkey" FOREIGN KEY ("opened_by") REFERENCES "users"("id") ON DELETE SET NULL, "opened_agent_id" bigint, CONSTRAINT "workshop_truth_disputes_opened_agent_id_fkey" FOREIGN KEY ("opened_agent_id") REFERENCES "workshop_agents"("id") ON DELETE SET NULL, "opened_person" uuid, CONSTRAINT "workshop_truth_disputes_opened_person_fkey" FOREIGN KEY ("opened_person") REFERENCES "users"("id") ON DELETE SET NULL, "reason" text, "state" text NOT NULL, "outcome" text, "resolved_by" uuid, CONSTRAINT "workshop_truth_disputes_resolved_by_fkey" FOREIGN KEY ("resolved_by") REFERENCES "users"("id") ON DELETE SET NULL, "resolved_at" timestamp, "inserted_at" timestamp NOT NULL, PRIMARY KEY ("id"))},
     ~S{CREATE TABLE IF NOT EXISTS "workshop_truth_events" ("id" bigserial, "kind" text NOT NULL, "truth_id" bigint NOT NULL, CONSTRAINT "workshop_truth_events_truth_id_fkey" FOREIGN KEY ("truth_id") REFERENCES "workshop_truths"("id"), "thread_id" bigint, CONSTRAINT "workshop_truth_events_thread_id_fkey" FOREIGN KEY ("thread_id") REFERENCES "workshop_threads"("id") ON DELETE SET NULL, "actor_id" uuid, CONSTRAINT "workshop_truth_events_actor_id_fkey" FOREIGN KEY ("actor_id") REFERENCES "users"("id") ON DELETE SET NULL, "actor_kind" text, "actor_agent_id" bigint, CONSTRAINT "workshop_truth_events_actor_agent_id_fkey" FOREIGN KEY ("actor_agent_id") REFERENCES "workshop_agents"("id") ON DELETE SET NULL, "actor_person" uuid, CONSTRAINT "workshop_truth_events_actor_person_fkey" FOREIGN KEY ("actor_person") REFERENCES "users"("id") ON DELETE SET NULL, "inserted_at" timestamp NOT NULL, PRIMARY KEY ("id"))},
-    ~S{CREATE TABLE IF NOT EXISTS "workshop_truth_event_reads" ("user_id" uuid, CONSTRAINT "workshop_truth_event_reads_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "last_event_id" bigint NOT NULL, PRIMARY KEY ("user_id"))}
+    ~S{CREATE TABLE IF NOT EXISTS "workshop_truth_event_reads" ("user_id" uuid, CONSTRAINT "workshop_truth_event_reads_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE, "last_event_id" bigint NOT NULL, PRIMARY KEY ("user_id"))},
+    # v12, docs: two statements naming users (docs/host.md, "Docs (v12)"):
+    # three foreign keys to users(id) between them.
+    ~S<CREATE TABLE IF NOT EXISTS "workshop_docs" ("id" bigserial, "base_id" bigint NOT NULL, "version" integer NOT NULL, "superseded" boolean DEFAULT false NOT NULL, "slug" text NOT NULL, "title" text NOT NULL, "summary" text, "body" text NOT NULL, "tags" text[] DEFAULT '{}'::text[] NOT NULL, "orientation" boolean DEFAULT false NOT NULL, "why" text NOT NULL, "actor_kind" text NOT NULL, "actor_role" text, "actor_user" uuid, CONSTRAINT "workshop_docs_actor_user_fkey" FOREIGN KEY ("actor_user") REFERENCES "users"("id") ON DELETE SET NULL, "actor_agent" bigint, CONSTRAINT "workshop_docs_actor_agent_fkey" FOREIGN KEY ("actor_agent") REFERENCES "workshop_agents"("id") ON DELETE SET NULL, "actor_person" uuid, CONSTRAINT "workshop_docs_actor_person_fkey" FOREIGN KEY ("actor_person") REFERENCES "users"("id") ON DELETE SET NULL, "deleted_at" timestamp, "inserted_at" timestamp NOT NULL, "search" tsvector GENERATED ALWAYS AS (setweight(to_tsvector('english'::regconfig, title), 'A') || setweight(to_tsvector('english'::regconfig, coalesce(summary, '')), 'B') || setweight(to_tsvector('english'::regconfig, body), 'C')) STORED, PRIMARY KEY ("id"))>,
+    ~S{CREATE TABLE IF NOT EXISTS "workshop_doc_tags" ("id" bigserial, "slug" text NOT NULL, "description" text NOT NULL, "color" text NOT NULL, "created_by" uuid, CONSTRAINT "workshop_doc_tags_created_by_fkey" FOREIGN KEY ("created_by") REFERENCES "users"("id") ON DELETE SET NULL, "inserted_at" timestamp NOT NULL, "updated_at" timestamp NOT NULL, PRIMARY KEY ("id"))}
   ]
 
   # From an empty database to the newest version: the catalog is read (at
@@ -405,6 +409,46 @@ defmodule Workshop.MigrationSafetyTest do
     # v11: v1's release sha check widened to 40 or 64 hex, on workshop_releases alone.
     ~S"""
     DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_releases_sha' AND conrelid = to_regclass('workshop_releases') AND pg_get_constraintdef(oid) LIKE '%{64}%') THEN ALTER TABLE workshop_releases DROP CONSTRAINT IF EXISTS workshop_releases_sha, ADD CONSTRAINT workshop_releases_sha CHECK (sha ~ '^([0-9a-f]{40}|[0-9a-f]{64})$'); END IF; END $$
+    """,
+    # v12: the docs' checks, on workshop_docs and workshop_doc_tags alone.
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_docs_version' AND conrelid = to_regclass('workshop_docs')) THEN ALTER TABLE workshop_docs ADD CONSTRAINT workshop_docs_version CHECK (version >= 1); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_docs_actor_role' AND conrelid = to_regclass('workshop_docs')) THEN ALTER TABLE workshop_docs ADD CONSTRAINT workshop_docs_actor_role CHECK (actor_role IS NULL OR (actor_kind = 'user' AND actor_role IN ('owner', 'member'))); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_docs_slug' AND conrelid = to_regclass('workshop_docs')) THEN ALTER TABLE workshop_docs ADD CONSTRAINT workshop_docs_slug CHECK (slug ~ '^[a-z0-9][a-z0-9-]{0,59}$'); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_docs_title' AND conrelid = to_regclass('workshop_docs')) THEN ALTER TABLE workshop_docs ADD CONSTRAINT workshop_docs_title CHECK (char_length(title) BETWEEN 1 AND 200 AND title !~ '[\x01-\x1f\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]'); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_docs_summary' AND conrelid = to_regclass('workshop_docs')) THEN ALTER TABLE workshop_docs ADD CONSTRAINT workshop_docs_summary CHECK (summary IS NULL OR (char_length(summary) BETWEEN 1 AND 255 AND summary !~ '[\x01-\x1f\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]')); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_docs_body' AND conrelid = to_regclass('workshop_docs')) THEN ALTER TABLE workshop_docs ADD CONSTRAINT workshop_docs_body CHECK (char_length(body) <= 100000 AND octet_length(body) <= 400000); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_docs_tags' AND conrelid = to_regclass('workshop_docs')) THEN ALTER TABLE workshop_docs ADD CONSTRAINT workshop_docs_tags CHECK (cardinality(tags) <= 16); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_docs_why' AND conrelid = to_regclass('workshop_docs')) THEN ALTER TABLE workshop_docs ADD CONSTRAINT workshop_docs_why CHECK (char_length(why) BETWEEN 1 AND 500 AND why !~ '[\x01-\x1f\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]'); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_docs_actor_kind' AND conrelid = to_regclass('workshop_docs')) THEN ALTER TABLE workshop_docs ADD CONSTRAINT workshop_docs_actor_kind CHECK (actor_kind IN ('user', 'deployer', 'builder', 'library')); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_docs_orientation_kept' AND conrelid = to_regclass('workshop_docs')) THEN ALTER TABLE workshop_docs ADD CONSTRAINT workshop_docs_orientation_kept CHECK (NOT (orientation AND deleted_at IS NOT NULL)); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_doc_tags_slug' AND conrelid = to_regclass('workshop_doc_tags')) THEN ALTER TABLE workshop_doc_tags ADD CONSTRAINT workshop_doc_tags_slug CHECK (slug ~ '^[a-z0-9][a-z0-9-]{0,31}(:[a-z0-9][a-z0-9-]{0,31})?$'); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_doc_tags_description' AND conrelid = to_regclass('workshop_doc_tags')) THEN ALTER TABLE workshop_doc_tags ADD CONSTRAINT workshop_doc_tags_description CHECK (char_length(description) BETWEEN 1 AND 280 AND description !~ '[\x01-\x1f\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]'); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_doc_tags_color' AND conrelid = to_regclass('workshop_doc_tags')) THEN ALTER TABLE workshop_doc_tags ADD CONSTRAINT workshop_doc_tags_color CHECK (color IN ('grey', 'blue', 'green', 'amber', 'red', 'pink', 'violet', 'ink')); END IF; END $$
     """
   ]
 
@@ -506,7 +550,7 @@ defmodule Workshop.MigrationSafetyTest do
 
     assert Enum.reject(statements, &String.starts_with?(&1, "SELECT")) == [
              "SET LOCAL lock_timeout = '5s'",
-             String.trim(List.last(@do_blocks)),
+             String.trim(Enum.find(@do_blocks, &(&1 =~ "{64}"))),
              "COMMENT ON TABLE public.workshop_threads IS '11'"
            ]
 
@@ -669,7 +713,7 @@ defmodule Workshop.MigrationSafetyTest do
       for {s, i} <- Enum.with_index(statements), String.starts_with?(s, "LOCK TABLE"), do: i
 
     first_count = Enum.find_index(statements, &String.starts_with?(&1, "SELECT count(*)"))
-    assert length(locks) == 23
+    assert length(locks) == 25
     assert Enum.max(locks) < first_count
     assert sums(db, "t.id, t.name") == before
 

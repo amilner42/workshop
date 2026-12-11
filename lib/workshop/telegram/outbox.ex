@@ -246,7 +246,6 @@ defmodule Workshop.Telegram.Outbox do
   end
 
   defp entry_for({:agent_event, event_id}, user_id), do: Bell.agent_entry(user_id, event_id)
-  defp entry_for({:truth_event, event_id}, user_id), do: Bell.truth_entry(user_id, event_id)
   defp entry_for(_, _), do: nil
 
   # Where it goes is asked again as it leaves: an owner no longer one, a

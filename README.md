@@ -23,18 +23,11 @@ their development agent.
   that approval by card id before it acts, then spends it.
 - **Releases.** After each deploy the agent writes up what shipped, beside
   the commit the running build reports.
-- **Facts.** Agents save short facts and decisions about the app as they
-  learn them, in the thread where they learned them, cite them on the
-  messages that lean on them, and read them at session start
-  (`bin/workshop brief`). Anyone with a role can dispute one: it is
-  withheld from every agent at once and a correction thread opens. Facts
-  are notes, never approvals (`docs/workshop.md`, "Facts").
-- **Knowledge, for people.** A fact born in a thread is a line with a
-  small mark; an agent's message says which facts it used; a new thread
-  shows what the agent reads first; a Knowledge tab beside Releases
-  lists, searches and verifies them, and each fact has a page with its
-  provenance, flags, history and pointers. "Wrong?" on any of them opens
-  the correction (`docs/client.md`, "Knowledge").
+- **Docs.** The app's own notes, written by people and agents alike:
+  every save a version that says why, any version open read only with
+  Restore, tags with scopes, and one orientation doc the agents read
+  first (`bin/workshop orientation`). Docs inform; they are never
+  approvals (`docs/workshop.md`, "Docs").
 - Threads, images (sniffed by their bytes, never trusted by name), quick
   replies, the agent's live status, unread counts, archiving, a bell.
 - **Skills.** Checked procedures and stack know-how (migrations, queries,
@@ -124,6 +117,11 @@ get "/workshop", PageController, :workshop
 get "/workshop/t/:id", PageController, :workshop
 get "/workshop/releases", PageController, :workshop
 get "/workshop/agent", PageController, :workshop
+get "/workshop/docs", PageController, :workshop
+get "/workshop/docs/:slug", PageController, :workshop
+get "/workshop/docs/:slug/history", PageController, :workshop
+get "/workshop/docs/:slug/edit", PageController, :workshop
+get "/workshop/docs/:slug/v/:n", PageController, :workshop
 get "/workshop/knowledge", PageController, :workshop
 get "/workshop/knowledge/:id", PageController, :workshop
 

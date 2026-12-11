@@ -574,9 +574,8 @@ defmodule Workshop.Store do
 
   @doc "A person's rename: the title, and the thread is named by a person from now on."
   def rename_thread(id, title) do
-    # A thread that names a truth it corrects keeps its computed name.
     case query!(
-           "UPDATE workshop_threads SET title = $2, named = true WHERE id = $1 AND truth_id IS NULL",
+           "UPDATE workshop_threads SET title = $2, named = true WHERE id = $1",
            [id, title]
          ) do
       %{num_rows: 1} -> :ok
@@ -593,7 +592,7 @@ defmodule Workshop.Store do
   """
   def agent_rename_thread(id, title, agent_id \\ nil) do
     case query!(
-           "UPDATE workshop_threads t SET title = $2 WHERE t.id = $1 AND NOT t.named AND t.truth_id IS NULL " <>
+           "UPDATE workshop_threads t SET title = $2 WHERE t.id = $1 AND NOT t.named " <>
              "AND ($3::bigint IS NULL OR #{owns_sql(3)})",
            [id, title, agent_id]
          ) do
@@ -1734,22 +1733,13 @@ defmodule Workshop.Store do
 
       moved =
         query!(
-          "UPDATE workshop_threads SET agent_id = $2 WHERE id = $1 AND truth_id IS NULL " <>
+          "UPDATE workshop_threads SET agent_id = $2 WHERE id = $1 " <>
             "AND ($2::bigint IS NULL OR EXISTS " <>
             "(SELECT 1 FROM workshop_agents a WHERE a.id = $2 AND #{@active_agent}))",
           [thread_id, agent_id]
         ).num_rows
 
-      # A thread that stays the deployer's for good (a correction thread,
-      # v9) is never moved: nothing is written.
-      if moved != 1 do
-        fixed? =
-          query!("SELECT 1 FROM workshop_threads WHERE id = $1 AND truth_id IS NOT NULL", [
-            thread_id
-          ]).num_rows == 1
-
-        repo().rollback(if fixed?, do: :fixed, else: :gone)
-      end
+      if moved != 1, do: repo().rollback(:gone)
 
       post(%{
         thread_id: thread_id,

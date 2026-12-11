@@ -3,16 +3,8 @@
 (function () {
   "use strict";
   var surfaces = [
-    "01b-born-line", "01c-line-states",
-    "02a-cited-collapsed", "02b-cited-expanded",
-    "03a-always-read-collapsed", "03b-always-read-expanded", "03c-always-read-member",
-    "04a-knowledge-live", "04b-knowledge-verify", "04c-knowledge-unreviewed",
-    "04d-knowledge-flagged", "04e-knowledge-ended", "04f-knowledge-empty",
-    "05-truth-page", "05b-truth-page-member", "05c-truth-page-ended",
-    "06a-correction-open", "06c-correction-disputer", "06d-correction-member",
-    "06b-correction-resolved", "06e-correction-kept",
-    "07a-dispute-ask", "07b-dispute-refused",
-    "08-bell", "08-row", "09-switch-off"
+    "01-list", "02-doc", "03-old-version", "04-history",
+    "05-edit", "05b-edit-preview", "06-orientation", "07-tags", "08-new"
   ];
   var params = new URLSearchParams(window.location.search);
   var scheme = params.get("scheme") === "dark" ? "dark" : "light";
@@ -24,7 +16,7 @@
     var nav = document.getElementById("g-nav");
     nav.hidden = false;
     var h = document.createElement("h1");
-    h.textContent = "Workshop gallery: the knowledge base";
+    h.textContent = "Workshop gallery: Docs";
     nav.appendChild(h);
     var list = document.createElement("ul");
     surfaces.forEach(function (name) {

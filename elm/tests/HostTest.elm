@@ -83,7 +83,7 @@ suite =
                     Expect.all
                         [ \_ -> html |> Query.find [ id "ws-tab-inbox" ] |> Query.has [ attribute (Html.Attributes.href "/admin/chat") ]
                         , \_ -> html |> Query.find [ id "ws-tab-releases" ] |> Query.has [ attribute (Html.Attributes.href "/admin/chat/releases") ]
-                        , \_ -> Expect.equal (Page.Go "/admin/chat/releases") out
+                        , \_ -> Expect.equal (Page.Go "/admin/chat/docs") out
                         ]
                         ()
             , test "with no owner's name (several owners, or none given), a member waits for an owner" <|
@@ -108,15 +108,13 @@ suite =
                             , reactions = []
                             , refs = []
                             , handoverRef = Nothing
-                            , truth = Nothing
-                            , cites = []
                             }
 
                         thread =
-                            { id = 7, title = "T", lastMessageMs = 0, lastMessageId = 9, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False, truthId = Nothing }
+                            { id = 7, title = "T", lastMessageMs = 0, lastMessageId = 9, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False }
 
                         ( landed, _, _ ) =
-                            Page.update (GotThread (Ok { role = "member", me = "m1", thread = thread, shortcuts = [], messages = [ card ], more = False, people = [], reactionKinds = [], correction = Nothing })) model
+                            Page.update (GotThread (Ok { role = "member", me = "m1", thread = thread, shortcuts = [], messages = [ card ], more = False, people = [], reactionKinds = [] })) model
                     in
                     Page.view landed
                         |> Query.fromHtml

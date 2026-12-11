@@ -7,7 +7,7 @@ defmodule Workshop.Web.SkillsPageTest do
   """
   use Workshop.ConnCase, async: false
 
-  import Workshop.TruthFixtures
+  import Workshop.DoorFixtures
 
   alias Workshop.Skills.Shown
 

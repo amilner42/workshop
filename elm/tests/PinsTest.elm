@@ -20,7 +20,7 @@ import Workshop.Route as Route
 
 thread : Int -> Int -> Bool -> Bool -> W.Thread
 thread n at pinned needsYou =
-    { id = n, title = "T" ++ String.fromInt n, lastMessageMs = at, lastMessageId = n, unread = 0, status = Nothing, needsYou = needsYou, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = pinned, truthId = Nothing }
+    { id = n, title = "T" ++ String.fromInt n, lastMessageMs = at, lastMessageId = n, unread = 0, status = Nothing, needsYou = needsYou, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = pinned }
 
 
 listed : Route.Route -> List W.Thread -> Page.Model
@@ -29,7 +29,7 @@ listed route threads =
         ( model, _ ) =
             Page.init Config.defaults route
     in
-    step (GotListing (Ok { role = "owner", me = "a", shortcuts = [], threads = threads, more = Nothing, people = [], truthsOn = False, skills = 0 })) model
+    step (GotListing (Ok { role = "owner", me = "a", shortcuts = [], threads = threads, more = Nothing, people = [], skills = 0 })) model
 
 
 step : Msg -> Page.Model -> Page.Model
@@ -104,8 +104,8 @@ suite =
 
                     opened pinned =
                         base
-                            |> step (GotListing (Ok { role = "owner", me = "a", shortcuts = [], threads = [ thread 1 3000 pinned False ], more = Nothing, people = [], truthsOn = False, skills = 0 }))
-                            |> step (GotThread (Ok { role = "owner", me = "a", thread = thread 1 3000 pinned False, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], correction = Nothing }))
+                            |> step (GotListing (Ok { role = "owner", me = "a", shortcuts = [], threads = [ thread 1 3000 pinned False ], more = Nothing, people = [], skills = 0 }))
+                            |> step (GotThread (Ok { role = "owner", me = "a", thread = thread 1 3000 pinned False, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [] }))
 
                     head model =
                         Page.view model |> Query.fromHtml |> Query.find [ id "ws-head-pin" ]

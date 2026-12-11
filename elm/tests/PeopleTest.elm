@@ -46,12 +46,12 @@ kim =
 
 message : Int -> Author -> String -> Message
 message n author body =
-    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, truth = Nothing, cites = [] }
+    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing }
 
 
 thread : W.Thread
 thread =
-    { id = 7, title = "Prompts", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False, truthId = Nothing }
+    { id = 7, title = "Prompts", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False }
 
 
 {-| The thread open for Sam (an owner), with the people and reactions the
@@ -63,7 +63,7 @@ opened messages =
         ( model, _ ) =
             Page.init Config.defaults (Route.Thread 7)
     in
-    step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = messages, more = False, people = people, reactionKinds = kinds, correction = Nothing })) model
+    step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = messages, more = False, people = people, reactionKinds = kinds })) model
 
 
 step : Msg -> Page.Model -> Page.Model
@@ -309,7 +309,7 @@ suite =
                         ( model, _ ) =
                             Page.init Config.defaults (Route.Thread 7)
                     in
-                    step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ message 1 kim "w" ], more = False, people = [], reactionKinds = [], correction = Nothing })) model
+                    step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ message 1 kim "w" ], more = False, people = [], reactionKinds = [] })) model
                         |> Page.view
                         |> Query.fromHtml
                         |> Query.findAll [ class "ws-react-add" ]

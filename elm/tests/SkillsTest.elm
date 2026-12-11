@@ -1,7 +1,7 @@
 module SkillsTest exposing (suite)
 
 {-| The library's skills, read only (docs/client.md, "Skills"): the third
-tab's label in both states of truths, the Truths | Skills switch, the
+tab's label beside Docs, the
 list and its search, a skill's page, the addresses, and the small
 Markdown reading that draws a skill as text, hostile input included.
 -}
@@ -44,8 +44,8 @@ config =
 
 
 listing : Bool -> Int -> W.Listing
-listing truths skills =
-    { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [], truthsOn = truths, skills = skills }
+listing _ skills =
+    { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [], skills = skills }
 
 
 step : Page.Msg -> Page.Model -> Page.Model
@@ -58,11 +58,11 @@ step msg model =
 
 
 start : Route.Route -> Bool -> Int -> Page.Model
-start route truths skills =
+start route _ skills =
     Page.init config route
         |> Tuple.first
         |> step (Tick (Time.millisToPosix 1795000000000))
-        |> step (GotListing (Ok (listing truths skills)))
+        |> step (GotListing (Ok (listing False skills)))
 
 
 html : Page.Model -> Query.Single Page.Msg
@@ -79,8 +79,8 @@ summaries =
 
 
 listed : Bool -> Page.Model
-listed truths =
-    start Route.Skills truths 3 |> step (SkillsMsg (Skills.GotList (Ok ( "0.7.0", summaries ))))
+listed _ =
+    start Route.Skills False 3 |> step (SkillsMsg (Skills.GotList (Ok ( "0.7.0", summaries ))))
 
 
 aSkill : Skills.Skill
@@ -121,7 +121,7 @@ addresses =
 tab : Test
 tab =
     describe "the third tab"
-        [ test "four sections in every combination: Knowledge while facts are on, Skills while skills exist, in that order" <|
+        [ test "Docs always, Skills while skills exist, in that order" <|
             \_ ->
                 let
                     labels truths skills =
@@ -131,13 +131,7 @@ tab =
                             |> Query.findAll [ class "ws-tab" ]
                             |> Query.count
                                 (Expect.equal
-                                    (2
-                                        + (if truths then
-                                            1
-
-                                           else
-                                            0
-                                          )
+                                    (3
                                         + (if skills > 0 then
                                             1
 
@@ -155,13 +149,13 @@ tab =
                     , \_ -> labels True 0
                     , \_ -> labels False 3
                     , \_ -> labels False 0
-                    , \_ -> has True 3 "knowledge" (Expect.equal 1)
+                    , \_ -> has True 3 "docs" (Expect.equal 1)
                     , \_ -> has True 3 "skills" (Expect.equal 1)
                     , \_ -> has True 0 "skills" (Expect.equal 0)
-                    , \_ -> has False 3 "knowledge" (Expect.equal 0)
+                    , \_ -> has False 0 "docs" (Expect.equal 1)
                     , \_ -> has False 3 "skills" (Expect.equal 1)
                     , \_ -> start Route.Inbox True 3 |> html |> Query.find [ id "ws-tab-skills" ] |> Query.has [ text "Skills", attribute (Html.Attributes.href "/workshop/skills") ]
-                    , \_ -> start Route.Inbox True 3 |> html |> Query.find [ id "ws-tab-knowledge" ] |> Query.has [ text "Knowledge", attribute (Html.Attributes.href "/workshop/knowledge") ]
+                    , \_ -> start Route.Inbox True 3 |> html |> Query.find [ id "ws-tab-docs" ] |> Query.has [ text "Docs", attribute (Html.Attributes.href "/workshop/docs") ]
                     , \_ -> start Route.Inbox True 3 |> html |> Query.findAll [ class "ws-tab" ] |> Query.index 3 |> Query.has [ id "ws-tab-skills" ]
                     ]
                     ()
@@ -183,7 +177,7 @@ tab =
             \_ ->
                 Expect.all
                     [ \_ -> start Route.Inbox True 3 |> html |> Query.find [ class "ws-sections" ] |> Query.has [ class "has-four" ]
-                    , \_ -> start Route.Inbox False 3 |> html |> Query.find [ class "ws-sections" ] |> Query.hasNot [ class "has-four" ]
+                    , \_ -> start Route.Inbox False 3 |> html |> Query.find [ class "ws-sections" ] |> Query.has [ class "has-four" ]
                     , \_ -> start Route.Inbox True 0 |> html |> Query.find [ class "ws-sections" ] |> Query.hasNot [ class "has-four" ]
                     ]
                     ()
@@ -199,11 +193,11 @@ tab =
                 Expect.all
                     [ \_ -> sel (listed False) "skills"
                     , \_ -> sel (listed True) "skills"
-                    , \_ -> notSel (listed True) "knowledge"
+                    , \_ -> notSel (listed True) "docs"
                     , \_ -> sel paged "skills"
-                    , \_ -> sel (start Route.Knowledge True 3) "knowledge"
-                    , \_ -> notSel (start Route.Knowledge True 3) "skills"
-                    , \_ -> notSel (start Route.Knowledge True 3) "inbox"
+                    , \_ -> sel (start (Route.Docs Route.DocList) True 3) "docs"
+                    , \_ -> notSel (start (Route.Docs Route.DocList) True 3) "skills"
+                    , \_ -> notSel (start (Route.Docs Route.DocList) True 3) "inbox"
                     ]
                     ()
         , test "nothing starts before the list says skills are shown; none shown, no pane" <|
@@ -221,14 +215,14 @@ tab =
 pane : Test
 pane =
     describe "the pane"
-        [ test "no Facts | Skills switch: each column heads its own list" <|
+        [ test "no switch between Docs and Skills: each column heads its own list" <|
             \_ ->
                 Expect.all
                     [ \_ -> listed True |> html |> Query.findAll [ id "ws-reads-switch" ] |> Query.count (Expect.equal 0)
-                    , \_ -> start Route.Knowledge True 3 |> html |> Query.findAll [ id "ws-reads-switch" ] |> Query.count (Expect.equal 0)
+                    , \_ -> start (Route.Docs Route.DocList) True 3 |> html |> Query.findAll [ id "ws-reads-switch" ] |> Query.count (Expect.equal 0)
                     , \_ -> listed True |> html |> Query.find [ class "ws-list" ] |> Query.has [ id "ws-skills", id "ws-sk-q" ]
-                    , \_ -> listed True |> html |> Query.find [ class "ws-list" ] |> Query.findAll [ id "ws-knowledge" ] |> Query.count (Expect.equal 0)
-                    , \_ -> start Route.Knowledge True 3 |> html |> Query.find [ class "ws-list" ] |> Query.findAll [ id "ws-skills" ] |> Query.count (Expect.equal 0)
+                    , \_ -> listed True |> html |> Query.find [ class "ws-list" ] |> Query.findAll [ id "ws-docs" ] |> Query.count (Expect.equal 0)
+                    , \_ -> start (Route.Docs Route.DocList) True 3 |> html |> Query.find [ class "ws-list" ] |> Query.findAll [ id "ws-skills" ] |> Query.count (Expect.equal 0)
                     ]
                     ()
         , test "the list: a row each, a link to its page, its name and what it is for; the note says whose copy agents load" <|

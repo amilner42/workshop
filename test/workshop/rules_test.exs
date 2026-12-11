@@ -951,6 +951,6 @@ defmodule Workshop.RulesTest do
                ~s("author_id":"u","name":"Bea","role":"member","text":"Ship it","replies":[],) <>
                ~s("file_ids":[3],"approval":{"message_id":41,"ref":"deploy-v538","title":"Ship v538",) <>
                ~s("state":"approved","approved_by_owner":true,"answered_by":null,"answered_at_ms":null},) <>
-               ~s("at_ms":5,"ref":null,"agent":null,"truth":null,"cites":[],"correction":null})
+               ~s("at_ms":5,"ref":null,"agent":null})
   end
 end

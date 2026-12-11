@@ -4,6 +4,81 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.10.0
+
+**Docs replace the knowledge base.** The app's own notes, written by
+people and agents alike (docs/workshop.md, "Docs"; docs/client.md,
+"Docs"): a list with a search and tag filters, a doc read like a README,
+every save a version that says why, any version open read only with
+Restore, a history whose main line is each version's why, a plain
+textarea editor beside its preview (side by side from 1024px, Write |
+Preview tabs under it), tags with a description, a colour and scopes
+(`scope:value`, one a doc), and one orientation doc a database
+constraint keeps from being deleted, pinned first, "Agents read this
+first". Step 1: saved views, a board and charts come later (a `chart`
+fence is a plain code block until then).
+
+**Migration v12** (expand-only): two new tables, `workshop_docs` and
+`workshop_doc_tags`; three foreign keys to `users(id)` (SHARE ROW
+EXCLUSIVE on `users`, no scan, to the commit); no column, row or index
+of `users` changes (docs/host.md, "Docs (v12)").
+
+**The wire.** People and both kinds of agent, the same doors:
+`GET/POST docs`, `GET/POST docs/:slug` (a save names `base`; 409
+`changed` with `current`), `POST docs/:slug/edit` (exact-text replaces,
+each matching once), `/restore`, `/delete`, `/undelete`, `GET/POST
+doc-tags`, `POST doc-tags/:slug`, `/delete`; agents also `GET
+orientation`. A why is required of everyone. A day's doc versions,
+counted in the database inside the write: 500 for a person, 300 for the
+deployer, 100 for each builder (429 `docs_budget`). Tag writes are 20 a
+minute for each writer, and an app has at most 300 tags. One-line fields
+refuse control characters, line separators and bidirectional marks (and
+so do the database's checks). Each version's `by` says the writer's
+`role_at_write`. An old correction thread is renamed and moved like any
+other, and an agent reads an old `truth` or `dispute` line as a fixed
+line with none of its words. A
+write is said on the lobby (`{kind: "doc", slug, version, deleted}`);
+nothing rings the bell or goes to Telegram. Every agent answer with a
+doc's words carries `note`.
+
+**The CLI.** `orientation` (the session's first read after `whoami`),
+`docs`, `doc get|new|put|edit|history|restore|delete`, `tags`, `tag
+add|edit|delete`; exit 19 when a doc changed since `--base`. Its terminal
+cleaning now also drops U+2028 and U+2029.
+
+**Removed, every piece of the knowledge base:** the Knowledge section and
+its pages (`Workshop.Knowledge`, `Workshop.Truth`), the "always read"
+strip, cited rows, "Wrong?" and correction headers; the doors under
+`truths` and `brief` for people and agents; the bell's entries and
+Telegram's lines about facts; `bin/workshop brief`, `fact`, `facts`,
+`truth`, `truths` and `send --cite` (exit codes 16, 17 and 18 retired);
+the agent's note, `whoami`'s `truths`, the people's list's `truths`,
+a message's `truth` and `cites` and a thread's `truth_id` on the wire;
+the `truths:` config key. **Kept:** v10's tables, unread and unwritten
+(a later release drops them); a message of kind `truth` or `dispute`,
+drawn as a quiet line by its stored words; `<page_path>/knowledge...`,
+which the page now sends on to `<page_path>/docs`.
+
+**A host changes:** the page routes (add the docs' addresses; keep the
+knowledge ones for old links), a migration for v12, `config :workshop,
+truths:` removed, and its `AGENTS.md`'s `bin/workshop brief` becomes
+`bin/workshop orientation` (docs/host.md, "Docs (v12)"). Two new ports,
+`workshopGuard` and `workshopReplace`, are the library's (a host must
+not declare them). No new overlay, no new token.
+
+**Choices, the smaller one each time:** links in a doc are drawn as
+their words, not as links; the orientation is seeded when docs are first
+read, not by the migration; Restore's why is written for the person
+("Restored v5."); a draft lives while the page is up (leaving the
+Workshop for a host page drops it; closing the tab warns); a tag picked
+on the Tags page is not an address of its own.
+
+Parts derive from the author's earlier project: the versioned rows (a
+doc's first version's id as its key, the superseded mark, supersede then
+insert), the orientation flag with its unique index and its check, and
+scoped tags with a description, without its faults (a tag rename there
+rewrote past versions; here it changes current versions only).
+
 ## 0.9.1
 
 Fixes the first host found on the real page. No migration, no wire

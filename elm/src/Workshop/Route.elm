@@ -1,11 +1,13 @@
-module Workshop.Route exposing (Route(..), fromPath, fromUrl, toPath)
+module Workshop.Route exposing (DocsAt(..), Route(..), docSlug, fromPath, fromUrl, toPath)
 
 {-| Where in the Workshop: the Inbox (`<base>`), one thread
 (`<base>/t/:id`), the releases (`<base>/releases`), the reader's own
-agent's panel (`<base>/agent`), the knowledge base (`<base>/knowledge`),
-one truth (`<base>/knowledge/:id`), the library's skills (`<base>/skills`)
-or one skill (`<base>/skills/:name`, `workshop-` and lowercase letters,
-digits and hyphens). The base is the
+agent's panel (`<base>/agent`), the docs (`<base>/docs`; `DocsAt` names
+where in them), the library's skills (`<base>/skills`) or one skill
+(`<base>/skills/:name`, `workshop-` and lowercase letters, digits and
+hyphens). An address of the knowledge base before docs
+(`<base>/knowledge...`) is `OldKnowledge`: the page shows the docs and
+puts their address in its place. The base is the
 host's (`Config.pageBase`, `/workshop` by default). Any other address
 under the base is no Workshop address (`Nothing`): the host's unknown page.
 -}
@@ -19,10 +21,47 @@ type Route
     | Releases
     | Release String
     | MyAgent
-    | Knowledge
-    | Truth Int
+    | Docs DocsAt
+    | OldKnowledge
     | Skills
     | Skill String
+
+
+{-| Where in the docs: the list (`/docs`), the tags (`/docs/tags`), a new
+doc's editor (`/docs/new`), a doc (`/docs/<slug>`), one of its versions
+(`/docs/<slug>/v/<n>`), its history (`/docs/<slug>/history`) or its editor
+(`/docs/<slug>/edit`). A slug is lowercase letters, digits and hyphens,
+60 at most; `tags` and `new` are never a doc's.
+-}
+type DocsAt
+    = DocList
+    | DocTags
+    | DocNew
+    | DocPage String
+    | DocVersion String Int
+    | DocHistory String
+    | DocEdit String
+
+
+{-| The doc an address is about, if any.
+-}
+docSlug : DocsAt -> Maybe String
+docSlug at =
+    case at of
+        DocPage s ->
+            Just s
+
+        DocVersion s _ ->
+            Just s
+
+        DocHistory s ->
+            Just s
+
+        DocEdit s ->
+            Just s
+
+        _ ->
+            Nothing
 
 
 {-| The Workshop address a URL names, if any. The query and the fragment
@@ -87,11 +126,11 @@ fromPath base path =
         Just [ "agent" ] ->
             Just MyAgent
 
-        Just [ "knowledge" ] ->
-            Just Knowledge
+        Just ("knowledge" :: _) ->
+            Just OldKnowledge
 
-        Just [ "knowledge", id ] ->
-            String.toInt id |> Maybe.andThen positive |> Maybe.map Truth
+        Just ("docs" :: rest) ->
+            docsAt rest |> Maybe.map Docs
 
         Just [ "skills" ] ->
             Just Skills
@@ -107,6 +146,57 @@ fromPath base path =
             String.toInt id |> Maybe.map Thread
 
         _ ->
+            Nothing
+
+
+docsAt : List String -> Maybe DocsAt
+docsAt rest =
+    case rest of
+        [] ->
+            Just DocList
+
+        [ "tags" ] ->
+            Just DocTags
+
+        [ "new" ] ->
+            Just DocNew
+
+        [ slug ] ->
+            ifSlug slug DocPage
+
+        [ slug, "history" ] ->
+            ifSlug slug DocHistory
+
+        [ slug, "edit" ] ->
+            ifSlug slug DocEdit
+
+        [ slug, "v", n ] ->
+            String.toInt n
+                |> Maybe.andThen positive
+                |> Maybe.andThen (\v -> ifSlug slug (\s -> DocVersion s v))
+
+        _ ->
+            Nothing
+
+
+ifSlug : String -> (String -> DocsAt) -> Maybe DocsAt
+ifSlug slug make =
+    case String.uncons slug of
+        Just ( first, _ ) ->
+            if
+                String.length slug
+                    <= 60
+                    && first
+                    /= '-'
+                    && String.all (\c -> (Char.isLower c && Char.isAlpha c) || Char.isDigit c || c == '-') slug
+                    && not (List.member slug [ "tags", "new" ])
+            then
+                Just (make slug)
+
+            else
+                Nothing
+
+        Nothing ->
             Nothing
 
 
@@ -176,11 +266,34 @@ toPath base route =
         MyAgent ->
             root ++ "/agent"
 
-        Knowledge ->
-            root ++ "/knowledge"
+        Docs at ->
+            root
+                ++ "/docs"
+                ++ (case at of
+                        DocList ->
+                            ""
 
-        Truth id ->
-            root ++ "/knowledge/" ++ String.fromInt id
+                        DocTags ->
+                            "/tags"
+
+                        DocNew ->
+                            "/new"
+
+                        DocPage s ->
+                            "/" ++ s
+
+                        DocVersion s n ->
+                            "/" ++ s ++ "/v/" ++ String.fromInt n
+
+                        DocHistory s ->
+                            "/" ++ s ++ "/history"
+
+                        DocEdit s ->
+                            "/" ++ s ++ "/edit"
+                   )
+
+        OldKnowledge ->
+            root ++ "/docs"
 
         Skills ->
             root ++ "/skills"

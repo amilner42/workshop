@@ -180,7 +180,6 @@ defmodule Workshop.Handlers.People do
          {"threads", listed(shown, now_ms, owner?)},
          {"more", more_json(next)},
          {"people", people_json()},
-         truths_switch(),
          skills_count()
        ])}
     end
@@ -208,7 +207,6 @@ defmodule Workshop.Handlers.People do
          {"threads", listed(page, now_ms, owner?)},
          {"more", more_json(next_cursor(more?, page))},
          {"people", people_json()},
-         truths_switch(),
          skills_count()
        ])}
     end
@@ -242,7 +240,6 @@ defmodule Workshop.Handlers.People do
          {"threads", listed(shown, now_ms, owner?)},
          {"more", more_json(next)},
          {"people", people_json()},
-         truths_switch(),
          skills_count()
        ])}
     end
@@ -283,25 +280,19 @@ defmodule Workshop.Handlers.People do
       page = @store.messages(thread.id, before, page_size() + 1)
       more? = length(page) > page_size()
       page = if more?, do: Enum.drop(page, 1), else: page
-      # What each line carries of truths (docs/workshop.md, "Truths").
-      page = Workshop.Handlers.Truths.people_lines(page)
 
       {:ok,
        ok([
          {"role", role},
          {"me", user_id},
          {"thread",
-          Wire.thread_json(thread, 0, now_ms,
-            starter: may_move?(user_id, role, thread),
-            truth_id: correction_of(thread.id)
-          )},
+          Wire.thread_json(thread, 0, now_ms, starter: may_move?(user_id, role, thread))},
          {"shortcuts", shortcuts_json(role)},
          {"messages", Enum.map(page, &Wire.message_json(&1, nil))},
          {"more", more?},
          {"people", people_json()},
          {"reactions", Wire.reaction_kinds_json()},
-         {"pinned", @store.pinned?(user_id, thread.id)},
-         {"correction", Workshop.Handlers.Truths.people_correction(thread.id, {user_id, role})}
+         {"pinned", @store.pinned?(user_id, thread.id)}
        ])}
     end
   end
@@ -310,25 +301,10 @@ defmodule Workshop.Handlers.People do
   def may_move?(user_id, role, thread),
     do: role == "owner" or (thread.created_by != nil and thread.created_by == user_id)
 
-  # Whether the knowledge base is on (docs/workshop.md, "Truths"): the
-  # people's client draws its Knowledge tab and truth pieces only then.
-  defp truths_switch, do: {"truths", if(Workshop.Truths.on?(), do: "on", else: "off")}
-
   # How many library skills the page may show (`GET skills`).
   defp skills_count, do: {"skills", Workshop.Skills.Shown.count()}
 
-  # The list's rows, each saying which truth it corrects (`truth_id`, the
-  # server's own column; null for any other thread): one read for the page.
-  defp listed(rows, now_ms, owner?) do
-    corrections = Workshop.Handlers.Truths.correction_ids(Enum.map(rows, & &1.thread.id))
-
-    Enum.map(rows, fn row ->
-      Wire.listed_json(row, now_ms, owner?, truth_id: Map.get(corrections, row.thread.id))
-    end)
-  end
-
-  defp correction_of(thread_id),
-    do: Map.get(Workshop.Handlers.Truths.correction_ids([thread_id]), thread_id)
+  defp listed(rows, now_ms, owner?), do: Enum.map(rows, &Wire.listed_json(&1, now_ms, owner?))
 
   defp people_json do
     Enum.map(@store.role_holders(), fn {id, name} -> object([{"id", id}, {"name", name}]) end)
@@ -420,6 +396,13 @@ defmodule Workshop.Handlers.People do
   @doc "Spend one of the account's minute of acts (`:ok`, or the 429 to answer)."
   def acting(user_id),
     do: allow([{"workshop_act:" <> user_id <> ":minute", acts_per_minute(), 60}])
+
+  @doc "Spend one of a writer's minute of doc tag writes (people and agents)."
+  def tagging(key),
+    do:
+      allow([
+        {"workshop_doc_tag:" <> key <> ":minute", Workshop.Docs.tag_writes_per_minute(), 60}
+      ])
 
   @doc "A day's or the store's budget spent: the sentence, an hour to wait."
   def over_budget(sentence), do: {:limited, "workshop_budget", sentence, 3600}
@@ -529,10 +512,7 @@ defmodule Workshop.Handlers.People do
            ok([
              {"message", Wire.message_json(message, client_ref)},
              {"thread",
-              Wire.thread_json(thread, 0, now_ms,
-                starter: may_move?(user_id, role, thread),
-                truth_id: correction_of(thread.id)
-              )}
+              Wire.thread_json(thread, 0, now_ms, starter: may_move?(user_id, role, thread))}
            ])}
 
         {:error, sentence} ->
@@ -870,10 +850,7 @@ defmodule Workshop.Handlers.People do
       {"path", note.path},
       {"latest_ms", note.latest_ms},
       {"unread", note.unread},
-      {"card", note.card},
-      # A truth's entry: what happened (`disputed`, `flagged`, `resolved`,
-      # `pin_dropped`); null for every other entry.
-      {"event", Map.get(note, :event)}
+      {"card", note.card}
     ])
   end
 
@@ -895,7 +872,7 @@ defmodule Workshop.Handlers.People do
 
       agents? =
         Enum.any?(marks, fn {subject, _} ->
-          String.starts_with?(subject, "agent-") or String.starts_with?(subject, "truth-")
+          String.starts_with?(subject, "agent-")
         end)
 
       if ids != [] or agents?, do: tell_read(user_id, ids)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The dev-only gallery of the knowledge base's pieces (docs/client.md,
+# The dev-only gallery of the Docs surfaces (docs/client.md,
 # "The gallery"): builds elm/gallery/gallery.js (not committed) and prints
 # the page to open. Run `npm ci` once first.
 set -euo pipefail

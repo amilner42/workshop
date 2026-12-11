@@ -12,7 +12,7 @@ defmodule Workshop.MigrationTest do
   use ExUnit.Case, async: false
 
   # The newest migration version: the one place this file names it.
-  @newest 11
+  @newest 12
 
   alias Workshop.MigrationRepo, as: Repo
 
@@ -740,7 +740,7 @@ defmodule Workshop.MigrationTest do
     assert_raise Postgrex.Error, fn -> release.("v2", sha256) end
 
     run(db, [{2, Workshop.LibraryMigrationV11}], :up)
-    assert version(db) == [["#{@newest}"]]
+    assert version(db) == [["11"]]
     assert q(db, "SELECT sha FROM workshop_releases") == [[sha1]]
 
     # Only the check changed: v10's shape with the one definition widened.
@@ -777,7 +777,7 @@ defmodule Workshop.MigrationTest do
       end
 
     assert error.message =~ "workshop_releases.sha: 1 row would lose a value"
-    assert version(db) == [["#{@newest}"]]
+    assert version(db) == [["11"]]
 
     run(db, [{2, Workshop.LibraryMigrationV11DropData}], :down, to: 2)
     assert version(db) == [["10"]]
@@ -789,5 +789,74 @@ defmodule Workshop.MigrationTest do
     run(db, [{2, Workshop.LibraryMigrationV11}], :down, to: 2)
     assert version(db) == [["10"]]
     assert shape(db) == v10
+  end
+
+  test "v12 adds the docs tables alone; the orientation cannot be deleted; down refuses people's docs" do
+    db = fresh("workshop_test_migration_v12")
+    run(db, [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigrationV11}], :up)
+    v11 = shape(db)
+    q(db, "INSERT INTO users (id, name) VALUES ('00000000-0000-0000-0000-0000000000d1', 'di')")
+
+    run(db, [{2, Workshop.LibraryMigrationV12}], :up)
+    assert version(db) == [["12"]]
+
+    assert Enum.reject(shape(db).columns, &(hd(&1) in ["workshop_docs", "workshop_doc_tags"])) ==
+             v11.columns
+
+    doc = fn slug, extra ->
+      q(
+        db,
+        "INSERT INTO workshop_docs (base_id, version, slug, title, body, why, actor_kind, actor_user, inserted_at#{extra.cols}) " <>
+          "VALUES (currval('workshop_docs_id_seq'::regclass), 1, '#{slug}', 'T', 'b', 'w', 'user', " <>
+          "'00000000-0000-0000-0000-0000000000d1', now()#{extra.vals}) RETURNING id"
+      )
+    end
+
+    # base_id points at its own id (currval after nextval in the same row).
+    q(db, "SELECT nextval('workshop_docs_id_seq'::regclass)")
+    doc.("orientation", %{cols: ", orientation", vals: ", true"})
+
+    # The orientation may never be deleted, and there is one.
+    assert_raise Postgrex.Error, fn ->
+      q(db, "UPDATE workshop_docs SET deleted_at = now() WHERE orientation")
+    end
+
+    q(db, "SELECT nextval('workshop_docs_id_seq'::regclass)")
+
+    assert_raise Postgrex.Error, fn ->
+      doc.("second", %{cols: ", orientation", vals: ", true"})
+    end
+
+    # The checks: a slug's shape, a why on every version, the actor kinds.
+    q(db, "SELECT nextval('workshop_docs_id_seq'::regclass)")
+    assert_raise Postgrex.Error, fn -> doc.("Bad Slug", %{cols: "", vals: ""}) end
+
+    assert_raise Postgrex.Error, fn ->
+      doc.("ok", %{cols: ", tags", vals: ", array_fill('t'::text, ARRAY[17])"})
+    end
+
+    q(
+      db,
+      "INSERT INTO workshop_doc_tags (slug, description, color, inserted_at, updated_at) VALUES ('area:ops', 'd', 'blue', now(), now())"
+    )
+
+    assert_raise Postgrex.Error, fn ->
+      q(
+        db,
+        "INSERT INTO workshop_doc_tags (slug, description, color, inserted_at, updated_at) VALUES ('Area', 'd', 'blue', now(), now())"
+      )
+    end
+
+    # A person's row or a tag is a loss: down refuses, drop_data takes them.
+    error =
+      assert_raise Workshop.Migration.DataError, fn ->
+        run(db, [{2, Workshop.LibraryMigrationV12}], :down, to: 2)
+      end
+
+    assert error.message =~ "workshop_doc"
+    run(db, [{2, Workshop.LibraryMigrationV12DropData}], :down, to: 2)
+    assert version(db) == [["11"]]
+    assert shape(db) == v11
+    assert q(db, "SELECT count(*) FROM users") == [[1]]
   end
 end
