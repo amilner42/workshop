@@ -105,7 +105,7 @@ suite =
                     opened pinned =
                         base
                             |> step (GotListing (Ok { role = "owner", me = "a", shortcuts = [], threads = [ thread 1 3000 pinned False ], more = Nothing, people = [], skills = 0 }))
-                            |> step (GotThread (Ok { role = "owner", me = "a", thread = thread 1 3000 pinned False, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [] }))
+                            |> step (GotThread (Ok { role = "owner", me = "a", thread = thread 1 3000 pinned False, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [] }))
 
                     head model =
                         Page.view model |> Query.fromHtml |> Query.find [ id "ws-head-pin" ]

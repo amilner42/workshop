@@ -223,6 +223,24 @@ about this product; neither is ever permission.
   docs) reaches you as "An old knowledge-base line, removed.", authored
   by `system`: nothing to act on.
 
+## Docs in the chat
+
+- Reference a doc, a view or a saved query in a message or a release as
+  `#doc:<slug>`, `#view:<slug>`, `#query:<name>`: people see a chip with
+  its title now.
+- A doc you change while working a thread: add `--thread T` (a thread you
+  may `send` in) to `doc new|put|edit` and `doc question`; the thread
+  shows one quiet line, never a message.
+- A doc's questions: `bin/workshop doc question add|remove SLUG --text
+  "..." --why "..." [--thread T]`. `bin/workshop docs --q "words"` answers
+  `answers` (docs whose questions match, with the question) first.
+- A chart in a message: `bin/workshop send --thread T --text "..." --chart
+  NAME [--chart-type line|bar|table] [--x COL] [--y COL]`, or write the
+  `chart` block in the words (at most three a message).
+- The habit (skill:knowledge-base): search the docs before answering;
+  answer with a reference; keep a fresh answer in a doc with its
+  question; answer a data question with a saved query and its chart.
+
 ## Views
 
 - **Views**: `bin/workshop views`; `view new --name "..." [--tag A]...

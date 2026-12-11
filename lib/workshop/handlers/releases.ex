@@ -31,7 +31,7 @@ defmodule Workshop.Handlers.Releases do
   (read again on a later page, so the tag and the note are the same
   whatever page is asked) beside this node's build. JSON text.
   """
-  def page_json(before) do
+  def page_json(before, people? \\ true) do
     before = parse_before(before)
     page = @store.releases(before, Releases.page_size() + 1)
     more? = length(page) > Releases.page_size()
@@ -45,7 +45,7 @@ defmodule Workshop.Handlers.Releases do
       end
 
     live = Releases.live(newest, Releases.build(@store.build_sha()))
-    ok(Releases.page_fields(page, next, live, before == nil))
+    ok(Releases.page_fields(page, next, live, before == nil, people?))
   end
 
   @doc "`GET <path>/releases?before=`: a role-holder's; everybody else is told what an unknown address is told."
@@ -54,7 +54,7 @@ defmodule Workshop.Handlers.Releases do
   end
 
   @doc "`GET <path>/agent/releases?before=`: the same page, for the agent."
-  def agent_list_json(before), do: {:ok, page_json(before)}
+  def agent_list_json(before), do: {:ok, page_json(before, false)}
 
   defp decode(%{"version" => version, "sha" => sha, "text" => text} = body)
        when is_binary(version) and is_binary(sha) and is_binary(text) do
@@ -117,7 +117,7 @@ defmodule Workshop.Handlers.Releases do
 
       {:ok,
        ok([
-         {"release", Releases.release_json(written, live?)},
+         {"release", Releases.release_json(written, live?, false)},
          {"live", Releases.live_json(live)}
        ])}
     end

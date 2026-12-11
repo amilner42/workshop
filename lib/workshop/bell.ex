@@ -100,6 +100,7 @@ defmodule Workshop.Bell do
 
   defp first_line(words) do
     words
+    |> Rules.preview_words()
     |> String.split("\n")
     |> Enum.map(&String.trim/1)
     |> Enum.find("", &(&1 != ""))

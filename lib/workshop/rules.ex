@@ -421,6 +421,65 @@ defmodule Workshop.Rules do
 
   def refs(_), do: []
 
+  @doc """
+  The docs, views and saved queries a text references (docs/workshop.md,
+  "Docs in the chat"): `#doc:<slug>`, `#view:<slug>` and `#query:<name>`,
+  the `#` where a thread reference's may stand (the start of the text, or
+  after a character that is not a letter, digit or `_`), the slug in
+  lowercase letters, digits and hyphens, ending where those do (a
+  trailing hyphen is not the slug's). `[{kind, key}]` (`kind`: "doc",
+  "view" or "query"), each once, in the order first written, at most
+  `max_refs/0`. Whether each exists is the store's to say.
+  """
+  def links(text) when is_binary(text) do
+    ~r/(?<![\p{L}\p{N}_])#(doc|view|query):([a-z0-9]+(?:-[a-z0-9]+)*)(?![\p{L}\p{N}_])/u
+    |> Regex.scan(text, capture: :all_but_first)
+    |> Enum.map(fn [kind, key] -> {kind, key} end)
+    |> Enum.filter(fn {_, key} -> String.length(key) <= 60 end)
+    |> Enum.uniq()
+    |> Enum.take(max_refs())
+  end
+
+  def links(_), do: []
+
+  @doc "The most charts one message draws (docs/workshop.md, \"A chart in a message\")."
+  def max_charts, do: 3
+
+  @doc """
+  Words for a one-line preview (a list's, the bell's, Telegram's): each
+  fenced `chart` block as `[chart: <query>]` (its `query:` line's name),
+  never the fence; each `#doc:`, `#view:` or `#query:` reference as its
+  title when `titles` (`%{{kind, key} => title}`) has it, else its bare
+  slug, never the raw reference.
+  """
+  def preview_words(text, titles \\ %{})
+
+  def preview_words(text, titles) when is_binary(text) do
+    text
+    |> charts_as_labels()
+    |> then(
+      &Regex.replace(
+        ~r/(?<![\p{L}\p{N}_])#(doc|view|query):([a-z0-9]+(?:-[a-z0-9]+)*)(?![\p{L}\p{N}_])/u,
+        &1,
+        fn _, kind, key -> Map.get(titles, {kind, key}, key) end
+      )
+    )
+  end
+
+  def preview_words(other, _), do: other
+
+  defp charts_as_labels(text) do
+    Regex.replace(~r/```chart[ \t]*\n(.*?)(?:\n```|\z)/s, text, fn _, block ->
+      name =
+        case Regex.run(~r/^\s*query:\s*([a-z][a-z0-9-]{0,39})\s*$/m, block) do
+          [_, n] -> n
+          _ -> "?"
+        end
+
+      "[chart: " <> name <> "]"
+    end)
+  end
+
   @reactions [
     {"up", "\u{1F44D}", "Thumbs up"},
     {"down", "\u{1F44E}", "Thumbs down"},

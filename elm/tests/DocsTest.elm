@@ -105,6 +105,9 @@ doc v latest =
     , why = "Added the gate step, as asked in #12."
     , by = by
     , atMs = now - 60000
+    , questions = []
+    , mentions = []
+    , links = []
     }
 
 
@@ -120,7 +123,7 @@ withList : Page.Model -> Page.Model
 withList model =
     model
         |> step (DocsMsg (Docs.GotTags (Ok theTags)))
-        |> step (DocsMsg (Docs.GotList 0 False (Ok ( [ orientation, item "deploys" "Deploys" ], Nothing ))))
+        |> step (DocsMsg (Docs.GotList 0 False (Ok ( [ orientation, item "deploys" "Deploys" ], Nothing, [] ))))
 
 
 onDoc : Docs.Doc -> DocsAt -> Page.Model
@@ -212,13 +215,13 @@ list =
                 Expect.all
                     [ \_ ->
                         typed
-                            |> step (DocsMsg (Docs.GotList 0 False (Ok ( [], Nothing ))))
+                            |> step (DocsMsg (Docs.GotList 0 False (Ok ( [], Nothing, [] ))))
                             |> html
                             |> Query.findAll [ class "ws-doc-row" ]
                             |> Query.count (Expect.equal 2)
                     , \_ ->
                         typed
-                            |> step (DocsMsg (Docs.GotList 1 False (Ok ( [], Nothing ))))
+                            |> step (DocsMsg (Docs.GotList 1 False (Ok ( [], Nothing, [] ))))
                             |> html
                             |> Query.find [ id "ws-docs-none" ]
                             |> Query.has [ text "No doc matches." ]

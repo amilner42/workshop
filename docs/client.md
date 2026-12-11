@@ -244,6 +244,22 @@ into `NotFound`. A 404 from the releases is not one: it is drawn as
 **Height.** The page fills the visual viewport under the host's chrome:
 set `--workshop-offset` to the height of what the host draws above it.
 
+### Docs in the chat
+
+A message's and a release's `#doc:`, `#view:` and `#query:` references are
+quiet chips (`.ws-ref-doc`, `.ws-ref-view`, `.ws-ref-query`: the
+thread reference's chip, the title alone), from `Workshop.Text.viewLinked`.
+A doc's change recorded against the thread is a quiet line in the flow
+(`.ws-doc-line`, after the message it followed; "3 changes" when folded),
+quieter than any message: no bubble, small muted words, the doc its one
+link. A `chart` block in a message draws in `.ws-msg-chart` (220px, kept
+before its rows; "Open the query" under it), three at most. The `#`
+picker offers docs, views and queries after the threads. A doc's page
+shows "Answers" (its questions, under its head, `#ws-doc-answers`) and
+"Mentioned in" (threads and releases, `#ws-doc-mentions`); its editor
+takes the questions one a line (`#ws-doc-questions`); a search shows the
+docs whose questions match first (`#ws-docs-answers`).
+
 ### Views
 
 `Workshop.Views` (docs/workshop.md, "Views"): the views row in the Docs

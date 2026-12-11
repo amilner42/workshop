@@ -4,6 +4,45 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.13.0
+
+**Docs in the chat** (docs/workshop.md, "Docs in the chat"; docs/client.md).
+
+- **References**: `#doc:<slug>`, `#view:<slug>`, `#query:<name>` in a
+  message's or a release's words are quiet chips with the current title
+  on people's pages (`links` on the wire, resolved at read time; one that
+  is gone stays words). The `#` picker offers docs, views and queries
+  (`GET doc-links`).
+- **Mentioned in**: a doc's page lists the threads and releases that
+  reference it, newest first, at most ten, from an indexed table written
+  with the message or release.
+- **A doc's change in a thread**: an agent's doc write with `thread`
+  (`--thread T`) is a quiet line in that thread, folded while nothing is
+  written between ("3 changes"); never a message, a bell, Telegram, an
+  unread or an agent's line; the same thread rule as `send`.
+- **A chart in a message**: the docs' `chart` block draws in a message
+  (three at most) in a box of fixed height, run by each viewer through
+  the run door and its budget; previews show `[chart: <name>]`.
+  `bin/workshop send --chart NAME [--chart-type] [--x] [--y]`.
+- **Questions a doc answers**: up to 20 a doc, versioned with it;
+  `POST docs/:slug/questions`, `bin/workshop doc question add|remove`,
+  and the editor ("Answers", one a line). `docs?q=` matches them too and
+  answers `answers` (the docs whose questions match, with the question)
+  first.
+- **The skill**: `knowledge-base` (search the docs first, answer with a
+  reference, keep fresh answers in docs with their questions, data
+  questions as a saved query and a chart); `the-loop` points at it.
+- **Migration v15** (expand-only, the library's tables only):
+  `workshop_docs.questions`, `workshop_doc_mentions`,
+  `workshop_doc_events`.
+
+**A host changes**: a v15 migration; `mix workshop.skills --write` for
+the new skill.
+
+Left out: a person's own doc edit recorded in a thread (agents only); a
+chart's own height (one fixed box); questions ranked by full-text weight
+(every word must appear).
+
 ## 0.12.2
 
 From the first host's fitting.

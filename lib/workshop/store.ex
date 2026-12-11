@@ -849,6 +849,10 @@ defmodule Workshop.Store do
     reactions = reactions_of(ids)
     referenced = Map.new(raw, fn m -> {m.id, refs_in(m)} end)
     titles = referenced |> Map.values() |> List.flatten() |> Enum.uniq() |> thread_titles()
+    linked = Map.new(raw, fn m -> {m.id, links_in(m)} end)
+
+    linked_titles =
+      linked |> Map.values() |> List.flatten() |> Enum.uniq() |> Workshop.Docs.Links.resolve()
 
     Enum.map(raw, fn m ->
       m
@@ -858,8 +862,13 @@ defmodule Workshop.Store do
       |> Map.put(:tags, Map.get(tags, m.id, []))
       |> Map.put(:reactions, Map.get(reactions, m.id, []))
       |> Map.put(:refs, refs_of(Map.fetch!(referenced, m.id), titles))
+      |> Map.put(:links, Workshop.Docs.Links.of(Map.fetch!(linked, m.id), linked_titles))
     end)
   end
+
+  # The docs, views and queries a text references (`Workshop.Rules.links/1`).
+  defp links_in(%{kind: "text", body: body}) when is_binary(body), do: Workshop.Rules.links(body)
+  defp links_in(_), do: []
 
   # The threads a text references (`Workshop.Rules.refs/1`), each titled
   # as it is now; one that does not exist is left out (its words stay
@@ -1048,6 +1057,10 @@ defmodule Workshop.Store do
           "UPDATE workshop_threads SET last_message_at = (now() AT TIME ZONE 'UTC') WHERE id = $1",
           [draft.thread_id]
         )
+
+        # The docs its words mention, for each doc's "Mentioned in".
+        if draft.kind == "text" and is_binary(draft.body),
+          do: Workshop.Docs.Links.mentioned_in_message(id, draft.thread_id, draft.body)
 
         id
       end)
@@ -2197,7 +2210,14 @@ defmodule Workshop.Store do
 
     ids = rows |> Enum.flat_map(fn [_, _, _, _, _, ids, _, _] -> ids end) |> Enum.uniq()
     titles = thread_titles(ids)
-    Enum.map(rows, &release_map(&1, titles))
+
+    linked =
+      rows
+      |> Enum.flat_map(fn [_, _, _, _, body, _, _, _] -> Workshop.Rules.links(body) end)
+      |> Enum.uniq()
+      |> Workshop.Docs.Links.resolve()
+
+    Enum.map(rows, &release_map(&1, titles, linked))
   end
 
   defp thread_titles([]), do: %{}
@@ -2207,8 +2227,18 @@ defmodule Workshop.Store do
     |> Map.new(fn [id, title] -> {id, title} end)
   end
 
-  defp release_map([id, version, number, sha, body, thread_ids, shipped_ms, inserted_ms], titles) do
+  defp release_map(row, titles, linked \\ nil)
+
+  defp release_map(
+         [id, version, number, sha, body, thread_ids, shipped_ms, inserted_ms],
+         titles,
+         linked
+       ) do
+    pairs = Workshop.Rules.links(body)
+    linked = linked || Workshop.Docs.Links.resolve(pairs)
+
     %{
+      links: Workshop.Docs.Links.of(pairs, linked),
       id: id,
       version: version,
       number: number,
@@ -2239,6 +2269,8 @@ defmodule Workshop.Store do
         [version, draft.number, draft.sha, draft.body, draft.thread_ids, draft.shipped_ms]
       ).rows
 
+    [id | _] = row
+    Workshop.Docs.Links.mentioned_in_release(id, draft.body)
     release_map(row, thread_titles(ids))
   end
 

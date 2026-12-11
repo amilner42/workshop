@@ -197,7 +197,7 @@ export const installWorkshop = (app, csrfToken, opts = {}) => {
       // away), so the page hears "joined" every time.
       thread = joinOnce(
         `workshop:${threadId}`,
-        ["message", "card", "status", "thread", "reactions", "typing"],
+        ["message", "card", "status", "thread", "reactions", "typing", "doc_event"],
         () => send({ type: "joined", payload: { thread: threadId } }),
       );
     }

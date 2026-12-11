@@ -945,6 +945,74 @@ defmodule Workshop.BinWorkshopTest do
       assert {_, 2} = live(c, ["view", "new"])
     end
 
+    test "docs in the chat: --thread lines, questions, docs --q answers, send --chart", c do
+      {out, 0} = live(c, ["send", "--new", "Signups", "--text", "Counting."])
+      t = Jason.decode!(out)["thread"]["id"]
+
+      {out, 0} =
+        live(c, [
+          "doc",
+          "new",
+          "--title",
+          "Signups",
+          "--why",
+          "A start.",
+          "--text",
+          "Words.",
+          "--thread",
+          "#{t}"
+        ])
+
+      assert %{"doc" => %{"slug" => "signups"}} = Jason.decode!(out)
+
+      {out, 0} =
+        live(c, [
+          "doc",
+          "question",
+          "add",
+          "signups",
+          "--text",
+          "How many users signed up?",
+          "--why",
+          "Asked here.",
+          "--thread",
+          "#{t}"
+        ])
+
+      assert Jason.decode!(out)["doc"]["questions"] == ["How many users signed up?"]
+      assert {_, 2} = live(c, ["doc", "question", "drop", "signups", "--text", "x", "--why", "w"])
+
+      {out, 0} = live(c, ["docs", "--q", "users signed"])
+
+      assert [%{"slug" => "signups", "question" => "How many users signed up?"}] =
+               Jason.decode!(out)["answers"]
+
+      [%{changes: 2}] = Workshop.Docs.Links.events(t, 0)
+
+      {out, 0} =
+        live(c, [
+          "send",
+          "--thread",
+          "#{t}",
+          "--text",
+          "Here:",
+          "--chart",
+          "signups-by-day",
+          "--chart-type",
+          "line",
+          "--x",
+          "day",
+          "--y",
+          "n"
+        ])
+
+      assert Jason.decode!(out)["message"]["text"] ==
+               "Here:\n\n```chart\nquery: signups-by-day\ndraw: line\nx: day\ny: n\n```"
+
+      assert {_, 2} = live(c, ["send", "--thread", "#{t}", "--text", "x", "--chart-type", "line"])
+      assert {_, 2} = live(c, ["send", "--thread", "#{t}", "--chart", "Bad Name"])
+    end
+
     test "the loop: send, wait, a card, its answer, approved, spend, withdraw, a release", c do
       owner = account("owner")
       member = account("member")

@@ -24,7 +24,7 @@ defmodule Workshop.MigrationSafetyTest do
   alias Workshop.Migration.{DataError, ShapeError}
 
   # The newest migration version: the one place this file names it.
-  @newest 14
+  @newest 15
   alias Workshop.MigrationRepo, as: Repo
 
   # A host migration whose up and down are whatever the test puts here.
@@ -488,6 +488,15 @@ defmodule Workshop.MigrationSafetyTest do
     """,
     ~S"""
     DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_doc_tags_position' AND conrelid = to_regclass('workshop_doc_tags')) THEN ALTER TABLE workshop_doc_tags ADD CONSTRAINT workshop_doc_tags_position CHECK (position IS NULL OR position BETWEEN 0 AND 999); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_docs_questions' AND conrelid = to_regclass('workshop_docs')) THEN ALTER TABLE workshop_docs ADD CONSTRAINT workshop_docs_questions CHECK (cardinality(questions) <= 20 AND array_to_string(questions, '') !~ '[\x01-\x1f\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]'); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_doc_mentions_source' AND conrelid = to_regclass('workshop_doc_mentions')) THEN ALTER TABLE workshop_doc_mentions ADD CONSTRAINT workshop_doc_mentions_source CHECK ((message_id IS NOT NULL AND thread_id IS NOT NULL AND release_id IS NULL) OR (release_id IS NOT NULL AND message_id IS NULL AND thread_id IS NULL)); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_doc_events_shape' AND conrelid = to_regclass('workshop_doc_events')) THEN ALTER TABLE workshop_doc_events ADD CONSTRAINT workshop_doc_events_shape CHECK (change IN ('created', 'updated', 'retagged', 'deleted') AND changes >= 1 AND char_length(why) BETWEEN 1 AND 500 AND actor_kind IN ('deployer', 'builder')); END IF; END $$
     """
   ]
 
@@ -752,7 +761,7 @@ defmodule Workshop.MigrationSafetyTest do
       for {s, i} <- Enum.with_index(statements), String.starts_with?(s, "LOCK TABLE"), do: i
 
     first_count = Enum.find_index(statements, &String.starts_with?(&1, "SELECT count(*)"))
-    assert length(locks) == 27
+    assert length(locks) == 29
     assert Enum.max(locks) < first_count
     assert sums(db, "t.id, t.name") == before
 

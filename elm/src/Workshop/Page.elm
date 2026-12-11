@@ -67,6 +67,7 @@ import Workshop.Config exposing (Config)
 import Workshop.DocsPane as Docs
 import Workshop.Http as Api
 import Workshop.Icon as Icon
+import Workshop.QueriesPane as Q
 import Workshop.Releases as R
 import Workshop.Route as Route
 import Workshop.SkillsPane as Skills
@@ -155,6 +156,9 @@ type alias Open =
     , messages : List Message
     , more : Bool
     , loadingOlder : Bool
+
+    -- A doc's changes recorded against the thread: quiet lines in the flow.
+    , docEvents : List W.DocEvent
     }
 
 
@@ -238,9 +242,17 @@ type alias Model =
     , refThreads : List Thread
     , refAsked : Bool
 
+    -- The `#` picker's docs, views and saved queries (`( kind, key, title )`),
+    -- asked once with the threads.
+    , refLinks : List ( String, String, String )
+
     -- Docs (docs/workshop.md, "Docs"): the pane while a docs address is
     -- open; kept (its drafts with it) while the page is up
     , docs : Maybe Docs.Model
+
+    -- The runs the charts in messages share (`Workshop.QueriesPane`'s:
+    -- asked when a chart comes into view, the run door's cache and budget).
+    , chat : Q.Model
     , docsOpen : Bool
 
     -- The library's skills (docs/workshop.md, "Skills"): how many the
@@ -509,8 +521,10 @@ initPlain config at =
             , mentionShut = False
             , refThreads = []
             , refAsked = False
+            , refLinks = []
             , who = Nothing
             , docs = Nothing
+            , chat = Q.init
             , docsOpen = False
             , skillsCount = 0
             , skills = Nothing
@@ -844,10 +858,13 @@ type Msg
     | PinSaid (Result Api.Error ())
     | Refer Thread
     | GotRefThreads (Result Api.Error W.Listing)
+    | GotRefLinks (Result Api.Error (List ( String, String, String )))
+    | ReferLink ( String, String, String )
     | MentionMove Int
     | MentionShut
     | Ignore
     | DocsMsg Docs.Msg
+    | ChatMsg Q.Msg
     | SkillsMsg Skills.Msg
 
 
@@ -1036,7 +1053,7 @@ updatePage msg model =
                             , shortcuts = page.shortcuts
                             , people = page.people
                             , reactionKinds = page.reactionKinds
-                            , current = Just { thread = page.thread, messages = page.messages, more = page.more, loadingOlder = False }
+                            , current = Just { thread = page.thread, messages = page.messages, more = page.more, loadingOlder = False, docEvents = page.docEvents }
                             , threads =
                                 List.map
                                     (\t ->
@@ -1058,7 +1075,7 @@ updatePage msg model =
         GotOlder (Ok page) ->
             case model.current of
                 Just o ->
-                    ( { model | current = Just { o | messages = page.messages ++ o.messages, more = page.more, loadingOlder = False } }
+                    ( { model | current = Just { o | messages = page.messages ++ o.messages, more = page.more, loadingOlder = False, docEvents = page.docEvents ++ List.filter (\e -> not (List.any (\n -> n.id == e.id) page.docEvents)) o.docEvents } }
                     , workshopScroll "release"
                     , NoOut
                     )
@@ -1094,7 +1111,7 @@ updatePage msg model =
                 -- The `#` picker's threads: the list's read, open and
                 -- archived together, once.
                 , if askRefs then
-                    W.fetchAll model.config Nothing GotRefThreads
+                    Cmd.batch [ W.fetchAll model.config Nothing GotRefThreads, fetchRefLinks model.config ]
 
                   else
                     Cmd.none
@@ -1194,6 +1211,26 @@ updatePage msg model =
 
         GotRefThreads (Ok listing) ->
             ( { model | refThreads = listing.threads }, Cmd.none, NoOut )
+
+        GotRefLinks (Ok links) ->
+            ( { model | refLinks = links }, Cmd.none, NoOut )
+
+        GotRefLinks (Err _) ->
+            ( model, Cmd.none, NoOut )
+
+        ReferLink ( kind, key, _ ) ->
+            case Text.refQuery model.draft of
+                Just query ->
+                    ( { model
+                        | draft = String.dropRight (String.length query + 1) model.draft ++ "#" ++ kind ++ ":" ++ key ++ " "
+                        , mentionAt = 0
+                      }
+                    , workshopFocus "ws-input"
+                    , NoOut
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
 
         GotRefThreads (Err _) ->
             ( model, Cmd.none, NoOut )
@@ -1635,6 +1672,13 @@ updatePage msg model =
 
         SkillsMsg m ->
             ( { model | skills = Maybe.map (Skills.update m) model.skills }, Cmd.none, NoOut )
+
+        ChatMsg m ->
+            let
+                ( next, cmd, _ ) =
+                    Q.update { config = model.config, now = model.now } m model.chat
+            in
+            ( { model | chat = next }, Cmd.map ChatMsg cmd, NoOut )
 
         DocsMsg m ->
             case model.docs of
@@ -2163,6 +2207,26 @@ incoming value model =
                 _ ->
                     ( model, Cmd.none, NoOut )
 
+        -- A doc's change in the open thread: its quiet line, new or folded.
+        Ok ( "doc_event", payload ) ->
+            case ( D.decodeValue W.docEventDecoder payload, model.current ) of
+                ( Ok e, Just o ) ->
+                    if o.thread.id /= e.threadId then
+                        ( model, Cmd.none, NoOut )
+
+                    else
+                        ( { model | current = Just { o | docEvents = List.filter (\x -> x.id /= e.id) o.docEvents ++ [ e ] } }
+                        , if model.atBottom then
+                            workshopScroll "smooth"
+
+                          else
+                            Cmd.none
+                        , NoOut
+                        )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
         Ok ( "message", payload ) ->
             case D.decodeValue W.messageDecoder payload of
                 Ok message ->
@@ -2535,13 +2599,14 @@ refChoices model =
 type Choice
     = ChoosePerson W.Named
     | ChooseThread Thread
+    | ChooseLink ( String, String, String )
 
 
 pickChoices : Model -> List Choice
 pickChoices model =
     case Text.pickQuery model.draft of
         Just ( '#', _ ) ->
-            List.map ChooseThread (refChoices model)
+            List.map ChooseThread (refChoices model) ++ List.map ChooseLink (linkChoices model)
 
         Just _ ->
             List.map ChoosePerson (mentionChoices model)
@@ -2558,6 +2623,69 @@ choose choice =
 
         ChooseThread t ->
             Refer t
+
+        ChooseLink l ->
+            ReferLink l
+
+
+{-| The `#` picker's docs, views and saved queries: while a reference is
+being typed, those whose title or key holds what follows the `#` (any
+case; a hyphen matches a space; a leading `doc:`, `view:` or `query:`
+narrows to that kind), docs first, four at most.
+-}
+linkChoices : Model -> List ( String, String, String )
+linkChoices model =
+    if model.mentionShut then
+        []
+
+    else
+        case Text.refQuery model.draft of
+            Just query ->
+                let
+                    plain words =
+                        String.toLower words |> String.replace "-" " "
+
+                    ( only, rest ) =
+                        case String.split ":" query of
+                            [ k, r ] ->
+                                if List.member k [ "doc", "view", "query" ] then
+                                    ( Just k, r )
+
+                                else
+                                    ( Nothing, query )
+
+                            _ ->
+                                ( Nothing, query )
+
+                    q =
+                        plain rest
+                in
+                if query /= "" && String.all Char.isDigit query then
+                    []
+
+                else
+                    model.refLinks
+                        |> List.filter
+                            (\( kind, key, named ) ->
+                                (only == Nothing || only == Just kind)
+                                    && (String.contains q (plain named) || String.contains q (plain key))
+                            )
+                        |> List.take 4
+
+            Nothing ->
+                []
+
+
+fetchRefLinks : Config -> Cmd Msg
+fetchRefLinks config =
+    Api.get config
+        (config.apiBase ++ "/doc-links")
+        (D.map3 (\docs views queries -> docs ++ views ++ queries)
+            (D.field "docs" (D.list (D.map2 (\k t -> ( "doc", k, t )) (D.field "slug" D.string) (D.field "title" D.string))))
+            (D.oneOf [ D.field "views" (D.list (D.map2 (\k t -> ( "view", k, t )) (D.field "slug" D.string) (D.field "name" D.string))), D.succeed [] ])
+            (D.oneOf [ D.field "queries" (D.list (D.map (\k -> ( "query", k, k )) (D.field "name" D.string))), D.succeed [] ])
+        )
+        GotRefLinks
 
 
 {-| Who is typing, in words: one name, two, or several.
@@ -2770,14 +2898,57 @@ type Row
     | Quiet Message
     | CardRow Message
     | Handover Message
+    | DocLine W.DocEvent
 
 
 rows : Time.Zone -> Int -> String -> List Message -> List Row
 rows zone now me messages =
-    messages
-        |> List.filter (\m -> m.kind /= "answer")
-        |> List.foldl (step zone now me) ( [], Nothing, Nothing )
+    rowsWith zone now me messages []
+
+
+{-| The rows, with each doc change's quiet line where it stands: after the
+message it followed (`afterId`), before any message after it; a line ends
+a group, as any quiet line does.
+-}
+rowsWith : Time.Zone -> Int -> String -> List Message -> List W.DocEvent -> List Row
+rowsWith zone now me messages events =
+    let
+        shown =
+            List.filter (\m -> m.kind /= "answer") messages
+
+        sorted =
+            List.sortBy (\e -> ( e.afterId, e.id )) events
+
+        ids =
+            List.map .id shown
+
+        -- Each line goes after the last shown message at or before its afterId.
+        anchor e =
+            ids |> List.filter (\id -> id <= e.afterId) |> List.maximum |> Maybe.withDefault 0
+
+        lead =
+            List.filter (\e -> anchor e == 0) sorted
+
+        items =
+            List.map Right lead
+                ++ List.concatMap (\m -> Left m :: List.map Right (List.filter (\e -> anchor e == m.id) sorted)) shown
+
+        fold item ( acc, lastDay, lastAuthor ) =
+            case item of
+                Left m ->
+                    step zone now me m ( acc, lastDay, lastAuthor )
+
+                Right e ->
+                    ( DocLine e :: acc, lastDay, Nothing )
+    in
+    items
+        |> List.foldl fold ( [], Nothing, Nothing )
         |> (\( acc, _, _ ) -> List.reverse acc)
+
+
+type Either a b
+    = Left a
+    | Right b
 
 
 step : Time.Zone -> Int -> String -> Message -> ( List Row, Maybe String, Maybe ( String, Int ) ) -> ( List Row, Maybe String, Maybe ( String, Int ) )
@@ -4115,7 +4286,7 @@ logView model =
             Maybe.map .more model.current |> Maybe.withDefault False
 
         threadRows =
-            rows model.zone model.now model.me messages
+            rowsWith model.zone model.now model.me messages (Maybe.map .docEvents model.current |> Maybe.withDefault [])
     in
     Html.div [ class "ws-log", id "ws-log", A.attribute "role" "log", A.attribute "aria-live" "polite" ]
         [ Html.text ""
@@ -4166,6 +4337,9 @@ rowKey i row =
         Handover m ->
             "h-" ++ String.fromInt m.id
 
+        DocLine e ->
+            "e-" ++ String.fromInt e.id
+
 
 {-| Every message row says which message it is (`data-msg-id`), so a
 link to one message can find its row.
@@ -4189,6 +4363,9 @@ rowView model row =
 
         Handover m ->
             handoverView model m
+
+        DocLine e ->
+            docLineView model e
 
         Group g ->
             Html.div
@@ -4315,13 +4492,147 @@ messageView model m =
                         []
 
                     else
-                        [ Html.p [ class "ws-text" ] (Text.viewMarked (\id -> pathTo model (Route.Thread id)) { tags = List.map (\t -> ( t.written, t.name )) m.tags, refs = List.map (\r -> ( r.id, liveTitle model r )) m.refs } m.body) ]
+                        bodyView model m
                    )
                 ++ imagesView 240 m.images
                 ++ reactionsView model m
             )
         , reactButton model m
         ]
+
+
+{-| A message's words: text with its tags and references as chips, and up
+to `Workshop.Rules.max_charts/0` (3) `chart` blocks drawn in place, each
+in a box of fixed height kept before its rows arrive (nothing in the
+thread moves), its rows asked when it comes into view.
+-}
+bodyView : Model -> Message -> List (Html Msg)
+bodyView model m =
+    let
+        marks =
+            { tags = List.map (\t -> ( t.written, t.name )) m.tags
+            , refs = List.map (\r -> ( r.id, liveTitle model r )) m.refs
+            , links = List.map (\l -> ( l.kind, l.key, l.title )) m.links
+            }
+
+        words text =
+            if String.trim text == "" then
+                []
+
+            else
+                [ Html.p [ class "ws-text" ] (Text.viewLinked { thread = \id -> pathTo model (Route.Thread id), base = model.config.pageBase } marks (String.trim text)) ]
+
+        chart source =
+            let
+                name =
+                    source
+                        |> String.lines
+                        |> List.filterMap
+                            (\l ->
+                                String.trim l
+                                    |> String.split ":"
+                                    |> (\p ->
+                                            if List.head p == Just "query" then
+                                                Just (String.join ":" (List.drop 1 p) |> String.trim)
+
+                                            else
+                                                Nothing
+                                       )
+                            )
+                        |> List.head
+                        |> Maybe.withDefault ""
+            in
+            Html.div [ class "ws-msg-chart" ]
+                [ Q.chart { config = model.config, now = model.now } model.chat ChatMsg source
+                , Html.a [ class "ws-msg-chart-open", A.href (Route.toPath model.config.pageBase (Route.Docs (Route.QueryPage name))) ] [ Html.text "Open the query" ]
+                ]
+    in
+    chartParts m.body
+        |> List.concatMap
+            (\part ->
+                case part of
+                    Left text ->
+                        words text
+
+                    Right source ->
+                        [ chart source ]
+            )
+
+
+{-| A message's words split at its `chart` fences: the text between, and
+each block's lines (at most three; a fence past them stays words).
+-}
+chartParts : String -> List (Either String String)
+chartParts body =
+    let
+        go lines inChart charts buffer acc =
+            case lines of
+                [] ->
+                    List.reverse
+                        (if inChart then
+                            Left (String.join "\n" (List.reverse buffer)) :: acc
+
+                         else
+                            Left (String.join "\n" (List.reverse buffer)) :: acc
+                        )
+
+                line :: rest ->
+                    if not inChart && String.trim line == "```chart" && charts < 3 then
+                        go rest True charts [] (Left (String.join "\n" (List.reverse buffer)) :: acc)
+
+                    else if inChart && String.trim line == "```" then
+                        go rest False (charts + 1) [] (Right (String.join "\n" (List.reverse buffer)) :: acc)
+
+                    else
+                        go rest inChart charts (line :: buffer) acc
+    in
+    go (String.lines body) False 0 [] []
+        |> List.filter ((/=) (Left ""))
+
+
+{-| A doc's change in the thread: one quiet line, an event and not a
+message ("The agent updated <doc>: why", "3 changes" when folded).
+-}
+docLineView : Model -> W.DocEvent -> Html Msg
+docLineView model e =
+    let
+        verb =
+            case e.change of
+                "created" ->
+                    "wrote"
+
+                "retagged" ->
+                    "retagged"
+
+                "deleted" ->
+                    "deleted"
+
+                _ ->
+                    "updated"
+
+        doc =
+            case e.title of
+                Just docTitle ->
+                    Text.chip model.config.pageBase "doc" e.slug docTitle
+
+                Nothing ->
+                    Html.span [ class "ws-doc-line-gone" ] [ Html.text e.slug ]
+    in
+    Html.p [ class "ws-doc-line", A.attribute "data-doc-event" (String.fromInt e.id) ]
+        -- The count before the why, so a long why is what is cut (after
+        -- two lines), never the count.
+        ([ Icon.icon "pencil" Icon.S12
+         , Html.span [ class "ws-doc-line-who" ] [ Html.text (" " ++ e.by ++ " " ++ verb ++ " ") ]
+         , doc
+         ]
+            ++ (if e.changes > 1 then
+                    [ Html.span [ class "ws-doc-line-count" ] [ Html.text (" · " ++ String.fromInt e.changes ++ " changes") ] ]
+
+                else
+                    []
+               )
+            ++ [ Html.span [ class "ws-doc-line-why" ] [ Html.text (": " ++ e.why) ] ]
+        )
 
 
 {-| A message's reactions: a chip per kind used, its count, the reader's
@@ -4907,6 +5218,9 @@ mentionView model =
                                 ChooseThread _ ->
                                     True
 
+                                ChooseLink _ ->
+                                    True
+
                                 ChoosePerson _ ->
                                     False
                         )
@@ -4947,6 +5261,24 @@ mentionView model =
                                     ChoosePerson p ->
                                         [ personAv model.people p
                                         , Html.span [ class "ws-mention-name" ] [ Html.text p.name ]
+                                        ]
+
+                                    ChooseLink ( kind, key, named ) ->
+                                        [ Html.span [ class "ws-mention-hash", A.attribute "aria-hidden" "true" ] [ Html.text "#" ]
+                                        , Html.span [ class "ws-mention-name", A.attribute ("data-" ++ kind) key ] [ Html.text named ]
+                                        , Html.span [ class "ws-mention-note" ]
+                                            [ Html.text
+                                                (case kind of
+                                                    "view" ->
+                                                        "View"
+
+                                                    "query" ->
+                                                        "Query"
+
+                                                    _ ->
+                                                        "Doc"
+                                                )
+                                            ]
                                         ]
 
                                     ChooseThread t ->

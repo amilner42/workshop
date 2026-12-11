@@ -34,6 +34,11 @@ defmodule Workshop.Web.DocsController do
   def edit(conn, %{"slug" => slug}),
     do: reply(conn, Docs.edit_json(who(conn), slug, conn.body_params))
 
+  def questions(conn, %{"slug" => slug}),
+    do: reply(conn, Docs.questions_json(who(conn), slug, conn.body_params))
+
+  def links(conn, _params), do: reply(conn, Docs.links_json(who(conn)))
+
   def restore(conn, %{"slug" => slug}),
     do: reply(conn, Docs.restore_json(who(conn), slug, conn.body_params))
 

@@ -46,7 +46,7 @@ kim =
 
 message : Int -> Author -> String -> Message
 message n author body =
-    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing }
+    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [] }
 
 
 thread : W.Thread
@@ -63,7 +63,7 @@ opened messages =
         ( model, _ ) =
             Page.init Config.defaults (Route.Thread 7)
     in
-    step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = messages, more = False, people = people, reactionKinds = kinds })) model
+    step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = messages, more = False, people = people, reactionKinds = kinds, docEvents = [] })) model
 
 
 step : Msg -> Page.Model -> Page.Model
@@ -309,7 +309,7 @@ suite =
                         ( model, _ ) =
                             Page.init Config.defaults (Route.Thread 7)
                     in
-                    step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ message 1 kim "w" ], more = False, people = [], reactionKinds = [] })) model
+                    step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ message 1 kim "w" ], more = False, people = [], reactionKinds = [], docEvents = [] })) model
                         |> Page.view
                         |> Query.fromHtml
                         |> Query.findAll [ class "ws-react-add" ]

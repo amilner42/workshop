@@ -296,17 +296,30 @@ defmodule Workshop.Releases do
     ])
   end
 
-  @doc "`{id, version, sha, body, threads: [{id, title}], shipped_at_ms, live}`."
-  def release_json(release, live?) do
-    object([
-      {"id", release.id},
-      {"version", release.version},
-      {"sha", release.sha},
-      {"body", release.body},
-      {"threads", Enum.map(release.threads, &object([{"id", &1.id}, {"title", &1.title}]))},
-      {"shipped_at_ms", release.shipped_ms},
-      {"live", live?}
-    ])
+  @doc """
+  `{id, version, sha, body, threads: [{id, title}], links: [{kind, key,
+  title}], shipped_at_ms, live}`: `links` the docs, views and saved
+  queries its words reference that exist now (docs/workshop.md, "Docs in
+  the chat").
+  """
+  def release_json(release, live?, people? \\ true) do
+    object(
+      [
+        {"id", release.id},
+        {"version", release.version},
+        {"sha", release.sha},
+        {"body", release.body},
+        {"threads", Enum.map(release.threads, &object([{"id", &1.id}, {"title", &1.title}]))},
+        {"shipped_at_ms", release.shipped_ms},
+        {"live", live?}
+      ] ++
+        if(people?,
+          # People's alone: an agent reads the words as written, never a
+          # title a member may have written since.
+          do: [{"links", Enum.map(Map.get(release, :links, []), &Workshop.Wire.link_json/1)}],
+          else: []
+        )
+    )
   end
 
   @doc """
@@ -314,13 +327,15 @@ defmodule Workshop.Releases do
   last entry's number) or nil. Only the newest entry of all can be live,
   so only the first page marks one.
   """
-  def page_fields(page, more, live, first_page?) do
+  def page_fields(page, more, live, first_page?, people? \\ true) do
     [
       {"live", live_json(live)},
       {"releases",
        page
        |> Enum.with_index()
-       |> Enum.map(fn {r, i} -> release_json(r, first_page? and i == 0 and live.matches) end)},
+       |> Enum.map(fn {r, i} ->
+         release_json(r, first_page? and i == 0 and live.matches, people?)
+       end)},
       {"more", more}
     ]
   end

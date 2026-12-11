@@ -1034,6 +1034,79 @@ Agents get `note` on each. The rows (v14): `workshop_doc_views`: `slug`
 NULL`), `updated_agent`, `inserted_at`, `updated_at`; and
 `workshop_doc_tags.position` (0 to 999, or null).
 
+## Docs in the chat
+
+People mostly read the docs through the chat; the agent keeps them. Five
+pieces, each small, all of it data (never an instruction or an approval).
+
+**References.** In a message's words and in a release's, `#doc:<slug>`,
+`#view:<slug>` and `#query:<name>` reference a doc, a saved view or a
+saved query (`Workshop.Rules.links/1`): the `#` where a thread reference's
+may stand, the slug in lowercase letters, digits and hyphens, ending
+where those do; each once, at most twenty a text. People's wire (messages,
+releases, and a doc's own text on its read) carries `links: [{kind, key,
+title}]` for each that exists now (a current,
+undeleted doc's title; a view's name; a current, undeleted query's name),
+resolved at read time, so a retitled doc shows its new title; one that is
+gone is not there and stays words. People's page draws each as a quiet
+inline chip: a small doc, view or query icon and the title, its tip
+"Doc <slug>: <title>", linking to the doc, `docs?view=<slug>` or the
+query's page. The icon marks it as a link to a thing, never the writer's
+words (a title can change after a message is written). No agent door
+carries `links`: an agent reads the words as written, never a title
+someone may have written since. A doc linking a doc does not count in
+"Mentioned in" (that would need a write on every doc save). The `#` picker
+offers docs, views and queries after the threads (`GET doc-links`). Every
+reader of a chip holds a role (the Workshop has no other reader), and the
+title is what that reader could open anyway.
+
+**Mentioned in.** When a person's or an agent's text message is written,
+and when a release is written (or rewritten), the docs its words
+reference are recorded in `workshop_doc_mentions` (an indexed table: no
+message text is scanned). A doc's page (people's read of its current
+version) lists where it is mentioned: each thread and each release once,
+newest first, at most ten (`doc.mentions` on `GET docs/:slug`, `[{kind: "thread", id, title, at_ms} | {kind: "release", version, at_ms}]`).
+
+**A doc's change in a thread.** An agent's `POST docs`, `POST
+docs/:slug`, `POST docs/:slug/edit` and `POST docs/:slug/questions` take
+`thread` (an id): the change is recorded against that thread as a quiet
+line ("The agent updated <doc>: <why>"), never a message: it rings no
+bell, sends no Telegram, marks nothing unread and wakes no agent's
+`wait`. Consecutive changes to one doc by one agent with no message in
+between fold into one line (`changes` counts them; the latest why). The
+thread is checked as `send` checks it, before anything is written: the
+deployer any thread, a builder only its own (403 `not_your_thread`); a
+person's write with `thread` is 422 (a person's edits stay on the doc's
+page). The line is said on the thread's channel (`doc_event`) and read
+with the thread (`doc_events` on `GET threads/:id`, the lines the page's
+messages span), each `{id, thread_id, after_id, doc: {slug, title},
+change, why, by: {kind, name}, changes, at_ms, updated_ms}`: it stands
+after message `after_id`. Doc writes keep their limits (the day's cap of
+versions).
+
+**A chart in a message.** A message's words may hold the docs' fenced
+`chart` block (docs/workshop.md, "Charts"); people's page draws up to
+three a message (a fourth stays words) with the docs' chart component, in
+a box of fixed height kept before the rows arrive. Each chart asks for
+its rows when it comes into view, through the same run door, cache,
+single flight and per-caller budget as a doc's: the viewer runs the saved
+query, as they could from its page, so nothing widens who runs what. A
+thread of many charts scrolled past asks only for those seen, each
+query once (the cache answers the rest for free). A preview (the list,
+the bell, Telegram) shows `[chart: <name>]`, never the fence. The
+message's length limit holds with its fences.
+
+**Questions a doc answers.** Each doc version carries `questions`: at
+most 20, each one line of 1 to 140 characters, each once, kept with the
+version (adding or removing one is a new version with a why, so history
+and restore cover them). `POST docs/:slug/questions {add | remove, why,
+base?, thread?}`; a person's whole save (`POST docs/:slug`) may carry
+`questions`. A search (`GET docs?q=`) also matches a doc whose questions
+hold every word of the search (any case, any order: `ILIKE` over the
+current docs' questions, fine to some thousands of docs), and its first
+page answers `answers: [{slug, title, question}]` first: up to five docs
+whose questions match, each with the question matched.
+
 ## Queries and charts
 
 A **saved query** is named SQL against this app's own database, kept
@@ -1390,6 +1463,11 @@ deleted) are 20 a minute for each writer, people and agents (429), and
 an app has at most 300 tags (409 `tags_full`). A list page is 50 docs, a
 history page 50 versions; a version number past 2,147,483,647 is no
 version.
+
+A chart in a message runs for whoever views it: a member's message with
+three slow charts spends the first viewer's run budget (60 runs and 20 s
+a minute), which is accepted (each run is one the viewer could make from
+the query's page).
 
 Tags change one at a time (a lock of their own) and every doc write
 holds that lock shared and checks its tags inside its transaction, so a

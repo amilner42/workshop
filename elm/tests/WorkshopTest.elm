@@ -45,7 +45,7 @@ thread =
 
 message : Int -> Author -> String -> Message
 message n author body =
-    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing }
+    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [] }
 
 
 asking : List String -> Message
@@ -88,6 +88,7 @@ card state =
     , reactions = []
     , refs = []
     , handoverRef = Nothing
+    , links = []
     }
 
 
@@ -149,6 +150,7 @@ opened role messages =
                         , more = False
                         , people = people
                         , reactionKinds = kinds
+                        , docEvents = []
                         }
                     )
                 )
@@ -405,7 +407,7 @@ viewerSuite =
                             |> step (OpenImage 12)
                             |> step
                                 (GotThread
-                                    (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ newest ], more = True, people = [], reactionKinds = [] })
+                                    (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ newest ], more = True, people = [], reactionKinds = [], docEvents = [] })
                                 )
 
                     gone model =
@@ -523,6 +525,9 @@ suite =
 
                                     Handover _ ->
                                         "handover"
+
+                                    DocLine _ ->
+                                        "doc"
                             )
                         |> Expect.equal [ "day", "group2" ]
             , test "a legacy saved line and a dispute line are quiet lines, their words as text" <|
@@ -538,7 +543,7 @@ suite =
                             Page.init config (Route.Thread 7)
 
                         shown =
-                            step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ { truthLine | kind = "truth" }, { disputeLine | kind = "dispute" } ], more = False, people = [], reactionKinds = [] })) model
+                            step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ { truthLine | kind = "truth" }, { disputeLine | kind = "dispute" } ], more = False, people = [], reactionKinds = [], docEvents = [] })) model
                                 |> Page.view
                                 |> Query.fromHtml
                     in
@@ -569,7 +574,7 @@ suite =
                         ( model, _ ) =
                             Page.init config (Route.Thread 7)
                     in
-                    step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ { odd | kind = "from-later" } ], more = False, people = [], reactionKinds = [] })) model
+                    step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ { odd | kind = "from-later" } ], more = False, people = [], reactionKinds = [], docEvents = [] })) model
                         |> Page.view
                         |> Query.fromHtml
                         |> Query.has [ text "A line of a kind from later." ]
@@ -970,7 +975,7 @@ suite =
 
                         land m =
                             m
-                                |> step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [] }))
+                                |> step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [] }))
 
                         on =
                             model
@@ -1023,7 +1028,7 @@ suite =
                             Page.init config (Route.Thread 7)
 
                         page t =
-                            step (GotThread (Ok { role = "owner", me = "sam", thread = t, shortcuts = [], messages = [ message 1 (Agent W.deployer) "Kept." ], more = False, people = [], reactionKinds = [] })) model
+                            step (GotThread (Ok { role = "owner", me = "sam", thread = t, shortcuts = [], messages = [ message 1 (Agent W.deployer) "Kept." ], more = False, people = [], reactionKinds = [], docEvents = [] })) model
                                 |> Page.view
                                 |> Query.fromHtml
                     in
@@ -1048,7 +1053,7 @@ suite =
                             model
                                 |> step ToggleArchived
                                 |> step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ old ], more = Nothing, people = [], skills = 0 }))
-                                |> step (GotThread (Ok { role = "owner", me = "sam", thread = old, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [] }))
+                                |> step (GotThread (Ok { role = "owner", me = "sam", thread = old, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [] }))
 
                         back =
                             step (Unarchived (Ok thread)) opened_
@@ -1369,6 +1374,7 @@ release n body =
             []
     , shippedAt = 1000 * n
     , live = n == 553
+    , links = []
     }
 
 

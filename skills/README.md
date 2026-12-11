@@ -92,6 +92,7 @@ host's copy carries the same files.
 | `independent-review` | process: a built change needs a fresh second reader before merge, or you are asked to review one | original | the library's (MIT) |
 | `mocks-first` | process: a request changes how a screen looks or is laid out, before any build | original | the library's (MIT) |
 | `shipping` | process: the deployer session carding, verifying and shipping a merged change | original | the library's (MIT) |
+| `knowledge-base` | process: answering from the docs and their questions, keeping answers in docs, data questions as a saved query and a chart | original | the library's (MIT) |
 | `production-data` | process: reading or writing production data, an operator task, a migration or a secret | original | the library's (MIT) |
 | `accessibility` | building or reviewing web UI for WCAG 2.2 AA: markup, focus, contrast, motion, forms, dialogs | adapted from two MIT checklists, corrected against the W3C documents | MIT; two upstream MIT notices |
 | `diagnosing-bugs` | a bug, failing or flaky test or regression whose cause is not yet known, before any fix | adapted from two MIT skill collections | MIT; two upstream MIT notices |
