@@ -17,6 +17,7 @@ defmodule Workshop.Application do
       [
         Workshop.Limiter,
         Workshop.UploadSlots,
+        Workshop.Docs.SearchSlots,
         Workshop.Presence,
         {Task.Supervisor, name: Workshop.Telegram.Tasks},
         {Task.Supervisor, name: Workshop.Queries.Tasks},

@@ -117,11 +117,22 @@ tags =
 
 items : List Docs.Item
 items =
-    [ { slug = "orientation", title = "Orientation: how we work here", tags = [], version = 4, orientation = True, by = ann, atMs = now - 3 * 1440 * minute }
-    , { slug = "invoices-round-up", title = "Invoices round up to the cent, never down", tags = [ "status:done", "area:billing", "decision" ], version = 7, orientation = False, by = ann, atMs = now - 120 * minute }
-    , { slug = "deploy-runbook", title = "Deploy runbook", tags = [ "status:todo", "area:deploys", "runbook" ], version = 3, orientation = False, by = { kind = "builder", name = "Ann's agent" }, atMs = now - 300 * minute }
-    , { slug = "plan-limits", title = "Plan limits and what happens at the edge", tags = [ "status:todo", "area:billing" ], version = 2, orientation = False, by = { kind = "deployer", name = "The agent" }, atMs = now - 1440 * minute }
-    , { slug = "rolling-deploys", title = "Rolling deploys and expand-only migrations", tags = [ "status:done", "area:deploys" ], version = 5, orientation = False, by = ann, atMs = now - 2880 * minute }
+    [ { slug = "orientation", title = "Orientation: how we work here", tags = [], version = 4, orientation = True, by = ann, atMs = now - 3 * 1440 * minute, matchedQuestions = [], snippets = [] }
+    , { slug = "invoices-round-up", title = "Invoices round up to the cent, never down", tags = [ "status:done", "area:billing", "decision" ], version = 7, orientation = False, by = ann, atMs = now - 120 * minute, matchedQuestions = [], snippets = [] }
+    , { slug = "deploy-runbook", title = "Deploy runbook", tags = [ "status:todo", "area:deploys", "runbook" ], version = 3, orientation = False, by = { kind = "builder", name = "Ann's agent" }, atMs = now - 300 * minute, matchedQuestions = [], snippets = [] }
+    , { slug = "plan-limits", title = "Plan limits and what happens at the edge", tags = [ "status:todo", "area:billing" ], version = 2, orientation = False, by = { kind = "deployer", name = "The agent" }, atMs = now - 1440 * minute, matchedQuestions = [], snippets = [] }
+    , { slug = "rolling-deploys", title = "Rolling deploys and expand-only migrations", tags = [ "status:done", "area:deploys" ], version = 5, orientation = False, by = ann, atMs = now - 2880 * minute, matchedQuestions = [], snippets = [] }
+    ]
+
+
+{-| A search's rows, as a server from 0.13.1 answers them: the matched
+question first, snippets under the title, the matched words marked.
+-}
+found : List Docs.Item
+found =
+    [ { slug = "deploy-runbook", title = "Deploy runbook", tags = [ "status:todo", "area:deploys", "runbook" ], version = 3, orientation = False, by = { kind = "builder", name = "Ann's agent" }, atMs = now - 300 * minute, matchedQuestions = [ [ "Who can ", "approve", " a ", "deploy", "?" ] ], snippets = [ { heading = Just "Approving", parts = [ "An owner ", "approves", " a ", "deploy", " with one tap on its card; the agent checks the card by id before it ships, then spends it" ] } ] }
+    , { slug = "rolling-deploys", title = "Rolling deploys and expand-only migrations", tags = [ "status:done", "area:deploys" ], version = 5, orientation = False, by = ann, atMs = now - 2880 * minute, matchedQuestions = [], snippets = [ { heading = Just "Before you ship", parts = [ "Every ", "deploy", " runs old and new code on the new schema for a minute, so a migration only adds" ] }, { heading = Nothing, parts = [ "An owner ", "approves", " the card; nobody else can" ] } ] }
+    , { slug = "plan-limits", title = "Plan limits and what happens at the edge", tags = [ "status:todo", "area:billing" ], version = 2, orientation = False, by = { kind = "deployer", name = "The agent" }, atMs = now - 1440 * minute, matchedQuestions = [], snippets = [ { heading = Just "A very long heading that goes on well past the width of a phone screen", parts = [ "A plan change waits for the next ", "deploy", " window when it touches invoices that are already open and unpaid this month" ] } ] }
     ]
 
 
@@ -248,6 +259,13 @@ surface name =
 
         "08-new" ->
             Just (start DocNew)
+
+        "09-search" ->
+            Just
+                (start DocList
+                    |> step (DocsMsg (Docs.Typed "who approves a deploy"))
+                    |> step (DocsMsg (Docs.GotList 1 False (Ok ( found, Nothing, [] ))))
+                )
 
         _ ->
             Nothing

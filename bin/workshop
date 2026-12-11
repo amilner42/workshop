@@ -58,12 +58,23 @@
 #                                         never an approval
 #   bin/workshop orientation [--raw]      the session's first read after whoami: the app's
 #                                         orientation doc (--raw: the note line, then its body)
+#   bin/workshop questions [--q "words"] [--offset N]
+#                                         search first here: the questions the docs answer
+#                                         that match (forgiving word forms; every word, else
+#                                         any: "matched"), each with its doc's slug and title;
+#                                         with no --q every question by doc, 50 docs a page
 #   bin/workshop docs [--q "words"] [--tag A]... [--before CURSOR] [--view SLUG [--column TAG|none] [--offset N]]
 #                                         the docs (the orientation first), newest first;
-#                                         "more" is the next page's cursor
-#   bin/workshop doc get SLUG [--version N] [--raw]
+#                                         "more" is the next page's cursor. With --q: the
+#                                         best 20, ranked (a question, the title, the
+#                                         summary, the body), each with "matched_in",
+#                                         "matched_questions" and "snippets" (heading, text,
+#                                         parts: odd places are the matched words); "matched"
+#                                         says "all" words or the fallback, "any"
+#   bin/workshop doc get SLUG [--version N] [--section "Heading"] [--raw]
 #                                         a doc, current or one version (--raw: the note
-#                                         line, then the body)
+#                                         line, then the body); --section: only the part
+#                                         under that heading (its subsections included)
 #   bin/workshop doc new --title "..." --why "..." [--summary "..."] [--tag A]... (--file path | --text "...")
 #                        [--thread ID]
 #   bin/workshop doc put SLUG --base N --why "..." --file path [--thread ID]
@@ -145,7 +156,7 @@ ENV_FILE="$CONFIG_DIR/workshop.env"
 CURSOR_FILE="$CONFIG_DIR/workshop.cursor"
 
 die() { echo "workshop: $2" >&2; exit "$1"; }
-usage() { sed -n '2,118p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,129p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 PREFIX="${WORKSHOP_ENV_PREFIX:-}"
 [[ "$PREFIX" =~ ^[A-Za-z0-9_]*$ ]] || die 2 "WORKSHOP_ENV_PREFIX is letters, digits and _ only"
@@ -371,6 +382,14 @@ json_raw_doc() { # the note line, then the doc's body as it is
 o = json.load(sys.stdin)
 print(o.get("note") or "")
 print(o["doc"]["body"])'
+  fi
+}
+json_raw_section() { # the note line, then the section's text as it is
+  if [[ $JSON == jq ]]; then jq -r '.note, .section.text'; else
+    python3 -I -c 'import json,sys
+o = json.load(sys.stdin)
+print(o.get("note") or "")
+print(o["section"]["text"])'
   fi
 }
 urlenc() { # a query value, percent-encoded
@@ -833,6 +852,20 @@ print(json.dumps(form))' "$thread" "$intro" "$file" "${qs[@]+"${qs[@]}"}" "${mul
     else api GET /agent/orientation | clean; echo; fi
     ;;
 
+  questions)
+    q="x=1"
+    while (($#)); do
+      (($# >= 2)) || usage
+      case "$1" in
+        --q) q+="&q=$(urlenc "$2")" ;;
+        --offset) [[ "$2" =~ ^[0-9]+$ ]] || usage; q+="&offset=$2" ;;
+        *) usage ;;
+      esac
+      shift 2
+    done
+    api GET "/agent/doc-questions?$q" | clean; echo
+    ;;
+
   docs)
     q="x=1"
     while (($#)); do
@@ -870,7 +903,7 @@ print(json.dumps(form))' "$thread" "$intro" "$file" "${qs[@]+"${qs[@]}"}" "${mul
       api POST "$1" -H 'content-type: application/json' --data-binary "@$tmp" | clean; echo
     }
     title="" why="" summary="" tags="" file="" text="" base="" version="" raw="" before=""
-    edits="" pending="" newslug="" description="" color="" position="" has_text="" thread=""
+    edits="" pending="" newslug="" description="" color="" position="" has_text="" thread="" section=""
     while (($#)); do
       if [[ "$1" == --raw ]]; then raw=1; shift; continue; fi
       (($# >= 2)) || usage
@@ -892,15 +925,20 @@ print(json.dumps(form))' "$thread" "$intro" "$file" "${qs[@]+"${qs[@]}"}" "${mul
         --color) color="$2" ;;
         --position) position="$2" ;;
         --thread) [[ "$2" =~ ^[0-9]+$ ]] || usage; thread="$2" ;;
+        --section) [[ -n "$2" ]] || usage; section="$2" ;;
         *) usage ;;
       esac
       shift 2
     done
     [[ -z "$pending" ]] || usage
+    [[ -z "$section" || "$cmd $sub" == "doc get" ]] || usage
     case "$cmd $sub" in
       "doc get")
-        path="/agent/docs/$slug${version:+?v=$version}"
-        if [[ -n "$raw" ]]; then api GET "$path" | json_raw_doc | clean; else api GET "$path" | clean; echo; fi
+        path="/agent/docs/$slug?x=1${version:+&v=$version}"
+        if [[ -n "$section" ]]; then
+          path+="&section=$(urlenc "$section")"
+          if [[ -n "$raw" ]]; then api GET "$path" | json_raw_section | clean; else api GET "$path" | clean; echo; fi
+        elif [[ -n "$raw" ]]; then api GET "$path" | json_raw_doc | clean; else api GET "$path" | clean; echo; fi
         ;;
       "doc question")
         [[ -n "$has_text" && -n "$why" ]] || usage

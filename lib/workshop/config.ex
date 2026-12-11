@@ -15,7 +15,8 @@ defmodule Workshop.Config do
         online_window_s: 60,            # an agent seen this recently is online
         public_origin: nil,             # "https://app.example.com": the links an owner's Telegram carries
         encryption_secret: nil,         # {Mod, :fun, args}: at least 32 bytes; seals the owners' bot tokens
-        telegram_http: Workshop.Telegram.Httpc   # tests only: a stand-in that never calls out
+        telegram_http: Workshop.Telegram.Httpc,  # tests only: a stand-in that never calls out
+        search_language: "english"      # the docs search's text search configuration
 
   The agent token is never configured here: it is read from the
   environment, `WORKSHOP_AGENT_TOKEN`, on every request.
@@ -110,6 +111,33 @@ defmodule Workshop.Config do
 
   @doc "A fixed token for a dev server only (config/dev.exs), used when the environment names none."
   def dev_agent_token, do: Application.get_env(:workshop, :dev_agent_token)
+
+  # Postgres's built-in text search configurations (every one shipped
+  # since Postgres 13); nothing else is ever handed to the database.
+  @search_languages ~w(simple arabic danish dutch english finnish french german greek
+                       hungarian indonesian irish italian lithuanian nepali norwegian
+                       portuguese romanian russian spanish swedish tamil turkish)
+
+  @doc "The text search configurations `search_language` may name."
+  def search_languages, do: @search_languages
+
+  @doc """
+  The docs search's text search configuration (docs/host.md, "Config";
+  default `"english"`): how words are stemmed and which are stop words.
+  One of `search_languages/0`, else it raises: a host's typo is said at
+  the first search, never passed to the database.
+  """
+  def search_language do
+    case Application.get_env(:workshop, :search_language, "english") do
+      lang when lang in @search_languages ->
+        lang
+
+      other ->
+        raise ArgumentError,
+              "config :workshop, search_language: #{inspect(other)} is not one of " <>
+                Enum.join(@search_languages, ", ")
+    end
+  end
 
   defp fetch!(key) do
     case Application.get_env(:workshop, key) do

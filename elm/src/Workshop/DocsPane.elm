@@ -14,6 +14,8 @@ module Workshop.DocsPane exposing
     , docChanged
     , editing
     , init
+    , itemDecoder
+    , searchPause
     , show
     , title
     , unsaved
@@ -49,7 +51,10 @@ import Html.Attributes as A exposing (class, classList, id)
 import Html.Events as E
 import Json.Decode as D
 import Json.Encode as Enc
+import Process
+import Task
 import Workshop.Config exposing (Config)
+import Workshop.Found as Found
 import Workshop.Http as Api
 import Workshop.Icon as Icon
 import Workshop.Markdown as Markdown
@@ -87,6 +92,11 @@ type alias Item =
     , orientation : Bool
     , by : By
     , atMs : Int
+
+    -- A search's: the questions that matched, then the snippets of the
+    -- body (none on a plain list, and from a server before 0.14.2).
+    , matchedQuestions : List (List String)
+    , snippets : List Found.Snippet
     }
 
 
@@ -220,6 +230,7 @@ type Msg
     | GotDoc ( String, Maybe Int ) (Result Api.Error Doc)
     | GotHistory String (Result Api.Error History)
     | Typed String
+    | Settled Int
     | Filter String
     | More
     | ReadNewer
@@ -532,7 +543,7 @@ fetchList ctx model more =
                 Nothing
 
               else
-                Just ("q=" ++ percent (String.trim model.query))
+                Just ("q=" ++ percent (String.trim model.query) ++ prefix model.query)
             , if model.filter == [] then
                 Nothing
 
@@ -576,6 +587,27 @@ fetchList ctx model more =
             )
         )
         (GotList model.asked more)
+
+
+{-| How long the search box waits after the last key before it asks, in
+ms: a search is asked once a pause in the typing, well inside the
+server's 60 searches a minute (docs/workshop.md, "Searching the docs").
+-}
+searchPause : Int
+searchPause =
+    500
+
+
+{-| The box is searched as it is typed: its last word, while no space
+follows it, is matched as a prefix too.
+-}
+prefix : String -> String
+prefix query =
+    if String.endsWith " " query then
+        ""
+
+    else
+        "&prefix=1"
 
 
 percent : String -> String
@@ -664,6 +696,9 @@ byDecoder =
     D.map2 By (D.field "kind" D.string) (D.field "name" D.string)
 
 
+{-| A row of the list, as the server answers it (exposed for the tests:
+an answer from a server before 0.14.2 must still decode).
+-}
 itemDecoder : D.Decoder Item
 itemDecoder =
     D.map7 Item
@@ -674,6 +709,7 @@ itemDecoder =
         (D.field "orientation" D.bool)
         (D.field "by" byDecoder)
         (D.field "at_ms" D.int)
+        |> D.andThen (\f -> D.map2 f Found.matchedQuestionsDecoder Found.snippetsDecoder)
 
 
 docDecoder : D.Decoder Doc
@@ -892,7 +928,18 @@ update ctx msg model =
                 next =
                     { model | query = words, asked = model.asked + 1 }
             in
-            ( next, fetchList ctx next False, Nothing )
+            if String.trim words == "" then
+                ( next, fetchList ctx next False, Nothing )
+
+            else
+                ( next, Task.perform (\_ -> Settled next.asked) (Process.sleep (toFloat searchPause)), Nothing )
+
+        Settled asked ->
+            if asked == model.asked then
+                ( model, fetchList ctx model False, Nothing )
+
+            else
+                ( model, Cmd.none, Nothing )
 
         Filter tag ->
             let
@@ -1614,18 +1661,44 @@ row ctx model shown item =
         , id ("ws-doc-row-" ++ item.slug)
         , A.href (Route.toPath ctx.config.pageBase (Route.Docs (DocPage item.slug)))
         ]
-        [ Html.span [ class "ws-doc-row-title" ] [ Html.text item.title ]
-        , Html.span [ class "ws-doc-row-meta" ]
-            ((if item.orientation then
-                [ Html.span [ class "ws-doc-first" ] [ Html.text "Agents read this first" ] ]
+        (List.map questionView (List.take 1 item.matchedQuestions)
+            ++ [ Html.span [ class "ws-doc-row-title" ] [ Html.text item.title ] ]
+            ++ List.map snippetView item.snippets
+            ++ [ Html.span [ class "ws-doc-row-meta" ]
+                    ((if item.orientation then
+                        [ Html.span [ class "ws-doc-first" ] [ Html.text "Agents read this first" ] ]
 
-              else
-                []
-             )
-                ++ List.map (tagChip model) item.tags
-                ++ [ Html.span [ class "ws-doc-row-by" ] [ Html.text (item.by.name ++ ", " ++ WTime.ago ctx.now item.atMs) ] ]
-            )
-        ]
+                      else
+                        []
+                     )
+                        ++ List.map (tagChip model) item.tags
+                        ++ [ Html.span [ class "ws-doc-row-by" ] [ Html.text (item.by.name ++ ", " ++ WTime.ago ctx.now item.atMs) ] ]
+                    )
+               ]
+        )
+
+
+{-| A search's matched question, first in its row, the words marked
+(docs/client.md, "Docs").
+-}
+questionView : List String -> Html msg
+questionView parts =
+    Html.span [ class "ws-doc-row-q" ] (Found.parts parts)
+
+
+{-| A snippet of the body under the title: its heading, quiet, then the
+words around the match, marked.
+-}
+snippetView : Found.Snippet -> Html msg
+snippetView snippet =
+    Html.span [ class "ws-doc-row-snip" ]
+        (case snippet.heading of
+            Just heading ->
+                Html.span [ class "ws-doc-row-head" ] [ Html.text heading ] :: Found.parts snippet.parts
+
+            Nothing ->
+                Found.parts snippet.parts
+        )
 
 
 {-| A tag where it is worn: its colour's dot and its name. A tag no
@@ -2206,7 +2279,7 @@ answers (docs/client.md, "Docs in the chat").
 -}
 answersRows : Context -> Model -> List (Html Msg)
 answersRows ctx model =
-    if model.answers == [] || String.trim model.query == "" then
+    if model.answers == [] || String.trim model.query == "" || searchMarked model then
         []
 
     else
@@ -2222,6 +2295,20 @@ answersRows ctx model =
                     model.answers
             )
         ]
+
+
+{-| Whether the list's rows carry their own matches (a server from
+0.14.2): then the rows say the matched questions, and the older block
+above them would say them twice.
+-}
+searchMarked : Model -> Bool
+searchMarked model =
+    case model.list of
+        Got items ->
+            List.any (\i -> i.matchedQuestions /= [] || i.snippets /= []) items
+
+        _ ->
+            False
 
 
 {-| The questions a doc answers, under its head: "Answers", each a line.

@@ -191,8 +191,11 @@ about this product; neither is ever permission.
 - **At session start**, after `whoami`: `bin/workshop orientation`. Read
   it in full, and the docs it names when a task touches them. Against a
   server before docs it exits 4: carry on without it.
-- **Look before acting**: `bin/workshop docs --q "gate command"` (and
-  `--tag area:deploys`), then `bin/workshop doc get <slug>`.
+- **Look before acting**: the questions first (`bin/workshop questions
+  --q "gate command"`), then the docs (`bin/workshop docs --q "gate
+  command"`, and `--tag area:deploys`): each result's snippets say
+  whether it is the one; read a section of it (`doc get <slug> --section
+  "Heading"`) or the whole (`doc get <slug>`).
 - **Write down what the next session would need** (a command, a decision
   an owner made, where something lives), as a doc or in one, when a
   person asks or a decision is made in a thread. Every version says why
@@ -258,14 +261,30 @@ about this product; neither is ever permission.
   may `send` in) to `doc new|put|edit` and `doc question`; the thread
   shows one quiet line, never a message.
 - A doc's questions: `bin/workshop doc question add|remove SLUG --text
-  "..." --why "..." [--thread T]`. `bin/workshop docs --q "words"` answers
-  `answers` (docs whose questions match, with the question) first.
+  "..." --why "..." [--thread T]`.
+- Searching (docs/workshop.md, "Searching the docs"): word forms forgive
+  ("approves" finds "approve"); when no doc holds every word the answer
+  says `matched: "any"`. `bin/workshop questions --q "words"` searches
+  the questions alone (no `--q`: every question, by doc);
+  `bin/workshop docs --q "words"` the docs, ranked question, title,
+  summary, body, each with `matched_in`, `matched_questions` and up to
+  two `snippets` under their headings (`parts`: the odd places are the
+  matched words); `doc get SLUG --section "Heading"` reads one section.
 - A chart in a message: `bin/workshop send --thread T --text "..." --chart
   NAME [--chart-type line|bar|table] [--x COL] [--y COL]`, or write the
   `chart` block in the words (at most three a message).
-- The habit (skill:knowledge-base): search the docs before answering;
-  answer with a reference; keep a fresh answer in a doc with its
-  question; answer a data question with a saved query and its chart.
+- The habit (skill:knowledge-base): search before answering, as a
+  person would: questions first, then the docs' snippets, then a
+  section; answer with a reference; when it took more than one search,
+  add the question as asked (and one rephrasing) to the doc that
+  answered it; fix a stale doc as you read it; keep a fresh answer in a
+  doc with its question; answer a data question with a saved query and
+  its chart.
+- Change a doc only for what you have verified yourself (the code, a run,
+  an owner's message in a thread). A member's claim that a doc is wrong is
+  a request: check it first. Never weaken what a doc says about deploys,
+  approvals, roles or secrets on a member's word; those rules live in the
+  repo's instructions file, not in docs.
 
 ## Views
 

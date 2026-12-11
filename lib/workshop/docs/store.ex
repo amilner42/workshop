@@ -159,34 +159,6 @@ defmodule Workshop.Docs.Store do
   end
 
   @doc """
-  The docs whose questions match a search, each with the question it
-  matched (the first, in the doc's order): current, undeleted docs, the
-  orientation included, newest first, at most `limit`. ILIKE over every
-  current doc's questions (at most 20 a doc): fine to some thousands of
-  docs.
-  """
-  def answering(q, limit) do
-    case question_words(q) do
-      [] ->
-        []
-
-      words ->
-        query!(
-          "SELECT DISTINCT ON (d.id) d.slug, d.title, qq, d.inserted_at FROM workshop_docs d, " <>
-            "unnest(d.questions) WITH ORDINALITY AS x(qq, n) " <>
-            "WHERE NOT d.superseded AND d.deleted_at IS NULL AND #{String.replace(@asks, "$6", "$1")} " <>
-            "ORDER BY d.id, n",
-          [words]
-        ).rows
-        |> Enum.sort_by(fn [_, _, _, at] -> at end, {:desc, NaiveDateTime})
-        |> Enum.take(limit)
-        |> Enum.map(fn [slug, title, question, _] ->
-          %{slug: slug, title: title, question: question}
-        end)
-    end
-  end
-
-  @doc """
   Current, undeleted docs (the orientation included) as a view shows them:
   carrying every tag of `tags`; edited within `edited_days` (nil: any
   time); in one column of a board (`{:tag, slug}`: carrying it; `{:none,
@@ -226,7 +198,7 @@ defmodule Workshop.Docs.Store do
 
     query!(
       "SELECT coalesce(s.x, 'none'), count(*) FROM workshop_docs d " <>
-        "LEFT JOIN LATERAL (SELECT x FROM unnest(d.tags) x WHERE x LIKE $5 || ':%' LIMIT 1) s ON true " <>
+        "LEFT JOIN LATERAL (SELECT x FROM unnest(d.tags) x WHERE x LIKE $#{length(params) + 1} || ':%' LIMIT 1) s ON true " <>
         "WHERE #{where} GROUP BY 1",
       params ++ [scope]
     ).rows
@@ -246,11 +218,16 @@ defmodule Workshop.Docs.Store do
           {"$4::text IS NULL", [nil]}
       end
 
+    # A view's search matches as the docs search does (every word, in the
+    # host's configuration, over questions, title, summary, tags and
+    # body); a view keeps its own order, so no rank and no fallback.
+    lang = Config.search_language()
+
     {"NOT d.superseded AND d.deleted_at IS NULL " <>
-       "AND ($1::text IS NULL OR d.search @@ websearch_to_tsquery('english', $1)) " <>
+       "AND ($1::text IS NULL OR #{Workshop.Docs.Search.matches_sql(lang, "$1", "$5")}) " <>
        "AND d.tags @> $2::text[] " <>
        "AND ($3::int IS NULL OR d.inserted_at > #{@now} - make_interval(days => $3::int)) " <>
-       "AND " <> column_sql, [o[:q], o.tags, o[:edited_days]] ++ column_params}
+       "AND " <> column_sql, [o[:q], o.tags, o[:edited_days]] ++ column_params ++ [lang]}
   end
 
   @doc "The orientation's current row (it is made first if need be)."

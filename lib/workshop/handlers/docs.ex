@@ -109,36 +109,205 @@ defmodule Workshop.Handlers.Docs do
          {:ok, q} <- query(params["q"]),
          {:ok, tags} <- tag_filter(params["tag"]),
          {:ok, cursor} <- cursor(params["before"]) do
-      Store.ensure_orientation()
-      page = Store.list(q, tags, cursor, Docs.page() + 1)
-      more? = length(page) > Docs.page()
-      page = Enum.take(page, Docs.page())
-
-      first =
-        if cursor == nil and q == nil and tags == [],
-          do: List.wrap(Store.orientation()),
-          else: []
-
-      {:ok,
-       ok(
-         note(who) ++
-           [
-             {"docs", Enum.map(first ++ page, &item_json/1)},
-             {"more", if(more?, do: cursor_of(List.last(page)))},
-             # The docs whose questions match, first (docs/workshop.md,
-             # "Questions a doc answers"), each with the question.
-             {"answers",
-              if(q && cursor == nil,
-                do:
-                  Enum.map(
-                    Store.answering(q, 5),
-                    &object([{"slug", &1.slug}, {"title", &1.title}, {"question", &1.question}])
-                  ),
-                else: []
-              )}
-           ]
-       )}
+      if q,
+        do: with(:ok <- may_search(who), do: search_json(who, q, tags, cursor, prefix?(params))),
+        else: browse_json(who, tags, cursor)
     end
+  end
+
+  # A search (docs/workshop.md, "Searching the docs"): its best docs in
+  # one page (`more` is null; a cursor past it finds nothing), each with
+  # where it matched, its matched questions and snippets; `answers` (the
+  # docs whose questions match, each with its best question) kept for
+  # clients before 0.14.2; `matched` says whether every word or any word.
+  defp search_json(who, q, tags, cursor, prefix?) do
+    case Workshop.Docs.Search.run(q, tags, prefix: prefix?) do
+      {:ok, %{matched: matched, results: results}} ->
+        results = if cursor, do: [], else: results
+
+        answers =
+          results
+          |> Enum.filter(&(&1.matched_questions != []))
+          |> Enum.take(5)
+          |> Enum.map(fn r ->
+            object([
+              {"slug", r.slug},
+              {"title", r.title},
+              {"question", r.matched_questions |> hd() |> Workshop.Docs.Search.plain()}
+            ])
+          end)
+
+        {:ok,
+         ok(
+           note(who) ++
+             [
+               {"docs", Enum.map(results, &found_json/1)},
+               {"more", nil},
+               {"answers", answers},
+               {"matched", matched}
+             ]
+         )}
+
+      {:error, e} ->
+        {:error, search_error(e)}
+    end
+  end
+
+  # A caller's minute of searches (people and both kinds of agent): the
+  # page's box waits for a pause in the typing before it asks.
+  defp may_search(who) do
+    key =
+      case actor(who) do
+        {:user, id, _} -> "user:" <> id
+        :deployer -> "deployer"
+        {:builder, id, _} -> "builder:#{id}"
+      end
+
+    case Workshop.Limiter.allow([
+           {"workshop_doc_search:" <> key <> ":minute", Workshop.Docs.Search.per_minute(), 60}
+         ]) do
+      :ok ->
+        :ok
+
+      {:refused, _key, retry_after_s} ->
+        {:error,
+         {:limited, "search_limited",
+          "#{Workshop.Docs.Search.per_minute()} searches a minute: wait a moment and search again.",
+          max(retry_after_s, 1)}}
+    end
+  end
+
+  defp search_error(:slow), do: slow()
+
+  defp search_error(:busy),
+    do: {:limited, "search_busy", "Too many searches are running: try again in a moment.", 1}
+
+  # A view's or a board's statements with a search: bounded as a search
+  # is (a slot, one transaction, the statement timeout, one budget for
+  # them all); without one, as before.
+  defp searching(nil, fun), do: {:ok, fun.(fn -> :ok end)}
+
+  defp searching(_q, fun) do
+    deadline = Workshop.Docs.Search.deadline()
+
+    Workshop.Docs.Search.bounded(fn ->
+      fun.(fn -> Workshop.Docs.Search.deadline!(deadline) end)
+    end)
+  end
+
+  # The page's as-you-type box asks `prefix=1`: its last word, while no
+  # space follows it, is matched as a prefix too.
+  defp prefix?(%{"prefix" => p, "q" => q}) when p in ["1", "true"] and is_binary(q),
+    do: not String.match?(q, ~r/\s$/u)
+
+  defp prefix?(_), do: false
+
+  defp slow,
+    do: {:limited, "search_slow", "That search took too long: try fewer or plainer words.", 2}
+
+  defp found_json(r) do
+    %Jason.OrderedObject{values: values} = item_json(r)
+
+    object(
+      values ++
+        [
+          {"matched_in", r.matched_in},
+          {"matched_questions",
+           Enum.map(r.matched_questions, fn p ->
+             object([{"text", Workshop.Docs.Search.plain(p)}, {"parts", p}])
+           end)},
+          {"snippets",
+           Enum.map(r.snippets, fn s ->
+             object([
+               {"heading", s.heading},
+               {"text", Workshop.Docs.Search.plain(s.parts)},
+               {"parts", s.parts}
+             ])
+           end)}
+        ]
+    )
+  end
+
+  @doc """
+  `GET doc-questions?q=&offset=` (docs/workshop.md, "Searching the
+  docs"): with `q`, the questions alone that match it, best first, at
+  most 20: `{questions: [{question, parts, slug, title}], matched}`;
+  without, every question by doc, by title, 50 docs a page: `{docs:
+  [{slug, title, questions}], more}` (`more` the next `offset`).
+  """
+  def question_search_json(who, params) do
+    with {:ok, who} <- who,
+         {:ok, q} <- query(params["q"]),
+         {:ok, offset} <- offset(params["offset"]) do
+      if q do
+        with :ok <- may_search(who) do
+          question_search(who, q, params)
+        end
+      else
+        page = Workshop.Docs.Search.question_list(offset)
+
+        {:ok,
+         ok(
+           note(who) ++
+             [
+               {"docs",
+                Enum.map(page.docs, fn d ->
+                  object([{"slug", d.slug}, {"title", d.title}, {"questions", d.questions}])
+                end)},
+               {"more", if(page.more, do: Integer.to_string(page.more))}
+             ]
+         )}
+      end
+    end
+  end
+
+  defp question_search(who, q, params) do
+    case Workshop.Docs.Search.questions(q, prefix: prefix?(params)) do
+      {:ok, %{matched: matched, questions: qs}} ->
+        {:ok,
+         ok(
+           note(who) ++
+             [
+               {"questions",
+                Enum.map(qs, fn x ->
+                  object([
+                    {"question", x.question},
+                    {"parts", x.parts},
+                    {"slug", x.slug},
+                    {"title", x.title}
+                  ])
+                end)},
+               {"matched", matched}
+             ]
+         )}
+
+      {:error, e} ->
+        {:error, search_error(e)}
+    end
+  end
+
+  # The list without a search: newest first, the orientation pinned
+  # first on the first page of an unfiltered list.
+  defp browse_json(who, tags, cursor) do
+    Store.ensure_orientation()
+    page = Store.list(nil, tags, cursor, Docs.page() + 1)
+    more? = length(page) > Docs.page()
+    page = Enum.take(page, Docs.page())
+
+    first =
+      if cursor == nil and tags == [],
+        do: List.wrap(Store.orientation()),
+        else: []
+
+    {:ok,
+     ok(
+       note(who) ++
+         [
+           {"docs", Enum.map(first ++ page, &item_json/1)},
+           {"more", if(more?, do: cursor_of(List.last(page)))},
+           {"answers", []}
+         ]
+     )}
   end
 
   # ---------- Views ----------
@@ -156,7 +325,8 @@ defmodule Workshop.Handlers.Docs do
          {:ok, q} <- query(params["q"]),
          {:ok, tags} <- tag_filter(params["tag"]),
          {:ok, column} <- column(view, params["column"]),
-         {:ok, offset} <- offset(params["offset"]) do
+         {:ok, offset} <- offset(params["offset"]),
+         :ok <- if(q, do: may_search(who), else: :ok) do
       o = %{
         q: q,
         tags: Enum.uniq(view.tags ++ tags),
@@ -165,18 +335,28 @@ defmodule Workshop.Handlers.Docs do
         column: column
       }
 
-      page = Store.view_list(Map.merge(o, %{limit: Docs.page() + 1, offset: offset}))
-      more? = length(page) > Docs.page()
+      read =
+        searching(q, fn _deadline! ->
+          {Store.view_list(Map.merge(o, %{limit: Docs.page() + 1, offset: offset})),
+           Store.view_count(o)}
+        end)
 
-      {:ok,
-       ok(
-         note(who) ++
-           [
-             {"docs", page |> Enum.take(Docs.page()) |> Enum.map(&item_json/1)},
-             {"more", if(more?, do: Integer.to_string(offset + Docs.page()))},
-             {"count", Store.view_count(o)}
-           ]
-       )}
+      case read do
+        {:ok, {page, count}} ->
+          {:ok,
+           ok(
+             note(who) ++
+               [
+                 {"docs", page |> Enum.take(Docs.page()) |> Enum.map(&item_json/1)},
+                 {"more",
+                  if(length(page) > Docs.page(), do: Integer.to_string(offset + Docs.page()))},
+                 {"count", count}
+               ]
+           )}
+
+        {:error, e} ->
+          {:error, search_error(e)}
+      end
     end
   end
 
@@ -226,7 +406,8 @@ defmodule Workshop.Handlers.Docs do
            if(view.group_by,
              do: :ok,
              else: {:error, invalid("This view groups by nothing: it has no board.")}
-           ) do
+           ),
+         :ok <- if(q, do: may_search(who), else: :ok) do
       base = %{
         q: q,
         tags: Enum.uniq(view.tags ++ tags),
@@ -241,33 +422,55 @@ defmodule Workshop.Handlers.Docs do
       # A board's columns are capped: a list query each, and one grouped
       # count for them all.
       shown = Enum.take(scoped, @board_columns)
-      counts = Store.view_counts(base, view.group_by)
 
       columns =
         Enum.map(shown, fn t -> {t.slug, t.description, t.color, {:tag, t.slug}} end) ++
           [{"none", "No #{view.group_by} tag", "grey", {:none, view.group_by}}]
 
-      json =
-        Enum.map(columns, fn {slug, description, color, column} ->
-          o = Map.put(base, :column, column)
-          page = Store.view_list(Map.merge(o, %{limit: @board_page + 1, offset: 0}))
+      read =
+        searching(q, fn deadline! ->
+          counts = Store.view_counts(base, view.group_by)
 
-          object([
-            {"tag", slug},
-            {"description", description},
-            {"color", color},
-            {"count", Map.get(counts, slug, 0)},
-            {"docs", page |> Enum.take(@board_page) |> Enum.map(&item_json/1)},
-            {"more", if(length(page) > @board_page, do: Integer.to_string(@board_page))}
-          ])
+          pages =
+            Enum.map(columns, fn {_, _, _, column} ->
+              deadline!.()
+
+              Store.view_list(
+                Map.merge(base, %{column: column, limit: @board_page + 1, offset: 0})
+              )
+            end)
+
+          {counts, pages}
         end)
 
-      {:ok,
-       ok(
-         note(who) ++
-           [{"view", view_json(view)}, {"columns", json}, {"tags_in_scope", length(scoped)}]
-       )}
+      with {:ok, {counts, pages}} <- read_or_error(read) do
+        board(who, view, scoped, columns, counts, pages)
+      end
     end
+  end
+
+  defp read_or_error({:ok, v}), do: {:ok, v}
+  defp read_or_error({:error, e}), do: {:error, search_error(e)}
+
+  defp board(who, view, scoped, columns, counts, pages) do
+    json =
+      Enum.zip(columns, pages)
+      |> Enum.map(fn {{slug, description, color, _column}, page} ->
+        object([
+          {"tag", slug},
+          {"description", description},
+          {"color", color},
+          {"count", Map.get(counts, slug, 0)},
+          {"docs", page |> Enum.take(@board_page) |> Enum.map(&item_json/1)},
+          {"more", if(length(page) > @board_page, do: Integer.to_string(@board_page))}
+        ])
+      end)
+
+    {:ok,
+     ok(
+       note(who) ++
+         [{"view", view_json(view)}, {"columns", json}, {"tags_in_scope", length(scoped)}]
+     )}
   end
 
   @doc "`GET doc-views`: `{views}`, in the order they were made."
@@ -388,8 +591,50 @@ defmodule Workshop.Handlers.Docs do
 
   defp cursor_of(doc), do: "#{doc.at_ms}_#{doc.id}"
 
-  @doc "`GET docs/:slug?v=`: `{doc}`, the current version or the one asked (read-only)."
-  def get_json(who, slug, v) do
+  @doc """
+  `GET docs/:slug?v=`: `{doc}`, the current version or the one asked
+  (read-only). With `section=` (docs/workshop.md, "Searching the docs"):
+  `{section: {slug, title, version, heading, level, text}}`, that section
+  alone (its heading line and what is under it, subsections included).
+  """
+  def get_json(who, slug, v, section \\ nil)
+
+  def get_json(who, slug, v, section) when section not in [nil, ""] do
+    with {:ok, who} <- who,
+         true <-
+           (is_binary(section) and String.length(section) <= 200) ||
+             {:error, invalid("A section is named by its heading, 200 characters at most.")},
+         :ok <- Store.ensure_orientation(),
+         {:ok, doc} <- find(slug, v) do
+      case Workshop.Docs.Sections.find(doc.body, section) do
+        {:ok, s} ->
+          {:ok,
+           ok(
+             note(who) ++
+               [
+                 {"section",
+                  object([
+                    {"slug", doc.slug},
+                    {"title", doc.title},
+                    {"version", doc.version},
+                    {"heading", s.heading},
+                    {"level", s.level},
+                    {"text", s.text}
+                  ])}
+               ]
+           )}
+
+        {:error, []} ->
+          {:error, invalid("This doc has no headings: read it whole.")}
+
+        {:error, headings} ->
+          shown = headings |> Enum.uniq() |> Enum.take(40) |> Enum.join("; ")
+          {:error, invalid("No one section of this doc is headed that. Its headings: " <> shown)}
+      end
+    end
+  end
+
+  def get_json(who, slug, v, _section) do
     with {:ok, who} <- who,
          :ok <- Store.ensure_orientation(),
          {:ok, doc} <- find(slug, v) do

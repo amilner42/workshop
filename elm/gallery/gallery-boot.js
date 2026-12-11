@@ -4,7 +4,7 @@
   "use strict";
   var surfaces = [
     "01-list", "02-doc", "03-old-version", "04-history",
-    "05-edit", "05b-edit-preview", "06-orientation", "07-tags", "08-new"
+    "05-edit", "05b-edit-preview", "06-orientation", "07-tags", "08-new", "09-search"
   ];
   var params = new URLSearchParams(window.location.search);
   var scheme = params.get("scheme") === "dark" ? "dark" : "light";

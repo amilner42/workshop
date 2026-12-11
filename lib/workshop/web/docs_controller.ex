@@ -20,7 +20,11 @@ defmodule Workshop.Web.DocsController do
   end
 
   def list(conn, params), do: reply(conn, Docs.list_json(who(conn), params))
-  def show(conn, %{"slug" => slug} = p), do: reply(conn, Docs.get_json(who(conn), slug, p["v"]))
+
+  def show(conn, %{"slug" => slug} = p),
+    do: reply(conn, Docs.get_json(who(conn), slug, p["v"], p["section"]))
+
+  def question_search(conn, params), do: reply(conn, Docs.question_search_json(who(conn), params))
 
   def history(conn, %{"slug" => slug} = p),
     do: reply(conn, Docs.history_json(who(conn), slug, p["before"]))

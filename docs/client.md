@@ -278,8 +278,10 @@ before its rows; "Open the query" under it), three at most. The `#`
 picker offers docs, views and queries after the threads. A doc's page
 shows "Answers" (its questions, under its head, `#ws-doc-answers`) and
 "Mentioned in" (threads and releases, `#ws-doc-mentions`); its editor
-takes the questions one a line (`#ws-doc-questions`); a search shows the
-docs whose questions match first (`#ws-docs-answers`).
+takes the questions one a line (`#ws-doc-questions`). A search's rows
+say their own matches (below, "Docs"); from a server before 0.14.2,
+whose rows do not, the docs whose questions match come first
+(`#ws-docs-answers`).
 
 ### Views
 
@@ -372,7 +374,16 @@ above, for every role-holder. The pane starts at a docs address at once
   a row a doc (`ws-doc-row-<slug>`, a link): its title (two lines at
   most), then its tags, who and when. The orientation is first, "Agents
   read this first" (`.ws-doc-first`) in place of tags, on an unfiltered
-  first page. More pages: Older docs (`#ws-docs-more`).
+  first page. More pages: Older docs (`#ws-docs-more`). A search's row
+  (docs/workshop.md, "Searching the docs") puts the matched question
+  first (`.ws-doc-row-q`), then the title, then up to two snippets
+  (`.ws-doc-row-snip`, two lines each at most), each after its heading
+  (`.ws-doc-row-head`, quiet); the matched words are `<mark
+  class="ws-found-mark">` around text (`Workshop.Found`), never markup.
+  The box asks `prefix=1` while its last word has no space after it, and
+  asks once the typing pauses for 500 ms (`searchPause`; clearing it asks
+  at once), well inside the server's 60 searches a minute.
+  Nothing outside the rows changes.
 - **A doc** (`/docs/<slug>`, `#ws-doc-page`): the head says Doc, the
   version, who and when, and holds Edit (`#ws-doc-edit`, the one filled
   button). The doc: the title (`#ws-doc-title`), its tags, the version
@@ -868,7 +879,7 @@ request with `x-csrf-token`:
 | `POST messages/:id/react` | `{reaction}`: the reader's reaction on or off |
 | `GET releases?before=` | the releases |
 | `GET bell?before=` | the bell's entries and count |
-| `GET docs?q=&tag=&before=`, `GET docs/:slug?v=`, `GET docs/:slug/history` | the docs list, a doc or one version, its history |
+| `GET docs?q=&tag=&before=&prefix=`, `GET docs/:slug?v=`, `GET docs/:slug/history` | the docs list (a search: its rows with `matched_questions` and `snippets`), a doc or one version, its history |
 | `POST docs`, `POST docs/:slug`, `/restore`, `/delete`, `/undelete` | a new doc, a save (`base` and `why`), a restore, a delete or its undoing |
 | `GET doc-tags`, `POST doc-tags`, `POST doc-tags/:slug`, `/delete` | the tags: a new one, a change, a delete |
 | `GET skills`, `GET skills/:name` | the skills list and a skill's page |
