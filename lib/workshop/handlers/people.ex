@@ -281,6 +281,17 @@ defmodule Workshop.Handlers.People do
       more? = length(page) > page_size()
       page = if more?, do: Enum.drop(page, 1), else: page
 
+      # The quiet doc lines the page's span covers (docs/workshop.md, "Docs
+      # in the chat"): those after its first message (from the thread's
+      # start when it has no older page) and before the next page's first
+      # (to the end on the newest page).
+      events =
+        Workshop.Docs.Links.events(
+          thread.id,
+          if(more? and page != [], do: hd(page).id, else: 0),
+          if(before > 0, do: before, else: nil)
+        )
+
       {:ok,
        ok([
          {"role", role},
@@ -289,6 +300,7 @@ defmodule Workshop.Handlers.People do
           Wire.thread_json(thread, 0, now_ms, starter: may_move?(user_id, role, thread))},
          {"shortcuts", shortcuts_json(role)},
          {"messages", Enum.map(page, &Wire.message_json(&1, nil))},
+         {"doc_events", Enum.map(events, &Wire.doc_event_json/1)},
          {"more", more?},
          {"people", people_json()},
          {"reactions", Wire.reaction_kinds_json()},

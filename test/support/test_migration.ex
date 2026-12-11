@@ -14,7 +14,7 @@ defmodule Workshop.TestMigration do
     end
 
     create unique_index(:users, [:name])
-    Workshop.Migration.up(version: 14)
+    Workshop.Migration.up(version: 15)
   end
 
   def down do

@@ -70,6 +70,9 @@ type alias Release =
     , threads : List ReleaseThread
     , shippedAt : Int
     , live : Bool
+
+    -- The docs, views and queries its words reference, as they are now.
+    , links : List ( String, String, String )
     }
 
 
@@ -95,7 +98,7 @@ liveDecoder =
 
 releaseDecoder : Decoder Release
 releaseDecoder =
-    D.map7 Release
+    D.map8 Release
         (D.field "id" D.int)
         (D.field "version" D.string)
         (D.field "sha" D.string)
@@ -107,6 +110,11 @@ releaseDecoder =
         )
         (D.field "shipped_at_ms" D.int)
         (D.oneOf [ D.field "live" D.bool, D.succeed False ])
+        (D.oneOf
+            [ D.field "links" (D.list (D.map3 (\k key t -> ( k, key, t )) (D.field "kind" D.string) (D.field "key" D.string) (D.field "title" D.string)))
+            , D.succeed []
+            ]
+        )
 
 
 pageDecoder : Decoder Page
@@ -385,7 +393,7 @@ detailView config =
 
                       else
                         Html.text ""
-                    , Html.p [ class "ws-rel-body" ] (Text.view r.body)
+                    , Html.p [ class "ws-rel-body" ] (Text.viewLinked { thread = config.threadHref, base = String.dropRight (String.length "/releases") config.listHref } { tags = [], refs = [], links = r.links } r.body)
                     , if List.isEmpty r.threads then
                         Html.text ""
 

@@ -1,4 +1,4 @@
-module Workshop.Text exposing (Marks, Run(..), mentionQuery, oneLine, pickQuery, refQuery, tagged, tokens, tokensMarked, tokensWith, view, viewMarked, viewWith)
+module Workshop.Text exposing (Marks, Run(..), chip, linkPath, mentionQuery, oneLine, pickQuery, refQuery, tagged, tokens, tokensMarked, tokensWith, view, viewLinked, viewLinks, viewMarked, viewWith)
 
 {-| A Workshop message's words, drawn as text and never as markup
 (docs/client.md): `backticked` spans in the mono face, and http(s)
@@ -7,7 +7,9 @@ Everything is tokenised here and drawn with `Html.text`, so nothing a
 message says can become HTML; line breaks are kept by the style. A tag
 (`@name`, as the server recorded it) is drawn as a small chip with the
 person's name now, and a thread reference (`#12`, one the server
-resolved) as a small chip with the thread's title now, a link to it.
+resolved) as a small chip with the thread's title now, a link to it; a
+doc, view or saved query reference (`#doc:<slug>`, `#view:<slug>`,
+`#query:<name>`) the same way, with its title now.
 -}
 
 import Html exposing (Html)
@@ -20,14 +22,17 @@ type Run
     | Link String
     | Tag String
     | Ref Int String
+    | Named String String String
 
 
 {-| What the server resolved in a message's words: its tags (`( written,
-name now )`) and the threads it references (`( id, title now )`).
+name now )`), the threads it references (`( id, title now )`) and the
+docs, views and saved queries (`( kind, key, title now )`).
 -}
 type alias Marks =
     { tags : List ( String, String )
     , refs : List ( Int, String )
+    , links : List ( String, String, String )
     }
 
 
@@ -36,7 +41,7 @@ as a `Tag` run wherever its written words stand outside code and links.
 -}
 tokensWith : List ( String, String ) -> String -> List Run
 tokensWith tags text =
-    tokensMarked { tags = tags, refs = [] } text
+    tokensMarked { tags = tags, refs = [], links = [] } text
 
 
 {-| The runs, with each thread reference the server resolved as a `Ref`
@@ -53,7 +58,16 @@ tokensMarked marks text =
             (\run ->
                 case run of
                     Plain words ->
-                        splitRefs marks.refs True words
+                        splitLinks marks.links words
+                            |> List.concatMap
+                                (\l ->
+                                    case l of
+                                        Plain w ->
+                                            splitRefs marks.refs True w
+
+                                        _ ->
+                                            [ l ]
+                                )
                             |> List.concatMap
                                 (\r ->
                                     case r of
@@ -68,6 +82,48 @@ tokensMarked marks text =
                         [ run ]
             )
         |> List.filter ((/=) (Plain ""))
+
+
+{-| Each resolved `#<kind>:<key>` where it stands clear (the `#` at the
+start or after a character that is not a word's; the key not running on
+into a word or a hyphen), as a `Named` run.
+-}
+splitLinks : List ( String, String, String ) -> String -> List Run
+splitLinks named words =
+    let
+        found =
+            named
+                |> List.concatMap
+                    (\( kind, key, title ) ->
+                        let
+                            token =
+                                "#" ++ kind ++ ":" ++ key
+
+                            n =
+                                String.length token
+                        in
+                        String.indexes token words
+                            |> List.filter
+                                (\i ->
+                                    (i == 0 || not (endsWord (String.slice (i - 1) i words)))
+                                        && (let
+                                                next =
+                                                    String.slice (i + n) (i + n + 1) words
+                                            in
+                                            not (endsWord next) && next /= "-"
+                                           )
+                                )
+                            |> List.map (\i -> ( i, n, ( kind, key, title ) ))
+                    )
+                |> List.sortBy (\( i, _, _ ) -> i)
+                |> List.head
+    in
+    case found of
+        Just ( i, n, ( kind, key, title ) ) ->
+            Plain (String.left i words) :: Named kind key title :: splitLinks named (String.dropLeft (i + n) words)
+
+        Nothing ->
+            [ Plain words ]
 
 
 {-| `startsClear`: whatever stands before the words is not a word's
@@ -424,7 +480,7 @@ view text =
 -}
 viewWith : List ( String, String ) -> String -> List (Html msg)
 viewWith tags text =
-    viewMarked (\_ -> "") { tags = tags, refs = [] } text
+    viewMarked (\_ -> "") { tags = tags, refs = [], links = [] } text
 
 
 {-| The words with their tags and thread references as chips; `path`
@@ -434,6 +490,102 @@ ellipsis, the whole title its tooltip.
 -}
 viewMarked : (Int -> String) -> Marks -> String -> List (Html msg)
 viewMarked path marks text =
+    viewLinked { thread = path, base = "" } marks text
+
+
+{-| A doc's, a view's or a saved query's address under the Workshop's
+page base: the doc, `docs?view=<slug>`, the query's page.
+-}
+linkPath : String -> String -> String -> String
+linkPath base kind key =
+    case kind of
+        "view" ->
+            base ++ "/docs?view=" ++ key
+
+        "query" ->
+            base ++ "/docs/queries/" ++ key
+
+        _ ->
+            base ++ "/docs/" ++ key
+
+
+{-| Plain words with only their resolved doc, view and query references
+as chips (a doc's Markdown words: nothing else is tokenised here).
+-}
+viewLinks : String -> List ( String, String, String ) -> String -> List (Html msg)
+viewLinks base named words =
+    splitLinks named words
+        |> List.filter ((/=) (Plain ""))
+        |> List.map
+            (\run ->
+                case run of
+                    Named kind key title ->
+                        chip base kind key title
+
+                    Plain w ->
+                        Html.text w
+
+                    _ ->
+                        Html.text ""
+            )
+
+
+{-| A doc's, view's or query's chip: its kind's icon and its title now,
+the tip "Doc <slug>: <title>": unmistakably a link to a thing.
+-}
+chip : String -> String -> String -> String -> Html msg
+chip base kind key title =
+    Html.a
+        [ href (linkPath base kind key)
+        , class ("ws-ref ws-ref-" ++ kind)
+        , attribute "data-tip"
+            ((case kind of
+                "view" ->
+                    "View "
+
+                "query" ->
+                    "Query "
+
+                _ ->
+                    "Doc "
+             )
+                ++ key
+                ++ ": "
+                ++ title
+            )
+        , attribute ("data-" ++ kind) key
+        ]
+        [ Html.span
+            [ class
+                ("ws-ico ws-ref-ico is-12 ws-ico-"
+                    ++ (case kind of
+                            "view" ->
+                                "view-columns"
+
+                            "query" ->
+                                "chart-bar"
+
+                            _ ->
+                                "document-text"
+                       )
+                )
+            , attribute "aria-hidden" "true"
+            ]
+            []
+        , Html.text title
+        ]
+
+
+{-| `viewMarked`, with the docs, views and queries it references as chips
+linking under `base` (the Workshop's page base): a quiet inline chip,
+the title now, its kind its tooltip.
+-}
+viewLinked : { thread : Int -> String, base : String } -> Marks -> String -> List (Html msg)
+viewLinked paths marks text =
+    let
+        path =
+            paths.thread
+    in
     tokensMarked marks text
         |> List.map
             (\run ->
@@ -453,6 +605,9 @@ viewMarked path marks text =
                     Ref id title ->
                         Html.a [ href (path id), class "ws-ref", attribute "data-tip" title, attribute "data-thread" (String.fromInt id) ]
                             [ Html.text ("#" ++ title) ]
+
+                    Named kind key title ->
+                        chip paths.base kind key title
             )
 
 

@@ -1,4 +1,4 @@
-module Workshop.Markdown exposing (Block(..), Inline(..), blocks, inlines, view, viewWith)
+module Workshop.Markdown exposing (Block(..), Inline(..), blocks, inlines, view, viewMarked, viewWith)
 
 {-| A small, safe reading of Markdown, for the library's skills
 (docs/client.md, "Skills"): headings, paragraphs, lists, block quotes,
@@ -384,20 +384,37 @@ charts, `Workshop.Chart`); `view` draws them as code.
 -}
 viewWith : (String -> Html msg) -> String -> List (Html msg)
 viewWith chart text =
+    viewMarked { chart = chart, words = \w -> [ Html.text w ] } text
+
+
+{-| `viewWith`, its plain words drawn by the function given (a doc's
+references as chips, `Workshop.Text.viewLinks`); still never HTML.
+-}
+viewMarked : { chart : String -> Html msg, words : String -> List (Html msg) } -> String -> List (Html msg)
+viewMarked fns text =
     List.map
         (\b ->
             case b of
                 Chart body ->
-                    chart body
+                    fns.chart body
 
                 _ ->
-                    block b
+                    blockWith fns.words b
         )
         (blocks text)
 
 
 block : Block -> Html msg
-block b =
+block =
+    blockWith (\w -> [ Html.text w ])
+
+
+blockWith : (String -> List (Html msg)) -> Block -> Html msg
+blockWith plain b =
+    let
+        draw =
+            drawnWith plain
+    in
     case b of
         Heading level words ->
             -- Under the page's own title: a document's # is the page's h2.
@@ -412,10 +429,10 @@ block b =
                     Html.h4
             )
                 [ class ("ws-md-h is-h" ++ String.fromInt (min level 3)) ]
-                (drawn words)
+                (draw words)
 
         Paragraph words ->
-            Html.p [ class "ws-md-p" ] (drawn words)
+            Html.p [ class "ws-md-p" ] (draw words)
 
         Items numbered list ->
             (if numbered then
@@ -427,13 +444,13 @@ block b =
                 [ class "ws-md-list" ]
                 (List.map
                     (\( depth, words ) ->
-                        Html.li [ class ("ws-md-li is-depth-" ++ String.fromInt (min depth 3)) ] (drawn words)
+                        Html.li [ class ("ws-md-li is-depth-" ++ String.fromInt (min depth 3)) ] (draw words)
                     )
                     list
                 )
 
         Quote words ->
-            Html.blockquote [ class "ws-md-quote" ] [ Html.p [] (drawn words) ]
+            Html.blockquote [ class "ws-md-quote" ] [ Html.p [] (draw words) ]
 
         Code code ->
             Html.pre [ class "ws-md-pre" ] [ Html.code [] [ Html.text code ] ]
@@ -446,18 +463,23 @@ block b =
 
 
 drawn : String -> List (Html msg)
-drawn words =
-    List.map
+drawn =
+    drawnWith (\w -> [ Html.text w ])
+
+
+drawnWith : (String -> List (Html msg)) -> String -> List (Html msg)
+drawnWith plain words =
+    List.concatMap
         (\piece ->
             case piece of
                 Words w ->
-                    Html.text w
+                    plain w
 
                 Mono m ->
-                    Html.code [ class "ws-md-code" ] [ Html.text m ]
+                    [ Html.code [ class "ws-md-code" ] [ Html.text m ] ]
 
                 Strong s ->
-                    Html.strong [] [ Html.text s ]
+                    [ Html.strong [] [ Html.text s ] ]
         )
         (inlines words)
 

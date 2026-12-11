@@ -29,7 +29,7 @@ ann =
 
 message : Int -> String -> List W.ThreadRef -> Message
 message n body refs =
-    { id = n, threadId = 7, kind = "text", author = ann, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = refs, handoverRef = Nothing }
+    { id = n, threadId = 7, kind = "text", author = ann, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = refs, handoverRef = Nothing, links = [] }
 
 
 thread : Int -> String -> Int -> Bool -> W.Thread
@@ -55,7 +55,7 @@ opened messages =
             [ thread 7 "here" 9000 False, thread 12 "upload-retry-button" 8000 False, thread 15 "dark-mode-contrast" 7000 False ]
     in
     model
-        |> step (GotThread (Ok { role = "owner", me = "ann", thread = thread 7 "here" 9000 False, shortcuts = [], messages = messages, more = False, people = [ { id = "ann", name = "Ann" }, { id = "bo", name = "Bo" } ], reactionKinds = [] }))
+        |> step (GotThread (Ok { role = "owner", me = "ann", thread = thread 7 "here" 9000 False, shortcuts = [], messages = messages, more = False, people = [ { id = "ann", name = "Ann" }, { id = "bo", name = "Bo" } ], reactionKinds = [], docEvents = [] }))
         |> step (GotListing (Ok (listing open)))
         |> step (DraftChanged "#")
         |> step (GotRefThreads (Ok (listing (open ++ [ thread 21 "old-upload-test" 9500 True, thread 3 "Upload sound" 100 False ]))))
@@ -83,22 +83,22 @@ suite =
             [ test "a reference the server resolved is a chip with its title; the rest stays words" <|
                 \_ ->
                     Expect.equal
-                        (Text.tokensMarked { tags = [], refs = [ ( 12, "upload-retry-button" ) ] } "see #12, not #13 or a#12 or #12b or #012")
+                        (Text.tokensMarked { tags = [], links = [], refs = [ ( 12, "upload-retry-button" ) ] } "see #12, not #13 or a#12 or #12b or #012")
                         [ Plain "see ", Ref 12 "upload-retry-button", Plain ", not #13 or a#12 or #12b or #012" ]
             , test "at the start, after punctuation and a line break; never inside code or a link" <|
                 \_ ->
                     Expect.equal
-                        (Text.tokensMarked { tags = [], refs = [ ( 3, "t" ) ] } "#3 (#3)\n#3. `#3` https://x.y/#3")
+                        (Text.tokensMarked { tags = [], links = [], refs = [ ( 3, "t" ) ] } "#3 (#3)\n#3. `#3` https://x.y/#3")
                         [ Ref 3 "t", Plain " (", Ref 3 "t", Plain ")\n", Ref 3 "t", Plain ". ", Code "#3", Plain " ", Link "https://x.y/#3" ]
             , test "a # right after a reference's digits is not one" <|
                 \_ ->
                     Expect.equal
-                        (Text.tokensMarked { tags = [], refs = [ ( 3, "a" ), ( 4, "b" ) ] } "#3#4")
+                        (Text.tokensMarked { tags = [], links = [], refs = [ ( 3, "a" ), ( 4, "b" ) ] } "#3#4")
                         [ Ref 3 "a", Plain "#4" ]
             , test "with a tag in the same words, both are chips" <|
                 \_ ->
                     Expect.equal
-                        (Text.tokensMarked { tags = [ ( "@bo", "Bo" ) ], refs = [ ( 3, "t" ) ] } "@bo see #3")
+                        (Text.tokensMarked { tags = [ ( "@bo", "Bo" ) ], links = [], refs = [ ( 3, "t" ) ] } "@bo see #3")
                         [ Tag "Bo", Plain " see ", Ref 3 "t" ]
             , test "the picker's query: the later of @ and #, at a word's start" <|
                 \_ ->

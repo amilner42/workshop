@@ -11,6 +11,9 @@
 #                                         for the deployer, workshop.builder-<id>.cursor for a
 #                                         builder.
 #   bin/workshop send (--thread ID | --new "Title") [--text "..."] [--image path]... [--reply "..."]... [--status]
+#                     [--chart QUERY [--chart-type line|bar|table] [--x COL] [--y COL]]
+#                                         --chart: a saved query's chart under the words (a
+#                                         chart block; at most 3 a message, in the words or so)
 #                                         up to 10 images (PNG, JPEG, WebP, GIF; 6 MB each,
 #                                         24 MB together); the words may be left out when
 #                                         there is an image
@@ -53,10 +56,16 @@
 #                                         a doc, current or one version (--raw: the note
 #                                         line, then the body)
 #   bin/workshop doc new --title "..." --why "..." [--summary "..."] [--tag A]... (--file path | --text "...")
-#   bin/workshop doc put SLUG --base N --why "..." --file path
+#                        [--thread ID]
+#   bin/workshop doc put SLUG --base N --why "..." --file path [--thread ID]
 #                                         the whole body replaced; N is the version you read
 #   bin/workshop doc edit SLUG --base N --why "..." --replace OLD --with NEW [--replace OLD --with NEW]...
-#                                         exact text, each OLD found exactly once (else 5)
+#                        [--thread ID]    exact text, each OLD found exactly once (else 5)
+#                                         --thread: a quiet line in that thread says the doc
+#                                         changed, and why (a thread you may send in)
+#   bin/workshop doc question add SLUG --text "..." --why "..." [--thread ID]
+#   bin/workshop doc question remove SLUG --text "..." --why "..." [--thread ID]
+#                                         a question the doc answers (docs --q matches it)
 #   bin/workshop doc history SLUG [--before N]
 #   bin/workshop doc restore SLUG --version N --why "..."
 #   bin/workshop doc delete SLUG --why "..."
@@ -547,8 +556,12 @@ case "$cmd" in
     ;;
 
   send)
-    thread="" new="" text="" replies="" kind="text" images=()
+    thread="" new="" text="" replies="" kind="text" images=() chart="" ctype="" cx="" cy=""
     while (($#)); do case "$1" in
+      --chart) [[ "${2-}" =~ ^[a-z][a-z0-9-]{0,39}$ ]] || usage; chart="$2"; shift 2 ;;
+      --chart-type) [[ "${2-}" =~ ^(line|bar|table)$ ]] || usage; ctype="$2"; shift 2 ;;
+      --x) [[ "${2-}" =~ ^[A-Za-z_][A-Za-z0-9_]{0,62}$ ]] || usage; cx="$2"; shift 2 ;;
+      --y) [[ "${2-}" =~ ^[A-Za-z_][A-Za-z0-9_]{0,62}$ ]] || usage; cy="$2"; shift 2 ;;
       --thread) thread="${2-}"; shift 2 ;;
       --new) new="${2-}"; shift 2 ;;
       --text) text="${2-}"; shift 2 ;;
@@ -557,6 +570,14 @@ case "$cmd" in
       --status) kind="status"; shift ;;
       *) usage ;;
     esac; done
+    if [[ -n "$chart" ]]; then
+      block=$'```chart\nquery: '"$chart"
+      [[ -z "$ctype" ]] || block+=$'\ndraw: '"$ctype"
+      [[ -z "$cx" ]] || block+=$'\nx: '"$cx"
+      [[ -z "$cy" ]] || block+=$'\ny: '"$cy"
+      block+=$'\n```'
+      if [[ -n "$text" ]]; then text+=$'\n\n'"$block"; else text="$block"; fi
+    elif [[ -n "$ctype$cx$cy" ]]; then usage; fi
     [[ ( -n "$text" || ${#images[@]} -gt 0 ) && ( -n "$thread" || -n "$new" ) ]] || usage
     [[ -z "$thread" || "$thread" =~ ^[0-9]+$ ]] || usage
     if ((${#images[@]})); then
@@ -765,7 +786,11 @@ case "$cmd" in
 
   doc|tag)
     sub="${1:-}"; [[ -n "$sub" ]] || usage; shift
-    slug=""
+    slug="" qact=""
+    if [[ "$cmd" == doc && "$sub" == question ]]; then
+      qact="${1:-}"; shift || true
+      [[ "$qact" == add || "$qact" == remove ]] || usage
+    fi
     if ! [[ "$cmd" == doc && "$sub" == new ]]; then
       slug="${1:-}"; shift || true
       if [[ "$cmd" == doc ]]; then [[ "$slug" =~ ^[a-z0-9][a-z0-9-]{0,59}$ ]] || usage
@@ -777,7 +802,7 @@ case "$cmd" in
       api POST "$1" -H 'content-type: application/json' --data-binary "@$tmp" | clean; echo
     }
     title="" why="" summary="" tags="" file="" text="" base="" version="" raw="" before=""
-    edits="" pending="" newslug="" description="" color="" position="" has_text=""
+    edits="" pending="" newslug="" description="" color="" position="" has_text="" thread=""
     while (($#)); do
       if [[ "$1" == --raw ]]; then raw=1; shift; continue; fi
       (($# >= 2)) || usage
@@ -798,6 +823,7 @@ case "$cmd" in
         --description) description="$2" ;;
         --color) color="$2" ;;
         --position) position="$2" ;;
+        --thread) [[ "$2" =~ ^[0-9]+$ ]] || usage; thread="$2" ;;
         *) usage ;;
       esac
       shift 2
@@ -808,6 +834,13 @@ case "$cmd" in
         path="/agent/docs/$slug${version:+?v=$version}"
         if [[ -n "$raw" ]]; then api GET "$path" | json_raw_doc | clean; else api GET "$path" | clean; echo; fi
         ;;
+      "doc question")
+        [[ -n "$has_text" && -n "$why" ]] || usage
+        args=("$qact" s "$text" why s "$why")
+        [[ -z "$thread" ]] || args+=(thread n "$thread")
+        json_build "${args[@]}" >"$tmp"
+        post_json "/agent/docs/$slug/questions"
+        ;;
       "doc history")
         api GET "/agent/docs/$slug/history$before" | clean; echo
         ;;
@@ -817,17 +850,22 @@ case "$cmd" in
         args=(title s "$title" why s "$why" tags a "$tags")
         [[ -z "$summary" ]] || args+=(summary s "$summary")
         if [[ -n "$file" ]]; then args+=(body F "$file"); else args+=(body s "$text"); fi
+        [[ -z "$thread" ]] || args+=(thread n "$thread")
         json_build "${args[@]}" >"$tmp"
         post_json /agent/docs
         ;;
       "doc put")
         [[ -n "$base" && -n "$why" && -n "$file" ]] || usage
-        json_build base n "$base" why s "$why" body F "$file" >"$tmp"
+        args=(base n "$base" why s "$why" body F "$file")
+        [[ -z "$thread" ]] || args+=(thread n "$thread")
+        json_build "${args[@]}" >"$tmp"
         post_json "/agent/docs/$slug"
         ;;
       "doc edit")
         [[ -n "$base" && -n "$why" && -n "$edits" ]] || usage
-        json_build base n "$base" why s "$why" edits E "$edits" >"$tmp"
+        args=(base n "$base" why s "$why" edits E "$edits")
+        [[ -z "$thread" ]] || args+=(thread n "$thread")
+        json_build "${args[@]}" >"$tmp"
         post_json "/agent/docs/$slug/edit"
         ;;
       "doc restore")

@@ -12,7 +12,7 @@ defmodule Workshop.MigrationTest do
   use ExUnit.Case, async: false
 
   # The newest migration version: the one place this file names it.
-  @newest 14
+  @newest 15
 
   alias Workshop.MigrationRepo, as: Repo
 

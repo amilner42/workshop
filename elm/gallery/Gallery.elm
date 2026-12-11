@@ -96,7 +96,7 @@ start at =
         |> step (Tick (Time.millisToPosix now))
         |> step (GotListing (Ok { role = "owner", me = "u-ann", shortcuts = [], threads = [], more = Nothing, people = [], skills = 3 }))
         |> step (DocsMsg (Docs.GotTags (Ok tags)))
-        |> step (DocsMsg (Docs.GotList 0 False (Ok ( items, Nothing ))))
+        |> step (DocsMsg (Docs.GotList 0 False (Ok ( items, Nothing, [] ))))
 
 
 ann : Docs.By
@@ -169,6 +169,9 @@ doc v =
             "Rewrote the numbers as a table, as three owners asked in #198."
     , by = ann
     , atMs = now - 120 * minute
+    , questions = []
+    , mentions = []
+    , links = []
     }
 
 
@@ -210,6 +213,9 @@ orientationDoc =
     , why = "Added the read-next links, as asked in #230."
     , by = ann
     , atMs = now - 3 * 1440 * minute
+    , questions = []
+    , mentions = []
+    , links = []
     }
 
 

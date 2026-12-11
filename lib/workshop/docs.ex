@@ -105,6 +105,34 @@ defmodule Workshop.Docs do
   # marks and overrides. The database checks the same (v12).
   @controls ~r/[\x{0000}-\x{001F}\x{007F}-\x{009F}\x{2028}\x{2029}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u
 
+  @doc "The most questions a doc answers, and a question's length."
+  def max_questions, do: 20
+  def max_question, do: 140
+
+  @doc """
+  A doc's questions (docs/workshop.md, "Questions a doc answers"): a list
+  of at most `max_questions/0`, each one line of 1 to `max_question/0`
+  characters, each once (the first kept).
+  """
+  def check_questions(list) when is_list(list) do
+    Enum.reduce_while(list, {:ok, []}, fn raw, {:ok, acc} ->
+      case check_question(raw) do
+        {:ok, q} -> {:cont, {:ok, if(q in acc, do: acc, else: acc ++ [q])}}
+        error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, qs} when length(qs) > 20 -> {:error, "A doc answers at most 20 questions."}
+      other -> other
+    end
+  end
+
+  def check_questions(_), do: {:error, "Questions are a list of words."}
+
+  @doc "One question: one line, 1 to `max_question/0` characters."
+  def check_question(raw) when is_binary(raw), do: one_line(raw, max_question(), "A question")
+  def check_question(_), do: {:error, "A question is words."}
+
   defp one_line(raw, max, what) do
     words = raw |> Rules.newlines() |> Text.trim()
 

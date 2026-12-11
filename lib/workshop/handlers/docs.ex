@@ -124,7 +124,18 @@ defmodule Workshop.Handlers.Docs do
          note(who) ++
            [
              {"docs", Enum.map(first ++ page, &item_json/1)},
-             {"more", if(more?, do: cursor_of(List.last(page)))}
+             {"more", if(more?, do: cursor_of(List.last(page)))},
+             # The docs whose questions match, first (docs/workshop.md,
+             # "Questions a doc answers"), each with the question.
+             {"answers",
+              if(q && cursor == nil,
+                do:
+                  Enum.map(
+                    Store.answering(q, 5),
+                    &object([{"slug", &1.slug}, {"title", &1.title}, {"question", &1.question}])
+                  ),
+                else: []
+              )}
            ]
        )}
     end
@@ -382,7 +393,53 @@ defmodule Workshop.Handlers.Docs do
     with {:ok, who} <- who,
          :ok <- Store.ensure_orientation(),
          {:ok, doc} <- find(slug, v) do
-      {:ok, ok(note(who) ++ [{"doc", doc_json(doc)}])}
+      {:ok,
+       ok(note(who) ++ [{"doc", doc_json(doc, mentions(who, doc, v) ++ body_links(who, doc))}])}
+    end
+  end
+
+  # Where a doc is mentioned, on people's read of its current version
+  # (docs/workshop.md, "Docs in the chat"): one indexed read.
+  defp mentions({:person, _, _}, doc, v) when v in [nil, ""],
+    do: [{"mentions", Enum.map(Workshop.Docs.Links.mentions(doc.slug), &mention_json/1)}]
+
+  defp mentions(_, _, _), do: []
+
+  defp mention_json(%{kind: "release"} = m),
+    do: object([{"kind", "release"}, {"version", m.version}, {"at_ms", m.at_ms}])
+
+  defp mention_json(m),
+    do: object([{"kind", "thread"}, {"id", m.id}, {"title", m.title}, {"at_ms", m.at_ms}])
+
+  @doc """
+  `GET doc-links`: what a reference may name, for the composer's picker
+  (docs/workshop.md, "Docs in the chat"): `{docs: [{slug, title}], views:
+  [{slug, name}], queries: [{name, description}]}`, current and undeleted,
+  docs newest first (at most 500).
+  """
+  def links_json(who) do
+    with {:ok, who} <- who do
+      Store.ensure_orientation()
+
+      {:ok,
+       ok(
+         note(who) ++
+           [
+             {"docs",
+              Enum.map(Store.titles(500), &object([{"slug", &1.slug}, {"title", &1.title}]))},
+             {"views",
+              Enum.map(
+                Workshop.Docs.Views.all(),
+                &object([{"slug", &1.slug}, {"name", &1.name}])
+              )},
+             {"queries",
+              Enum.map(
+                Workshop.Queries.Store.list(Workshop.Queries.page())
+                |> Enum.reject(&Map.get(&1, :deleted, false)),
+                &object([{"name", &1.name}, {"description", &1.description}])
+              )}
+           ]
+       )}
     end
   end
 
@@ -454,13 +511,70 @@ defmodule Workshop.Handlers.Docs do
          {:ok, summary} <- valid(Docs.check_summary(body["summary"])),
          {:ok, text} <- valid(Docs.check_body(body["body"] || "")),
          {:ok, tags} <- valid(Docs.check_tags(body["tags"], Store.tag_slugs())),
-         {:ok, why} <- valid(Docs.check_why(body["why"])) do
+         {:ok, questions} <- valid(Docs.check_questions(body["questions"] || [])),
+         {:ok, why} <- valid(Docs.check_why(body["why"])),
+         {:ok, thread} <- line_thread(who, body["thread"]) do
       Store.create(
-        %{title: title, summary: summary, body: text, tags: tags, why: why},
+        %{title: title, summary: summary, body: text, tags: tags, questions: questions, why: why},
         actor(who),
         cap(who)
       )
+      |> lined(who, thread, "created")
       |> written(who)
+    end
+  end
+
+  # ---------- A doc's change in a thread ----------
+
+  # The thread an agent's doc write is recorded against (`thread`, the
+  # same thread `send` may write in: the deployer any, a builder its own;
+  # 403 otherwise, before anything is written), or nil. People choose no
+  # thread: a person's own edits stay on the doc's page.
+  defp line_thread(_who, nil), do: {:ok, nil}
+
+  defp line_thread({:agent, agent}, raw) do
+    with {:ok, id} <- thread_id(raw),
+         %{} = thread <- @store.agent_thread(id) || {:error, Rules.not_found()},
+         :ok <- Workshop.Handlers.Agent.owns(agent, thread) do
+      {:ok, thread}
+    end
+  end
+
+  defp line_thread(_person, _raw),
+    do: {:error, invalid("Only an agent records a doc's change in a thread.")}
+
+  defp thread_id(n) when is_integer(n) and n > 0, do: {:ok, n}
+
+  defp thread_id(raw) when is_binary(raw) do
+    case Rules.parse_bounded(raw) do
+      {:ok, n} when n > 0 -> {:ok, n}
+      _ -> {:error, invalid("A thread is its id.")}
+    end
+  end
+
+  defp thread_id(_), do: {:error, invalid("A thread is its id.")}
+
+  # After a write, its quiet line in the thread (no bell, no unread, no
+  # Telegram, nobody's `wait`): said on the thread's channel alone.
+  defp lined({:ok, doc} = written, {:agent, agent}, %{} = thread, change) do
+    by =
+      case agent do
+        %{kind: "builder", id: id} -> {"builder", id}
+        _ -> {"deployer", nil}
+      end
+
+    event = Workshop.Docs.Links.record_event(thread.id, doc.slug, change, doc.why, by)
+    @store.announce({:thread, thread.id, "doc_event", Workshop.Wire.doc_event_json(event)})
+    written
+  end
+
+  defp lined(written, _who, _thread, _change), do: written
+
+  defp change_of(fields) do
+    cond do
+      Map.get(fields, :deleted) == true -> "deleted"
+      Map.keys(fields) -- [:why, :tags] == [] and Map.has_key?(fields, :tags) -> "retagged"
+      true -> "updated"
     end
   end
 
@@ -475,14 +589,75 @@ defmodule Workshop.Handlers.Docs do
          :ok <- may_write(who),
          {:ok, base} <- base(body["base"]),
          {:ok, why} <- valid(Docs.check_why(body["why"])),
-         {:ok, fields} <- fields(body) do
-      next(who, slug, base, fn current ->
-        if current.deleted,
-          do: {:error, deleted_error()},
-          else: {:ok, Map.put(fields, :why, why)}
-      end)
+         {:ok, fields} <- fields(body),
+         {:ok, thread} <- line_thread(who, body["thread"]) do
+      next(
+        who,
+        slug,
+        base,
+        fn current ->
+          if current.deleted,
+            do: {:error, deleted_error()},
+            else: {:ok, Map.put(fields, :why, why)}
+        end,
+        {thread, change_of(fields)}
+      )
     end
   end
+
+  @doc """
+  `POST docs/:slug/questions {add | remove, why, base?}`: the next version
+  with a question added (at the end) or removed (docs/workshop.md,
+  "Questions a doc answers"). `{doc}`.
+  """
+  def questions_json(who, slug, body) do
+    with {:ok, who} <- who,
+         %{} <- body || {:error, invalid("That is not a request.")},
+         :ok <- may_write(who),
+         {:ok, why} <- valid(Docs.check_why(body["why"])),
+         {:ok, base} <- optional_base(body["base"]),
+         {:ok, change} <- question_change(body),
+         {:ok, thread} <- line_thread(who, body["thread"]) do
+      next(
+        who,
+        slug,
+        base,
+        fn current ->
+          questions =
+            case change do
+              {:add, q} -> current.questions ++ [q]
+              {:remove, q} -> List.delete(current.questions, q)
+            end
+
+          cond do
+            current.deleted ->
+              {:error, deleted_error()}
+
+            match?({:remove, _}, change) and questions == current.questions ->
+              {:error, invalid("That doc does not list that question.")}
+
+            true ->
+              case Docs.check_questions(questions) do
+                {:ok, ^questions} -> {:ok, %{questions: questions, why: why}}
+                {:ok, _} -> {:error, invalid("That doc lists that question already.")}
+                {:error, sentence} -> {:error, invalid(sentence)}
+              end
+          end
+        end,
+        {thread, "updated"}
+      )
+    end
+  end
+
+  defp optional_base(nil), do: {:ok, nil}
+  defp optional_base(raw), do: base(raw)
+
+  defp question_change(%{"add" => q}) do
+    with {:ok, q} <- valid(Docs.check_question(q)), do: {:ok, {:add, q}}
+  end
+
+  defp question_change(%{"remove" => q}) when is_binary(q), do: {:ok, {:remove, String.trim(q)}}
+  defp question_change(_), do: {:error, invalid("Name a question to `add` or to `remove`.")}
 
   defp fields(body) do
     known = Store.tag_slugs()
@@ -492,7 +667,8 @@ defmodule Workshop.Handlers.Docs do
         {"title", :title, &Docs.check_title/1},
         {"summary", :summary, &Docs.check_summary/1},
         {"body", :body, &Docs.check_body/1},
-        {"tags", :tags, &Docs.check_tags(&1, known)}
+        {"tags", :tags, &Docs.check_tags(&1, known)},
+        {"questions", :questions, &Docs.check_questions/1}
       ],
       {:ok, %{}},
       fn {key, field, check}, {:ok, acc} ->
@@ -519,21 +695,28 @@ defmodule Workshop.Handlers.Docs do
          :ok <- may_write(who),
          {:ok, base} <- base(body["base"]),
          {:ok, why} <- valid(Docs.check_why(body["why"])),
-         {:ok, edits} <- edits(body["edits"]) do
-      next(who, slug, base, fn current ->
-        cond do
-          current.deleted ->
-            {:error, deleted_error()}
+         {:ok, edits} <- edits(body["edits"]),
+         {:ok, thread} <- line_thread(who, body["thread"]) do
+      next(
+        who,
+        slug,
+        base,
+        fn current ->
+          cond do
+            current.deleted ->
+              {:error, deleted_error()}
 
-          true ->
-            with {:ok, text} <- Docs.apply_edits(current.body, edits),
-                 {:ok, text} <- Docs.check_body(text) do
-              {:ok, %{body: text, why: why}}
-            else
-              {:error, sentence} -> {:error, invalid(sentence)}
-            end
-        end
-      end)
+            true ->
+              with {:ok, text} <- Docs.apply_edits(current.body, edits),
+                   {:ok, text} <- Docs.check_body(text) do
+                {:ok, %{body: text, why: why}}
+              else
+                {:error, sentence} -> {:error, invalid(sentence)}
+              end
+          end
+        end,
+        {thread, "updated"}
+      )
     end
   end
 
@@ -550,7 +733,7 @@ defmodule Workshop.Handlers.Docs do
 
   @doc """
   `POST docs/:slug/restore {version, why}`: the next version with an old
-  version's title, summary, body and tags (a tag since deleted is left
+  version's title, summary, body, tags and questions (a tag since deleted is left
   off). `{doc}`.
   """
   def restore_json(who, slug, body) do
@@ -571,6 +754,7 @@ defmodule Workshop.Handlers.Docs do
                body: old.body,
                # Read inside the write, under the tags' lock.
                tags: Enum.filter(old.tags, &MapSet.member?(Store.tag_slugs(), &1)),
+               questions: old.questions,
                deleted: false,
                why: why
              }}
@@ -603,11 +787,13 @@ defmodule Workshop.Handlers.Docs do
     end
   end
 
-  defp next(who, slug, base, change) do
+  defp next(who, slug, base, change, line \\ {nil, nil}) do
+    {thread, kind} = line
+
     with true <- Docs.slug?(slug) || {:error, Rules.not_found()} do
       case Store.next(slug, base, actor(who), cap(who), change) do
         {:ok, doc} ->
-          written({:ok, doc}, who)
+          written(lined({:ok, doc}, who, thread, kind), who)
 
         {:error, :not_found} ->
           {:error, Rules.not_found()}
@@ -750,22 +936,41 @@ defmodule Workshop.Handlers.Docs do
       ])
 
   @doc "A doc in full (one version)."
-  def doc_json(doc) do
-    object([
-      {"slug", doc.slug},
-      {"title", doc.title},
-      {"summary", doc.summary},
-      {"body", doc.body},
-      {"tags", doc.tags},
-      {"version", doc.version},
-      {"latest", doc.latest},
-      {"orientation", doc.orientation},
-      {"deleted", doc.deleted},
-      {"why", doc.why},
-      {"by", by_json(doc.by)},
-      {"at_ms", doc.at_ms}
-    ])
+  def doc_json(doc, extra \\ []) do
+    object(
+      [
+        {"slug", doc.slug},
+        {"title", doc.title},
+        {"summary", doc.summary},
+        {"body", doc.body},
+        {"tags", doc.tags},
+        {"version", doc.version},
+        {"latest", doc.latest},
+        {"orientation", doc.orientation},
+        {"deleted", doc.deleted},
+        {"why", doc.why},
+        {"by", by_json(doc.by)},
+        {"at_ms", doc.at_ms},
+        {"questions", Map.get(doc, :questions, [])}
+      ] ++ extra
+    )
   end
+
+  # The docs, views and queries a doc's text references, as they are now
+  # (docs/workshop.md, "Docs in the chat"): people's alone; an agent reads
+  # the words as written.
+  defp body_links({:person, _, _}, doc) do
+    pairs = Rules.links(doc.body)
+
+    [
+      {"links",
+       pairs
+       |> Workshop.Docs.Links.of(Workshop.Docs.Links.resolve(pairs))
+       |> Enum.map(&Workshop.Wire.link_json/1)}
+    ]
+  end
+
+  defp body_links(_agent, _doc), do: []
 
   defp item_json(doc) do
     object([

@@ -907,6 +907,19 @@ A host whose `users` is busy keeps the two-migration pattern above
 `down(version: 10)` counts and refuses over facts, their rows, and any
 `truth` or `dispute` line, unless `drop_data: true`.
 
+## Docs in the chat (v15)
+
+Adopt v15 with a migration of its own (`Workshop.Migration.up(version:
+15)`; `def down, do: :ok`). **What v15 touches outside `workshop_*`:
+nothing.** It adds a column with a constant default to `workshop_docs`
+(`questions`, a catalog change) and its check (a read of that table under
+its lock), and two tables, `workshop_doc_mentions` and
+`workshop_doc_events`, whose foreign keys name `workshop_messages`,
+`workshop_threads`, `workshop_releases` and `workshop_agents` only. No
+statement names `users` or a host table. Nothing else changes for a
+host: the new doors are among `workshop_routes/1`'s, and the client's new
+channel event (`doc_event`) comes with the library's JS.
+
 ## Saved views (v14)
 
 Adopt v14 with a migration of its own (`Workshop.Migration.up(version:

@@ -30,7 +30,8 @@ defmodule Workshop.Docs.Store do
   (SELECT u.name FROM users u WHERE u.id = d.actor_user),
   d.actor_agent, (SELECT u.name FROM users u WHERE u.id = d.actor_person),
   d.deleted_at IS NOT NULL, #{"(extract(epoch from d.inserted_at) * 1000)::bigint"},
-  (SELECT c.version FROM workshop_docs c WHERE c.base_id = d.base_id AND NOT c.superseded)
+  (SELECT c.version FROM workshop_docs c WHERE c.base_id = d.base_id AND NOT c.superseded),
+  d.questions
   """
 
   defp row([
@@ -53,7 +54,8 @@ defmodule Workshop.Docs.Store do
          person_name,
          deleted,
          at_ms,
-         latest
+         latest,
+         questions
        ]) do
     %{
       id: id,
@@ -70,7 +72,8 @@ defmodule Workshop.Docs.Store do
       by: Map.put(by(kind, user_id, user_name, agent_id, person_name), :role, role),
       deleted: deleted,
       at_ms: at_ms,
-      latest: latest
+      latest: latest,
+      questions: questions || []
     }
   end
 
@@ -110,6 +113,20 @@ defmodule Workshop.Docs.Store do
 
   # ---------- Reads ----------
 
+  @doc "Current, undeleted docs' slugs and titles, newest first, at most `limit`."
+  def titles(limit) do
+    query!(
+      "SELECT slug, title FROM workshop_docs WHERE NOT superseded AND deleted_at IS NULL " <>
+        "ORDER BY inserted_at DESC LIMIT $1",
+      [limit]
+    ).rows
+    |> Enum.map(fn [slug, title] -> %{slug: slug, title: title} end)
+  end
+
+  # A question matches when it holds every word of the search (`$6`, at
+  # most eight, LIKE's wildcards escaped), in any case and order.
+  @asks "(SELECT bool_and(qq ILIKE '%' || w || '%') FROM unnest($6::text[]) w)"
+
   @doc """
   Current, undeleted docs but the orientation, newest version first:
   matching `q` (`websearch_to_tsquery`) and carrying every tag of `tags`,
@@ -121,12 +138,52 @@ defmodule Workshop.Docs.Store do
     rows(
       "SELECT #{@cols} FROM workshop_docs d WHERE NOT d.superseded AND d.deleted_at IS NULL " <>
         "AND NOT d.orientation " <>
-        "AND ($1::text IS NULL OR d.search @@ websearch_to_tsquery('english', $1)) " <>
+        "AND ($1::text IS NULL OR d.search @@ websearch_to_tsquery('english', $1) " <>
+        "OR EXISTS (SELECT 1 FROM unnest(d.questions) qq WHERE #{@asks})) " <>
         "AND d.tags @> $2::text[] " <>
         "AND ($3::bigint = 0 OR (#{ms("d.inserted_at")}, d.id) < ($3::bigint, $4::bigint)) " <>
         "ORDER BY d.inserted_at DESC, d.id DESC LIMIT $5",
-      [q, tags, before_ms, before_id, limit]
+      [q, tags, before_ms, before_id, limit, question_words(q)]
     )
+  end
+
+  @doc "The words a search matches questions by: lowercase, at most eight, LIKE-escaped."
+  def question_words(nil), do: []
+
+  def question_words(q) do
+    q
+    |> String.downcase()
+    |> String.split(~r/[^\p{L}\p{N}]+/u, trim: true)
+    |> Enum.take(8)
+    |> Enum.map(&String.replace(&1, ["\\", "%", "_"], fn c -> "\\" <> c end))
+  end
+
+  @doc """
+  The docs whose questions match a search, each with the question it
+  matched (the first, in the doc's order): current, undeleted docs, the
+  orientation included, newest first, at most `limit`. ILIKE over every
+  current doc's questions (at most 20 a doc): fine to some thousands of
+  docs.
+  """
+  def answering(q, limit) do
+    case question_words(q) do
+      [] ->
+        []
+
+      words ->
+        query!(
+          "SELECT DISTINCT ON (d.id) d.slug, d.title, qq, d.inserted_at FROM workshop_docs d, " <>
+            "unnest(d.questions) WITH ORDINALITY AS x(qq, n) " <>
+            "WHERE NOT d.superseded AND d.deleted_at IS NULL AND #{String.replace(@asks, "$6", "$1")} " <>
+            "ORDER BY d.id, n",
+          [words]
+        ).rows
+        |> Enum.sort_by(fn [_, _, _, at] -> at end, {:desc, NaiveDateTime})
+        |> Enum.take(limit)
+        |> Enum.map(fn [slug, title, question, _] ->
+          %{slug: slug, title: title, question: question}
+        end)
+    end
   end
 
   @doc """
@@ -287,10 +344,10 @@ defmodule Workshop.Docs.Store do
     [[id]] =
       query!(
         "INSERT INTO workshop_docs (id, base_id, version, slug, title, summary, body, tags, orientation, " <>
-          "why, actor_kind, actor_user, actor_agent, actor_person, deleted_at, inserted_at, actor_role) VALUES " <>
+          "why, actor_kind, actor_user, actor_agent, actor_person, deleted_at, inserted_at, actor_role, questions) VALUES " <>
           "(nextval('workshop_docs_id_seq'), coalesce($1::bigint, currval('workshop_docs_id_seq')), $2, $3, $4, $5, $6, " <>
           "$7::text[], $8, $9, $10, $11::text::uuid, $12, $13::text::uuid, " <>
-          "CASE WHEN $14::boolean THEN #{@now} END, #{@now}, $15) RETURNING id",
+          "CASE WHEN $14::boolean THEN #{@now} END, #{@now}, $15, $16::text[]) RETURNING id",
         [
           fields.base_id,
           fields.version,
@@ -306,7 +363,8 @@ defmodule Workshop.Docs.Store do
           agent,
           person,
           fields.deleted,
-          role
+          role,
+          Map.get(fields, :questions, [])
         ]
       ).rows
 
@@ -415,6 +473,7 @@ defmodule Workshop.Docs.Store do
                 summary: Map.get(fields, :summary, current.summary),
                 body: Map.get(fields, :body, current.body),
                 tags: Map.get(fields, :tags, current.tags),
+                questions: Map.get(fields, :questions, current.questions),
                 orientation: current.orientation,
                 why: fields.why,
                 deleted: Map.get(fields, :deleted, current.deleted)

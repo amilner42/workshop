@@ -151,7 +151,9 @@ defmodule Workshop.Wire do
       {"agent", p.agent},
       {"author_id", p.user_id},
       {"name", p.name},
-      {"text", p.text},
+      # A reference the list's SQL read raw: its bare slug (a live line's
+      # words come titled, from `preview_of/1`).
+      {"text", Workshop.Rules.preview_words(p.text)},
       {"images", p.images},
       {"card", p.card_state}
     ])
@@ -169,7 +171,10 @@ defmodule Workshop.Wire do
       end
 
     images = length(message.images)
-    words = Workshop.Text.slice(message.body, 0, preview_chars())
+    titles = Map.new(Map.get(message, :links, []), &{{&1.kind, &1.key}, &1.title})
+
+    words =
+      Workshop.Text.slice(Workshop.Rules.preview_words(message.body, titles), 0, preview_chars())
 
     preview =
       &%{agent: agent, user_id: user_id, name: name, text: &1, images: images, card_state: &2}
@@ -270,6 +275,40 @@ defmodule Workshop.Wire do
   line written before 0.10.0 is a quiet line by its words.
   """
   def message_json(message, client_ref) do
+    message_json_(message, client_ref)
+  end
+
+  @doc """
+  A reference to a doc, a view or a saved query that exists, as people's
+  client draws it (docs/workshop.md, "Docs in the chat"): `{kind, key,
+  title}`, the title as it is now.
+  """
+  def link_json(%{kind: kind, key: key, title: title}),
+    do: object([{"kind", kind}, {"key", key}, {"title", title}])
+
+  @doc """
+  A doc's change recorded against a thread, as people's client draws it
+  (a quiet line, not a message): `{id, thread_id, after_id, doc: {slug,
+  title}, change, why, by: {kind, name}, changes, at_ms, updated_ms}`:
+  it stands just after message `after_id` (0: before the first);
+  `title` null when the doc is gone.
+  """
+  def doc_event_json(e) do
+    object([
+      {"id", e.id},
+      {"thread_id", e.thread_id},
+      {"after_id", e.after_id},
+      {"doc", object([{"slug", e.slug}, {"title", e.title}])},
+      {"change", e.change},
+      {"why", e.why},
+      {"by", object([{"kind", e.by.kind}, {"name", e.by.name}])},
+      {"changes", e.changes},
+      {"at_ms", e.at_ms},
+      {"updated_ms", e.updated_ms}
+    ])
+  end
+
+  defp message_json_(message, client_ref) do
     base = Workshop.Config.path() <> "/files/"
     of = Map.get(message, :answer_of)
 
@@ -294,6 +333,7 @@ defmodule Workshop.Wire do
       {"reactions", reactions_json(Map.get(message, :reactions, []))},
       {"refs",
        Enum.map(Map.get(message, :refs, []), &object([{"id", &1.id}, {"title", &1.title}]))},
+      {"links", Enum.map(Map.get(message, :links, []), &link_json/1)},
       {"handover_ref", Map.get(message, :handover_ref)}
     ])
   end

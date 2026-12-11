@@ -55,6 +55,7 @@ import Workshop.Icon as Icon
 import Workshop.Markdown as Markdown
 import Workshop.QueriesPane as Q
 import Workshop.Route as Route exposing (DocsAt(..))
+import Workshop.Text as Text
 import Workshop.Time as WTime
 import Workshop.Views as V
 
@@ -101,7 +102,28 @@ type alias Doc =
     , why : String
     , by : By
     , atMs : Int
+
+    -- The questions it answers; where it is mentioned (its current
+    -- version's read, people's: threads and releases, newest first).
+    , questions : List String
+    , mentions : List Mention
+
+    -- The docs, views and queries its text references, as they are now.
+    , links : List ( String, String, String )
     }
+
+
+{-| Where a doc is mentioned: a thread (its id and title) or a release
+(its version).
+-}
+type alias Mention =
+    { kind : String, id : Int, label : String }
+
+
+{-| A doc whose questions matched a search, with the question.
+-}
+type alias Answer =
+    { slug : String, title : String, question : String }
 
 
 type alias Version =
@@ -138,6 +160,9 @@ type alias Draft =
     , title : String
     , body : String
     , tags : List String
+
+    -- The questions it answers, one a line.
+    , questions : String
     , why : String
     , preview : Bool
     , busy : Bool
@@ -168,6 +193,9 @@ type alias Model =
     , filter : List String
     , asked : Int
     , list : Load (List Item)
+
+    -- The docs whose questions match the search, shown above the list.
+    , answers : List Answer
     , more : Maybe String
     , loadingMore : Bool
     , tags : Load (List Tag)
@@ -187,7 +215,7 @@ type alias Model =
 
 
 type Msg
-    = GotList Int Bool (Result Api.Error ( List Item, Maybe String ))
+    = GotList Int Bool (Result Api.Error ( List Item, Maybe String, List Answer ))
     | GotTags (Result Api.Error (List Tag))
     | GotDoc ( String, Maybe Int ) (Result Api.Error Doc)
     | GotHistory String (Result Api.Error History)
@@ -199,6 +227,7 @@ type Msg
     | DraftBody String
     | DraftWhy String
     | DraftTag String
+    | DraftQuestions String
     | DraftPreview Bool
     | Save
     | Saved String (Result Api.Error Doc)
@@ -244,6 +273,7 @@ init ctx at =
             , filter = []
             , asked = 0
             , list = Waiting
+            , answers = []
             , more = Nothing
             , loadingMore = False
             , tags = Waiting
@@ -396,7 +426,7 @@ showDocs ctx at model0 =
 
 blank : Maybe String -> Int -> String -> String -> List String -> Draft
 blank slug base t body tags =
-    { slug = slug, base = base, title = t, body = body, tags = tags, why = "", preview = False, busy = False, error = Nothing, changed = False }
+    { slug = slug, base = base, title = t, body = body, tags = tags, questions = "", why = "", preview = False, busy = False, error = Nothing, changed = False }
 
 
 draftKey : DocsAt -> Maybe String
@@ -536,7 +566,15 @@ fetchList ctx model more =
                     "?" ++ q
                )
         )
-        (D.map2 Tuple.pair (D.field "docs" (D.list itemDecoder)) (D.field "more" (D.nullable D.string)))
+        (D.map3 (\a b c -> ( a, b, c ))
+            (D.field "docs" (D.list itemDecoder))
+            (D.field "more" (D.nullable D.string))
+            (D.oneOf
+                [ D.field "answers" (D.list (D.map3 Answer (D.field "slug" D.string) (D.field "title" D.string) (D.field "question" D.string)))
+                , D.succeed []
+                ]
+            )
+        )
         (GotList model.asked more)
 
 
@@ -651,10 +689,34 @@ docDecoder =
         (D.field "deleted" D.bool)
         |> D.andThen
             (\d ->
-                D.map3 d
+                D.map5 d
                     (D.field "why" D.string)
                     (D.field "by" byDecoder)
                     (D.field "at_ms" D.int)
+                    (D.oneOf [ D.field "questions" (D.list D.string), D.succeed [] ])
+                    (D.oneOf [ D.field "mentions" (D.list mentionDecoder), D.succeed [] ])
+                    |> D.andThen
+                        (\withMentions ->
+                            D.map withMentions
+                                (D.oneOf
+                                    [ D.field "links" (D.list (D.map3 (\k key t -> ( k, key, t )) (D.field "kind" D.string) (D.field "key" D.string) (D.field "title" D.string)))
+                                    , D.succeed []
+                                    ]
+                                )
+                        )
+            )
+
+
+mentionDecoder : D.Decoder Mention
+mentionDecoder =
+    D.field "kind" D.string
+        |> D.andThen
+            (\kind ->
+                if kind == "release" then
+                    D.map (\v -> { kind = kind, id = 0, label = v }) (D.field "version" D.string)
+
+                else
+                    D.map2 (\i t -> { kind = kind, id = i, label = t }) (D.field "id" D.int) (D.field "title" D.string)
             )
 
 
@@ -737,9 +799,15 @@ update ctx msg model =
 
             else
                 case result of
-                    Ok ( items, next ) ->
+                    Ok ( items, next, answers ) ->
                         ( { model
-                            | list =
+                            | answers =
+                                if more then
+                                    model.answers
+
+                                else
+                                    answers
+                            , list =
                                 case ( more, model.list ) of
                                     ( True, Got old ) ->
                                         Got (old ++ items)
@@ -782,7 +850,7 @@ update ctx msg model =
                                 case model.at of
                                     DocEdit slug ->
                                         if slug == d.slug && not (Dict.member slug model.drafts) then
-                                            Dict.insert slug (blank (Just slug) d.version d.title d.body d.tags) model.drafts
+                                            Dict.insert slug (blank (Just slug) d.version d.title d.body d.tags |> (\b -> { b | questions = String.join "\n" d.questions })) model.drafts
 
                                         else
                                             model.drafts
@@ -873,6 +941,9 @@ update ctx msg model =
         DraftWhy w ->
             withDraft (\d -> { d | why = w, error = Nothing })
 
+        DraftQuestions text ->
+            withDraft (\d -> { d | questions = text, changed = True })
+
         DraftTag tag ->
             withDraft
                 (\d ->
@@ -915,6 +986,7 @@ update ctx msg model =
                                 [ ( "title", Enc.string d.title )
                                 , ( "body", Enc.string d.body )
                                 , ( "tags", Enc.list Enc.string d.tags )
+                                , ( "questions", Enc.list Enc.string (String.lines d.questions |> List.map String.trim |> List.filter ((/=) "")) )
                                 , ( "why", Enc.string d.why )
                                 ]
 
@@ -1516,7 +1588,7 @@ docsColumn ctx model =
                   else
                     []
                  )
-                    |> (\none -> List.map (row ctx model shownSlug) items ++ none)
+                    |> (\none -> answersRows ctx model ++ List.map (row ctx model shownSlug) items ++ none)
                 )
     , if model.more /= Nothing then
         Html.button [ A.type_ "button", class "ws-link-btn ws-docs-more", id "ws-docs-more", E.onClick More ]
@@ -1807,7 +1879,9 @@ docView ctx model slug version =
                             ]
                         , Html.p [ class "ws-doc-why", id "ws-doc-why-line" ] [ Html.text d.why ]
                         ]
-                     , Html.div [ class "ws-md", id "ws-doc-body" ] (Markdown.viewWith (chartOf ctx model) d.body)
+                     , answersView d
+                     , Html.div [ class "ws-md", id "ws-doc-body" ] (Markdown.viewMarked { chart = chartOf ctx model, words = Text.viewLinks ctx.config.pageBase d.links } d.body)
+                     , mentionsView ctx d
                      ]
                         ++ (if old || d.deleted then
                                 []
@@ -2084,6 +2158,16 @@ editorView ctx model key =
 
                         _ ->
                             Html.text ""
+                    , Html.label [ class "ws-doc-label ws-doc-questions-label", A.for "ws-doc-questions" ] [ Html.text "Answers: the questions it answers, one a line" ]
+                    , Html.textarea
+                        [ id "ws-doc-questions"
+                        , class "ws-input ws-doc-questions"
+                        , A.rows 2
+                        , A.placeholder "How many users signed up last week?"
+                        , A.value d.questions
+                        , E.onInput DraftQuestions
+                        ]
+                        []
                     , Html.div [ class "ws-seg ws-doc-tabs" ] [ tab (not d.preview) "Write" False, tab d.preview "Preview" True ]
                     ]
                 , Html.div [ class "ws-doc-split" ]
@@ -2117,9 +2201,72 @@ editorView ctx model key =
             ]
 
 
+{-| A search's question matches, first: the doc and the question it
+answers (docs/client.md, "Docs in the chat").
+-}
+answersRows : Context -> Model -> List (Html Msg)
+answersRows ctx model =
+    if model.answers == [] || String.trim model.query == "" then
+        []
+
+    else
+        [ Html.div [ class "ws-docs-answers", id "ws-docs-answers" ]
+            (Html.p [ class "ws-doc-aside-title" ] [ Html.text "Answers" ]
+                :: List.map
+                    (\a ->
+                        Html.a [ class "ws-docs-answer", A.href (Route.toPath ctx.config.pageBase (Route.Docs (DocPage a.slug))), A.attribute "data-slug" a.slug ]
+                            [ Html.span [ class "ws-docs-answer-q" ] [ Html.text a.question ]
+                            , Html.span [ class "ws-docs-answer-doc" ] [ Html.text a.title ]
+                            ]
+                    )
+                    model.answers
+            )
+        ]
+
+
+{-| The questions a doc answers, under its head: "Answers", each a line.
+-}
+answersView : Doc -> Html Msg
+answersView d =
+    if d.questions == [] then
+        Html.text ""
+
+    else
+        Html.section [ class "ws-doc-answers", id "ws-doc-answers", A.attribute "aria-label" "Questions this doc answers" ]
+            [ Html.h2 [ class "ws-doc-aside-title" ] [ Html.text "Answers" ]
+            , Html.ul [] (List.map (\q -> Html.li [] [ Html.text q ]) d.questions)
+            ]
+
+
+{-| Where a doc is mentioned: threads and releases, newest first.
+-}
+mentionsView : Context -> Doc -> Html Msg
+mentionsView ctx d =
+    if d.mentions == [] then
+        Html.text ""
+
+    else
+        Html.section [ class "ws-doc-mentions", id "ws-doc-mentions", A.attribute "aria-label" "Mentioned in" ]
+            [ Html.h2 [ class "ws-doc-aside-title" ] [ Html.text "Mentioned in" ]
+            , Html.ul []
+                (List.map
+                    (\m ->
+                        Html.li []
+                            [ if m.kind == "release" then
+                                Html.a [ class "ws-ref", A.href (Route.toPath ctx.config.pageBase (Route.Release m.label)) ] [ Html.text ("Release " ++ m.label) ]
+
+                              else
+                                Html.a [ class "ws-ref", A.href (Route.toPath ctx.config.pageBase (Route.Thread m.id)) ] [ Html.text ("#" ++ m.label) ]
+                            ]
+                    )
+                    d.mentions
+                )
+            ]
+
+
 emptyDoc : Doc
 emptyDoc =
-    { slug = "", title = "", body = "", tags = [], version = 0, latest = 0, orientation = False, deleted = False, why = "", by = { kind = "", name = "" }, atMs = 0 }
+    { slug = "", title = "", body = "", tags = [], version = 0, latest = 0, orientation = False, deleted = False, why = "", by = { kind = "", name = "" }, atMs = 0, questions = [], mentions = [], links = [] }
 
 
 tagDetail : Context -> Model -> List (Html Msg)

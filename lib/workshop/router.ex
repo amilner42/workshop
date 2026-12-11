@@ -130,6 +130,12 @@ defmodule Workshop.Router do
         post "/docs/:slug/restore", Workshop.Web.DocsController, :restore,
           private: %{workshop_agent_kinds: :both}
 
+        post "/docs/:slug/questions", Workshop.Web.DocsController, :questions,
+          private: %{workshop_agent_kinds: :both}
+
+        get "/doc-links", Workshop.Web.DocsController, :links,
+          private: %{workshop_agent_kinds: :both}
+
         post "/docs/:slug/delete", Workshop.Web.DocsController, :delete,
           private: %{workshop_agent_kinds: :both}
 
@@ -244,6 +250,8 @@ defmodule Workshop.Router do
         post "/docs/:slug", Workshop.Web.DocsController, :save
         post "/docs/:slug/edit", Workshop.Web.DocsController, :edit
         post "/docs/:slug/restore", Workshop.Web.DocsController, :restore
+        post "/docs/:slug/questions", Workshop.Web.DocsController, :questions
+        get "/doc-links", Workshop.Web.DocsController, :links
         post "/docs/:slug/delete", Workshop.Web.DocsController, :delete
         post "/docs/:slug/undelete", Workshop.Web.DocsController, :undelete
         get "/doc-tags", Workshop.Web.DocsController, :tags
