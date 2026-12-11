@@ -1060,7 +1060,9 @@ supersedes nothing.
 whose words are a plain copy of it ("2 questions from the agent", then
 each question with its options), so it rings the owners' bell, counts as
 unread, reaches Telegram and shows in the list as any agent message does,
-and a client that does not know forms shows the words. People's wire
+and a client that does not know forms shows the words. The bell keeps one
+entry a thread, so a form rings only as any agent message does: it is
+that thread's newest news, not an entry of its own. People's wire
 adds `form` to that message: `{id, intro, questions: [{header, question,
 multi, options: [{label, description, recommended}]}], state (open,
 answered, withdrawn), answers, answered_at_ms, answered_by: {name,

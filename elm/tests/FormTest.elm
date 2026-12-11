@@ -17,7 +17,10 @@ import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
 import Test.Html.Selector exposing (attribute, class, containing, text)
 import Workshop.Api as W
+import Workshop.Config as Config
 import Workshop.Form as Form
+import Workshop.Page as Page
+import Workshop.Route as Route
 
 
 q : String -> Bool -> List String -> W.FormQuestion
@@ -129,6 +132,36 @@ suite =
                 Expect.all
                     [ \_ -> Form.stashKey "u-ann" 5 |> Expect.equal "workshop-form-u-ann-5"
                     , \_ -> Form.stashKey "u-bo" 5 |> Expect.notEqual (Form.stashKey "u-ann" 5)
+                    ]
+                    ()
+        , test "a cold thread load asks for each open form's draft under the account the thread's page names" <|
+            \_ ->
+                let
+                    message =
+                        { id = 9, threadId = 7, kind = "text", author = W.Agent W.deployer, body = "2 questions from the agent", replies = [], card = Nothing, images = [], at = 1000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Just six, answersTo = Nothing }
+
+                    thread =
+                        { id = 7, title = "here", lastMessageMs = 9000, lastMessageId = 9, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False }
+
+                    cold =
+                        Page.init Config.defaults (Route.Thread 7) |> Tuple.first
+
+                    ( landed, _, _ ) =
+                        Page.update (Page.GotThread (Ok { role = "member", me = "u-ann", thread = thread, shortcuts = [], messages = [ message ], more = False, people = [], reactionKinds = [], docEvents = [] })) cold
+                in
+                Expect.all
+                    [ \_ -> Page.draftKeys cold [ message ] |> Expect.equal []
+                    , \_ -> Page.draftKeys landed [ message ] |> Expect.equal [ "workshop-form-u-ann-5" ]
+                    ]
+                    ()
+        , test "a digit or Enter on a focused button is the button's; the own-words field keeps every key" <|
+            \_ ->
+                Expect.all
+                    [ \_ -> Form.ignored "Enter" "BUTTON" |> Expect.equal True
+                    , \_ -> Form.ignored "2" "BUTTON" |> Expect.equal True
+                    , \_ -> Form.ignored "ArrowRight" "BUTTON" |> Expect.equal False
+                    , \_ -> Form.ignored "Enter" "INPUT" |> Expect.equal True
+                    , \_ -> Form.ignored "2" "SECTION" |> Expect.equal False
                     ]
                     ()
         , test "a draft kept in this browser comes back as it was" <|

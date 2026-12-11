@@ -1,4 +1,4 @@
-module Workshop.Form exposing (Draft, Msg(..), Pick, decodeDraft, empty, encodeAnswers, encodeDraft, stashKey, update, view)
+module Workshop.Form exposing (Draft, Msg(..), Pick, decodeDraft, empty, encodeAnswers, encodeDraft, ignored, stashKey, update, view)
 
 {-| An agent's questions in the thread (docs/client.md, "Questions in the
 chat"): one question at a time, the headers a row of chips that says how
@@ -576,17 +576,25 @@ reviewView cfg fid form draft =
     ]
 
 
-{-| A key pressed in the form, outside its text box: a digit picks, Enter
-goes on, the arrows step.
+{-| A key pressed in the form: a digit picks, Enter goes on, the arrows
+step; never while typing in the own-words field, and a digit or Enter on
+a focused button (an option, a chip, Back) is that button's own press.
 -}
 keyDecoder : D.Decoder String
 keyDecoder =
     D.map2 Tuple.pair (D.field "key" D.string) (D.at [ "target", "tagName" ] D.string)
         |> D.andThen
             (\( key, tag ) ->
-                if tag == "INPUT" && key /= "Enter" then
-                    D.fail "typing"
+                if ignored key tag then
+                    D.fail "the element's own"
 
                 else
                     D.succeed key
             )
+
+
+{-| Whether the form leaves a key to the element that has it.
+-}
+ignored : String -> String -> Bool
+ignored key tag =
+    tag == "INPUT" || tag == "TEXTAREA" || (tag == "BUTTON" && (key == "Enter" || key == " " || String.toInt key /= Nothing))

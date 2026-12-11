@@ -5,6 +5,7 @@ port module Workshop.Page exposing
     , Row(..)
     , chips
     , compose
+    , draftKeys
     , init
     , leave
     , mentionChoices
@@ -1092,21 +1093,10 @@ updatePage msg model =
                 , Cmd.batch
                     (workshopScroll "bottom"
                         :: markNewest landed
-                        -- Each open form's draft, if this browser kept one.
-                        :: List.filterMap
-                            (\m ->
-                                case m.form of
-                                    Just f ->
-                                        if f.state == "open" && not (Dict.member f.id model.formDrafts) then
-                                            Just (workshopUnstash (Form.stashKey model.me f.id))
-
-                                        else
-                                            Nothing
-
-                                    Nothing ->
-                                        Nothing
-                            )
-                            page.messages
+                        -- Each open form's draft, if this browser kept one,
+                        -- under the account as the page now knows it (on a
+                        -- cold load the people's list may not have answered).
+                        :: List.map workshopUnstash (draftKeys landed page.messages)
                     )
                 , NoOut
                 )
@@ -4598,6 +4588,32 @@ messageView model m =
             )
         , reactButton model m
         ]
+
+
+{-| The keys of the drafts to ask this browser for: each open form in
+`messages` that has no draft here yet, under the reader's account
+(`model.me`, which must be the account as the thread's page says it).
+-}
+draftKeys : Model -> List Message -> List String
+draftKeys model messages =
+    if model.me == "" then
+        []
+
+    else
+        List.filterMap
+            (\m ->
+                case m.form of
+                    Just f ->
+                        if f.state == "open" && not (Dict.member f.id model.formDrafts) then
+                            Just (Form.stashKey model.me f.id)
+
+                        else
+                            Nothing
+
+                    Nothing ->
+                        Nothing
+            )
+            messages
 
 
 {-| A form's message: a pick, a word, a step (focus follows to the new

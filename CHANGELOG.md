@@ -4,6 +4,17 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.14.1
+
+- A half-answered form survives a full reload of its thread: the draft is
+  asked for under the account the thread's page names (it was asked for
+  under an empty account on a cold load, and refused).
+- Enter or a digit on a focused button in a form (an option, a chip,
+  Back) is that button's own press, never also a step; the own-words
+  field keeps every key.
+- docs/workshop.md: the bell keeps one entry a thread, so a form rings
+  only as any agent message does.
+
 ## 0.14.0
 
 **Questions in the chat** (docs/workshop.md, "Questions in the chat";
