@@ -106,12 +106,12 @@ ann =
 
 tags : List Docs.Tag
 tags =
-    [ { slug = "status:todo", description = "Not started.", color = "grey", count = 3 }
-    , { slug = "status:done", description = "Shipped or settled.", color = "green", count = 2 }
-    , { slug = "area:billing", description = "Invoices and plans.", color = "pink", count = 2 }
-    , { slug = "area:deploys", description = "How a change reaches production.", color = "ink", count = 2 }
-    , { slug = "decision", description = "A choice made, and why.", color = "blue", count = 1 }
-    , { slug = "runbook", description = "How to do a thing, step by step.", color = "violet", count = 1 }
+    [ { slug = "status:todo", description = "Not started.", color = "grey", position = Nothing, count = 3 }
+    , { slug = "status:done", description = "Shipped or settled.", color = "green", position = Nothing, count = 2 }
+    , { slug = "area:billing", description = "Invoices and plans.", color = "pink", position = Nothing, count = 2 }
+    , { slug = "area:deploys", description = "How a change reaches production.", color = "ink", position = Nothing, count = 2 }
+    , { slug = "decision", description = "A choice made, and why.", color = "blue", position = Nothing, count = 1 }
+    , { slug = "runbook", description = "How to do a thing, step by step.", color = "violet", position = Nothing, count = 1 }
     ]
 
 
@@ -238,7 +238,7 @@ surface name =
             Just (onDoc (DocPage "orientation") Nothing orientationDoc)
 
         "07-tags" ->
-            Just (start DocTags |> step (DocsMsg (Docs.PickTag { slug = "status:done", description = "Shipped or settled.", color = "green", count = 2 })))
+            Just (start DocTags |> step (DocsMsg (Docs.PickTag { slug = "status:done", description = "Shipped or settled.", color = "green", position = Nothing, count = 2 })))
 
         "08-new" ->
             Just (start DocNew)

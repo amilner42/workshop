@@ -4,6 +4,43 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.12.0
+
+**Saved views and boards** (docs/workshop.md, "Views"; docs/client.md,
+"Views").
+
+- A **view** is named: the tags a doc must carry, an optional "edited
+  within" window, a tag scope to group by, newest or title, list or
+  board. People and both kinds of agent make, change and delete them;
+  not versioned (who last changed it and when); at most 50.
+- The Docs list gains the views row (All docs, then each view), List |
+  Board and Edit view; the address names the view and its layout
+  (`<page_path>/docs?view=<slug>&layout=board`).
+- A **board** groups by the view's scope: a column per tag in the tags'
+  order, then `none`, with counts, each paging on its own; the whole
+  width from 1024px, stacked sections on a phone. No drag and drop, and
+  no "Move to" (left: moving a card is editing its tag, with a why).
+- A tag has a **position** (0 to 999, or none), its place within its
+  scope, set on its form (`tag edit --position N|none`): a board's
+  columns and the tag lists go by scope, then position, then name, so a
+  status board reads todo, doing, review, done.
+- A query's page now has Delete (a quiet action asking why).
+- **The wire**: `GET/POST doc-views`, `POST doc-views/:slug`, `/delete`;
+  `GET docs?view=&column=&offset=`; `GET docs-board?view=`.
+- **The CLI**: `views`, `view new|edit|delete`, `board VIEW`, `docs
+  --view SLUG [--column TAG|none] [--offset N]`.
+- **Migration v14** (expand-only): `workshop_doc_views`; one foreign key
+  to `users(id)`; nothing in `users` changes; a nullable `position` on
+  `workshop_doc_tags`.
+- `views` is now a reserved doc slug.
+
+**A host changes**: a v14 migration and two page routes
+(`/docs/views/new`, `/docs/views/:slug/edit`).
+
+From the author's earlier project: a tag's sort key (here a number), a view's shape (tags, group by, an
+edited window, sort, layout) and the board's "none" column; left out:
+buckets, personal and team scoping, sub-group-by, icons, versions.
+
 ## 0.11.0
 
 **Saved queries and charts** (docs/workshop.md, "Queries and charts";

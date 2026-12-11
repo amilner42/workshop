@@ -46,6 +46,9 @@ type DocsAt
     | QueryPage String
     | QueryEdit String
     | QueryHistory String
+    | DocView String (Maybe Bool)
+    | ViewNew
+    | ViewEdit String
 
 
 {-| The doc an address is about, if any.
@@ -85,8 +88,61 @@ fromUrl base url =
                 Nothing ->
                     Just Releases
 
+        Just (Docs DocList) ->
+            -- A saved view: `<base>/docs?view=<slug>`, its board or list
+            -- picked by `&layout=` (else the view's own).
+            case url.query |> Maybe.andThen (param "view") |> Maybe.andThen viewSlug of
+                Just slug ->
+                    Just
+                        (Docs
+                            (DocView slug
+                                (case url.query |> Maybe.andThen (param "layout") of
+                                    Just "board" ->
+                                        Just True
+
+                                    Just "list" ->
+                                        Just False
+
+                                    _ ->
+                                        Nothing
+                                )
+                            )
+                        )
+
+                Nothing ->
+                    Just (Docs DocList)
+
         other ->
             other
+
+
+param : String -> String -> Maybe String
+param name query =
+    query
+        |> String.split "&"
+        |> List.filterMap
+            (\pair ->
+                case String.split "=" pair of
+                    [ k, v ] ->
+                        if k == name then
+                            Just v
+
+                        else
+                            Nothing
+
+                    _ ->
+                        Nothing
+            )
+        |> List.head
+
+
+viewSlug : String -> Maybe String
+viewSlug slug =
+    if String.length slug >= 1 && String.length slug <= 40 && String.all (\c -> Char.isLower c || Char.isDigit c || c == '-') slug && not (String.startsWith "-" slug) then
+        Just slug
+
+    else
+        Nothing
 
 
 versionOf : String -> Maybe String
@@ -169,6 +225,12 @@ docsAt rest =
         [ "queries" ] ->
             Just QueryList
 
+        [ "views", "new" ] ->
+            Just ViewNew
+
+        [ "views", slug, "edit" ] ->
+            viewSlug slug |> Maybe.map ViewEdit
+
         [ "queries", "new" ] ->
             Just QueryNew
 
@@ -233,7 +295,7 @@ ifSlug slug make =
                     && first
                     /= '-'
                     && String.all (\c -> (Char.isLower c && Char.isAlpha c) || Char.isDigit c || c == '-') slug
-                    && not (List.member slug [ "tags", "new", "queries" ])
+                    && not (List.member slug [ "tags", "new", "queries", "views" ])
             then
                 Just (make slug)
 
@@ -349,6 +411,26 @@ toPath base route =
 
                         QueryHistory n ->
                             "/queries/" ++ n ++ "/history"
+
+                        DocView slug layout ->
+                            "?view="
+                                ++ slug
+                                ++ (case layout of
+                                        Just True ->
+                                            "&layout=board"
+
+                                        Just False ->
+                                            "&layout=list"
+
+                                        Nothing ->
+                                            ""
+                                   )
+
+                        ViewNew ->
+                            "/views/new"
+
+                        ViewEdit slug ->
+                            "/views/" ++ slug ++ "/edit"
                    )
 
         OldKnowledge ->

@@ -56,6 +56,7 @@ import Workshop.Markdown as Markdown
 import Workshop.QueriesPane as Q
 import Workshop.Route as Route exposing (DocsAt(..))
 import Workshop.Time as WTime
+import Workshop.Views as V
 
 
 
@@ -116,8 +117,10 @@ type alias History =
     }
 
 
+{-| A tag; `position` its place within its scope (none: by name).
+-}
 type alias Tag =
-    { slug : String, description : String, color : String, count : Int }
+    { slug : String, description : String, color : String, position : Maybe Int, count : Int }
 
 
 type Load a
@@ -148,6 +151,7 @@ type alias TagForm =
     , slug : String
     , description : String
     , color : String
+    , position : String
     , busy : Bool
     , error : Maybe String
     , deleting : Bool
@@ -177,6 +181,8 @@ type alias Model =
     , actError : Maybe String
     , tagForm : Maybe TagForm
     , queries : Q.Model
+    , views : V.Model
+    , viewSlug : Maybe String
     }
 
 
@@ -209,11 +215,13 @@ type Msg
     | TagSlug String
     | TagDescription String
     | TagColor String
+    | TagPosition String
     | SaveTag
     | TagSaved (Result Api.Error Tag)
     | AskDeleteTag Bool
     | CloseTag
     | QueriesMsg Q.Msg
+    | ViewsMsg V.Msg
     | DeleteTag
     | TagDeleted (Result Api.Error ())
 
@@ -249,19 +257,71 @@ init ctx at =
             , actError = Nothing
             , tagForm = Nothing
             , queries = Q.init
+            , views = Tuple.first (V.init (vctx ctx))
+            , viewSlug = Nothing
             }
 
         ( shown, cmd ) =
             show ctx at model
     in
-    ( shown, Cmd.batch [ fetchList ctx shown False, fetchTags ctx, cmd ] )
+    ( shown, Cmd.batch [ fetchList ctx shown False, fetchTags ctx, cmd, Cmd.map ViewsMsg (Tuple.second (V.init (vctx ctx))) ] )
 
 
 {-| Another docs address while the pane is up: the list and the drafts
 stay.
 -}
 show : Context -> DocsAt -> Model -> ( Model, Cmd Msg )
-show ctx at model0 =
+show ctx at model00 =
+    let
+        -- The list follows the view the address names (All docs: none).
+        wanted =
+            case at of
+                DocView slug _ ->
+                    Just slug
+
+                DocList ->
+                    Nothing
+
+                _ ->
+                    model00.viewSlug
+
+        ( viewed, viewCmd ) =
+            V.show (vctx ctx) at model00.views
+
+        model0 =
+            { model00
+                | viewSlug = wanted
+                , views = viewed
+                , asked =
+                    model00.asked
+                        + (if wanted /= model00.viewSlug then
+                            1
+
+                           else
+                            0
+                          )
+            }
+
+        listCmd =
+            if wanted /= model00.viewSlug then
+                fetchList ctx model0 False
+
+            else
+                Cmd.none
+
+        ( done, cmd ) =
+            showRoute ctx at model0
+    in
+    ( done, Cmd.batch [ cmd, listCmd, Cmd.map ViewsMsg viewCmd ] )
+
+
+vctx : Context -> V.Context
+vctx ctx =
+    { config = ctx.config, now = ctx.now }
+
+
+showRoute : Context -> DocsAt -> Model -> ( Model, Cmd Msg )
+showRoute ctx at model0 =
     if Q.onQueries at then
         let
             ( queries, cmd ) =
@@ -364,7 +424,17 @@ whole width.
 -}
 editing : Model -> Bool
 editing model =
-    draftKey model.at /= Nothing
+    draftKey model.at /= Nothing || boardShown model
+
+
+boardShown : Model -> Bool
+boardShown model =
+    case model.at of
+        DocView slug layout ->
+            V.isBoard model.views slug layout
+
+        _ ->
+            False
 
 
 {-| On a phone the detail replaces the list: a doc, its history, an
@@ -378,6 +448,9 @@ detailOpen model =
 
         DocTags ->
             model.tagForm /= Nothing
+
+        DocView _ _ ->
+            boardShown model
 
         other ->
             if Q.onQueries other then
@@ -435,8 +508,17 @@ fetchList ctx model more =
 
               else
                 Just ("tag=" ++ percent (String.join "," model.filter))
+            , Maybe.map (\v -> "view=" ++ v) model.viewSlug
             , if more then
-                Maybe.map (\c -> "before=" ++ c) model.more
+                Maybe.map
+                    (\c ->
+                        if model.viewSlug == Nothing then
+                            "before=" ++ c
+
+                        else
+                            "offset=" ++ c
+                    )
+                    model.more
 
               else
                 Nothing
@@ -598,10 +680,11 @@ historyDecoder =
 
 tagDecoder : D.Decoder Tag
 tagDecoder =
-    D.map4 Tag
+    D.map5 Tag
         (D.field "slug" D.string)
         (D.field "description" D.string)
         (D.field "color" D.string)
+        (D.oneOf [ D.field "position" (D.nullable D.int), D.succeed Nothing ])
         (D.field "count" D.int)
 
 
@@ -990,7 +1073,7 @@ update ctx msg model =
                             ( { model | acting = False, actError = Just (Api.errorMessage e) }, Cmd.none, Nothing )
 
         PickTag tag ->
-            ( { model | tagForm = Just { original = Just tag, slug = tag.slug, description = tag.description, color = tag.color, busy = False, error = Nothing, deleting = False } }
+            ( { model | tagForm = Just { original = Just tag, slug = tag.slug, description = tag.description, color = tag.color, position = Maybe.withDefault "" (Maybe.map String.fromInt tag.position), busy = False, error = Nothing, deleting = False } }
             , Cmd.none
             , if model.at /= DocTags then
                 go DocTags
@@ -1000,7 +1083,7 @@ update ctx msg model =
             )
 
         NewTag ->
-            ( { model | tagForm = Just { original = Nothing, slug = "", description = "", color = "grey", busy = False, error = Nothing, deleting = False } }
+            ( { model | tagForm = Just { original = Nothing, slug = "", description = "", color = "grey", position = "", busy = False, error = Nothing, deleting = False } }
             , ctx.focus "ws-tag-slug"
             , if model.at /= DocTags then
                 go DocTags
@@ -1018,6 +1101,9 @@ update ctx msg model =
         TagColor c ->
             ( { model | tagForm = Maybe.map (\f -> { f | color = c }) model.tagForm }, Cmd.none, Nothing )
 
+        TagPosition n ->
+            ( { model | tagForm = Maybe.map (\f -> { f | position = String.filter Char.isDigit n |> String.left 3, error = Nothing }) model.tagForm }, Cmd.none, Nothing )
+
         SaveTag ->
             case model.tagForm of
                 Just f ->
@@ -1031,6 +1117,14 @@ update ctx msg model =
                                     [ ( "slug", Enc.string (String.trim f.slug) )
                                     , ( "description", Enc.string f.description )
                                     , ( "color", Enc.string f.color )
+                                    , ( "position"
+                                      , case String.toInt f.position of
+                                            Just n ->
+                                                Enc.int n
+
+                                            Nothing ->
+                                                Enc.null
+                                      )
                                     ]
 
                             url =
@@ -1054,12 +1148,28 @@ update ctx msg model =
                 Ok tag ->
                     let
                         next =
-                            { model | tagForm = Just { original = Just tag, slug = tag.slug, description = tag.description, color = tag.color, busy = False, error = Nothing, deleting = False }, asked = model.asked + 1 }
+                            { model | tagForm = Just { original = Just tag, slug = tag.slug, description = tag.description, color = tag.color, position = Maybe.withDefault "" (Maybe.map String.fromInt tag.position), busy = False, error = Nothing, deleting = False }, asked = model.asked + 1 }
                     in
                     ( next, Cmd.batch [ fetchTags ctx, fetchList ctx next False ], Nothing )
 
                 Err e ->
                     ( { model | tagForm = Maybe.map (\f -> { f | busy = False, error = Just (Api.errorMessage e) }) model.tagForm }, Cmd.none, Nothing )
+
+        ViewsMsg m ->
+            let
+                ( views, cmd, to ) =
+                    V.update (vctx ctx) model.at m model.views
+
+                -- The views came: an address that names one shows it now.
+                refetch =
+                    case ( m, model.at ) of
+                        ( V.Saved (Ok _), _ ) ->
+                            fetchList ctx model False
+
+                        _ ->
+                            Cmd.none
+            in
+            ( { model | views = views }, Cmd.batch [ Cmd.map ViewsMsg cmd, refetch ], to )
 
         QueriesMsg m ->
             let
@@ -1130,11 +1240,11 @@ scope tag =
 -- VIEW: THE COLUMN
 
 
-{-| The column: its head (Docs | Tags and the one New button), then the
-docs or the tags.
+{-| The Docs column's head: Docs | Queries | Tags, the board's List |
+Board when asked, and the one New button.
 -}
-columnView : Context -> Model -> List (Html Msg)
-columnView ctx model =
+columnHead : Context -> Model -> Bool -> List (Html Msg)
+columnHead ctx model withLayout =
     let
         onTags =
             model.at == DocTags
@@ -1158,24 +1268,42 @@ columnView ctx model =
                 ]
                 [ Html.text label ]
     in
-    [ Html.div [ class "ws-col-head ws-docs-head" ]
-        [ Html.nav [ class "ws-seg", A.attribute "aria-label" "Docs" ]
-            [ seg "docs" "Docs" DocList (not onTags && not onQueries)
-            , seg "queries" "Queries" QueryList onQueries
-            , seg "tags" "Tags" DocTags onTags
-            ]
-        , if onQueries then
-            Html.a [ class "ws-btn-primary ws-new", id "ws-query-new", A.attribute "aria-label" "New query", A.href (Route.toPath ctx.config.pageBase (Route.Docs QueryNew)) ]
-                [ Icon.icon "plus" Icon.S16, Html.span [ class "ws-new-label" ] [ Html.text "New query" ] ]
-
-          else if onTags then
-            Html.button [ A.type_ "button", class "ws-btn-primary ws-new", id "ws-tag-new", A.attribute "aria-label" "New tag", E.onClick NewTag ]
-                [ Icon.icon "plus" Icon.S16, Html.span [ class "ws-new-label" ] [ Html.text "New tag" ] ]
-
-          else
-            Html.a [ class "ws-btn-primary ws-new", id "ws-doc-new", A.attribute "aria-label" "New doc", A.href (Route.toPath ctx.config.pageBase (Route.Docs DocNew)) ]
-                [ Icon.icon "plus" Icon.S16, Html.span [ class "ws-new-label" ] [ Html.text "New doc" ] ]
+    [ Html.nav [ class "ws-seg", A.attribute "aria-label" "Docs" ]
+        [ seg "docs" "Docs" DocList (not onTags && not onQueries)
+        , seg "queries" "Queries" QueryList onQueries
+        , seg "tags" "Tags" DocTags onTags
         ]
+    , if withLayout then
+        layoutSwitch ctx model
+
+      else
+        Html.text ""
+    , if onQueries then
+        Html.a [ class "ws-btn-primary ws-new", id "ws-query-new", A.attribute "aria-label" "New query", A.href (Route.toPath ctx.config.pageBase (Route.Docs QueryNew)) ]
+            [ Icon.icon "plus" Icon.S16, Html.span [ class "ws-new-label" ] [ Html.text "New query" ] ]
+
+      else if onTags then
+        Html.button [ A.type_ "button", class "ws-btn-primary ws-new", id "ws-tag-new", A.attribute "aria-label" "New tag", E.onClick NewTag ]
+            [ Icon.icon "plus" Icon.S16, Html.span [ class "ws-new-label" ] [ Html.text "New tag" ] ]
+
+      else
+        Html.a [ class "ws-btn-primary ws-new", id "ws-doc-new", A.attribute "aria-label" "New doc", A.href (Route.toPath ctx.config.pageBase (Route.Docs DocNew)) ]
+            [ Icon.icon "plus" Icon.S16, Html.span [ class "ws-new-label" ] [ Html.text "New doc" ] ]
+    ]
+
+
+{-| The column: its head, then the docs, the queries or the tags.
+-}
+columnView : Context -> Model -> List (Html Msg)
+columnView ctx model =
+    let
+        onTags =
+            model.at == DocTags
+
+        onQueries =
+            Q.onQueries model.at
+    in
+    [ Html.div [ class "ws-col-head ws-docs-head" ] (columnHead ctx model False)
     , Html.div [ class "ws-col-body ws-kn-log", id "ws-docs" ]
         [ Html.div [ class "ws-kn" ]
             (if onTags then
@@ -1189,6 +1317,118 @@ columnView ctx model =
             )
         ]
     ]
+
+
+pickView : List (Html Msg)
+pickView =
+    [ Html.div [ class "ws-pane-empty", id "ws-docs-pick" ]
+        [ Html.div [ class "ws-empty-words" ]
+            [ Html.p [ class "ws-empty-title" ] [ Html.text "Pick a doc to read it" ]
+            , Html.p [] [ Html.text "A saved view shows the docs it names; one that groups by a scope shows them as a board too." ]
+            ]
+        ]
+    ]
+
+
+viewForm : Model -> List (Html Msg)
+viewForm model =
+    let
+        tags =
+            case model.tags of
+                Got ts ->
+                    List.map (\t -> ( t.slug, t.color )) ts
+
+                _ ->
+                    []
+
+        scopes =
+            tags
+                |> List.filterMap (Tuple.first >> scope)
+                |> List.foldl
+                    (\sc acc ->
+                        if List.member sc acc then
+                            acc
+
+                        else
+                            acc ++ [ sc ]
+                    )
+                    []
+    in
+    V.formView tags scopes model.views ViewsMsg
+
+
+{-| The board, the whole width: its own bar (Docs | Queries | Tags, List |
+Board, New doc), the views row, what it groups by and Edit view, then
+the columns (stacked sections on a phone).
+-}
+boardPage : Context -> Model -> String -> List (Html Msg)
+boardPage ctx model slug =
+    let
+        path at =
+            Route.toPath ctx.config.pageBase (Route.Docs at)
+
+        group =
+            V.current model.views slug |> Maybe.andThen .groupBy |> Maybe.withDefault ""
+    in
+    [ Html.div [ class "ws-board-bar" ]
+        (columnHead ctx model True)
+    , Html.div [ class "ws-log ws-detail-log ws-board-page", id "ws-board-page" ]
+        [ V.viewsRow (vctx ctx) model.views model.at
+        , Html.p [ class "ws-board-line" ]
+            [ Html.span [] [ Html.text ("Grouped by " ++ group) ]
+            , Html.span [ class "ws-board-line-switch" ] [ layoutSwitchWith False ctx model ]
+            , Html.a [ class "ws-link-btn", id "ws-view-edit", A.href (path (ViewEdit slug)) ] [ Html.text "Edit view" ]
+            ]
+        , Html.div [] (V.boardView (vctx ctx) model.views (tagChip model) ViewsMsg)
+        ]
+    ]
+
+
+layoutSwitch : Context -> Model -> Html Msg
+layoutSwitch =
+    layoutSwitchWith True
+
+
+{-| List | Board; `ids` on the one copy a page shows at a time's main
+place (the board's line repeats it on a phone, without ids).
+-}
+layoutSwitchWith : Bool -> Context -> Model -> Html Msg
+layoutSwitchWith ids ctx model =
+    case model.at of
+        DocView slug layout ->
+            case V.current model.views slug |> Maybe.andThen .groupBy of
+                Just _ ->
+                    let
+                        board =
+                            V.isBoard model.views slug layout
+
+                        seg label value on =
+                            Html.a
+                                [ class "ws-seg-btn"
+                                , classList [ ( "is-on", on ) ]
+                                , if ids then
+                                    id ("ws-layout-" ++ String.toLower label)
+
+                                  else
+                                    A.attribute "data-layout" (String.toLower label)
+                                , A.href (Route.toPath ctx.config.pageBase (Route.Docs (DocView slug (Just value))))
+                                , A.attribute "aria-current"
+                                    (if on then
+                                        "page"
+
+                                     else
+                                        "false"
+                                    )
+                                ]
+                                [ Html.text label ]
+                    in
+                    Html.nav [ class "ws-seg ws-layout-seg", A.attribute "aria-label" "Show as" ] [ seg "List" False (not board), seg "Board" True board ]
+
+                Nothing ->
+                    Html.text ""
+
+        _ ->
+            Html.text ""
 
 
 docsColumn : Context -> Model -> List (Html Msg)
@@ -1211,6 +1451,16 @@ docsColumn ctx model =
             ]
             []
         ]
+    , V.viewsRow (vctx ctx) model.views model.at
+    , case model.at of
+        DocView slug _ ->
+            Html.div [ class "ws-board-line ws-view-line" ]
+                [ layoutSwitch ctx model
+                , Html.a [ class "ws-link-btn", id "ws-view-edit", A.href (Route.toPath ctx.config.pageBase (Route.Docs (ViewEdit slug))) ] [ Html.text "Edit view" ]
+                ]
+
+        _ ->
+            Html.text ""
     , case model.tags of
         Got (t :: ts) ->
             Html.div [ class "ws-docs-filters", A.attribute "aria-label" "Filter by tag" ]
@@ -1437,6 +1687,19 @@ detailView ctx model =
 
         DocVersion slug n ->
             docView ctx model slug (Just n)
+
+        DocView slug _ ->
+            if boardShown model then
+                boardPage ctx model slug
+
+            else
+                pickView
+
+        ViewNew ->
+            viewForm model
+
+        ViewEdit _ ->
+            viewForm model
 
         _ ->
             Q.detailView (qctx ctx) model.queries |> List.map (Html.map QueriesMsg)
@@ -1953,6 +2216,20 @@ tagDetail ctx model =
                             )
                             colors
                         )
+                    , Html.label [ class "ws-doc-label", A.for "ws-tag-position" ] [ Html.text "Place in its scope" ]
+                    , Html.input
+                        [ id "ws-tag-position"
+                        , class "ws-input ws-doc-field ws-tag-position"
+                        , A.type_ "text"
+                        , A.attribute "inputmode" "numeric"
+                        , A.attribute "pattern" "[0-9]*"
+                        , A.maxlength 3
+                        , A.placeholder "By name"
+                        , A.value f.position
+                        , E.onInput TagPosition
+                        ]
+                        []
+                    , Html.p [ class "ws-doc-meta ws-doc-hint" ] [ Html.text "0 to 999, lowest first: a board's columns and the tag lists go in this order. Empty: by name, after the numbered ones." ]
                     , Html.p [ class "ws-doc-error-line", id "ws-tag-error", A.attribute "role" "alert" ] [ Html.text (Maybe.withDefault "" f.error) ]
                     , if isNew then
                         Html.text ""

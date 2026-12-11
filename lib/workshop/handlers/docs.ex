@@ -99,6 +99,12 @@ defmodule Workshop.Handlers.Docs do
 
   @doc "`GET docs?q=&tag=&before=`: `{docs, more}`; the orientation first on the first page."
   def list_json(who, params) do
+    if params["view"] not in [nil, ""],
+      do: view_list_json(who, params),
+      else: plain_list_json(who, params)
+  end
+
+  defp plain_list_json(who, params) do
     with {:ok, who} <- who,
          {:ok, q} <- query(params["q"]),
          {:ok, tags} <- tag_filter(params["tag"]),
@@ -122,6 +128,196 @@ defmodule Workshop.Handlers.Docs do
            ]
        )}
     end
+  end
+
+  # ---------- Views ----------
+
+  @board_page 20
+
+  # `GET docs?view=&column=&offset=&q=&tag=`: the docs a saved view shows,
+  # its order, paged by offset; `column` (a tag of its scope, or `none`)
+  # narrows to one column of its board. `{docs, more, count}`.
+  defp view_list_json(who, params) do
+    with {:ok, who} <- who,
+         {:ok, view} <- find_view(params["view"]),
+         {:ok, q} <- query(params["q"]),
+         {:ok, tags} <- tag_filter(params["tag"]),
+         {:ok, column} <- column(view, params["column"]),
+         {:ok, offset} <- offset(params["offset"]) do
+      o = %{
+        q: q,
+        tags: Enum.uniq(view.tags ++ tags),
+        edited_days: view.edited_days,
+        sort: view.sort,
+        column: column
+      }
+
+      page = Store.view_list(Map.merge(o, %{limit: Docs.page() + 1, offset: offset}))
+      more? = length(page) > Docs.page()
+
+      {:ok,
+       ok(
+         note(who) ++
+           [
+             {"docs", page |> Enum.take(Docs.page()) |> Enum.map(&item_json/1)},
+             {"more", if(more?, do: Integer.to_string(offset + Docs.page()))},
+             {"count", Store.view_count(o)}
+           ]
+       )}
+    end
+  end
+
+  defp find_view(slug) do
+    case Workshop.Docs.Views.slug?(slug) && Workshop.Docs.Views.get(slug) do
+      %{} = v -> {:ok, v}
+      _ -> {:error, Rules.not_found()}
+    end
+  end
+
+  defp column(_view, nil), do: {:ok, nil}
+  defp column(_view, ""), do: {:ok, nil}
+
+  defp column(%{group_by: nil}, _),
+    do: {:error, invalid("This view groups by nothing: it has no columns.")}
+
+  defp column(%{group_by: scope}, "none"), do: {:ok, {:none, scope}}
+
+  defp column(%{group_by: scope}, tag) do
+    if is_binary(tag) and Docs.scope(tag) == scope and Docs.tag?(tag),
+      do: {:ok, {:tag, tag}},
+      else: {:error, invalid("A column is a tag of #{scope}, or none.")}
+  end
+
+  defp offset(nil), do: {:ok, 0}
+  defp offset(""), do: {:ok, 0}
+
+  defp offset(raw) do
+    case Rules.parse_bounded(raw) do
+      {:ok, n} when n <= 10_000 -> {:ok, n}
+      _ -> {:error, invalid("That is not an offset.")}
+    end
+  end
+
+  @doc """
+  `GET docs/board?view=&q=&tag=`: a view's board: a column a tag of its
+  scope (the tags' order) and a trailing `none`, each `{tag, description,
+  color, count, docs, more}` with its first 20 docs; a column pages on
+  its own (`GET docs?view=&column=&offset=`).
+  """
+  def board_json(who, params) do
+    with {:ok, who} <- who,
+         {:ok, view} <- find_view(params["view"]),
+         {:ok, q} <- query(params["q"]),
+         {:ok, tags} <- tag_filter(params["tag"]),
+         :ok <-
+           if(view.group_by,
+             do: :ok,
+             else: {:error, invalid("This view groups by nothing: it has no board.")}
+           ) do
+      base = %{
+        q: q,
+        tags: Enum.uniq(view.tags ++ tags),
+        edited_days: view.edited_days,
+        sort: view.sort
+      }
+
+      scoped =
+        Store.tags()
+        |> Enum.filter(&(Docs.scope(&1.slug) == view.group_by))
+
+      columns =
+        Enum.map(scoped, fn t -> {t.slug, t.description, t.color, {:tag, t.slug}} end) ++
+          [{"none", "No #{view.group_by} tag", "grey", {:none, view.group_by}}]
+
+      json =
+        Enum.map(columns, fn {slug, description, color, column} ->
+          o = Map.put(base, :column, column)
+          page = Store.view_list(Map.merge(o, %{limit: @board_page + 1, offset: 0}))
+
+          object([
+            {"tag", slug},
+            {"description", description},
+            {"color", color},
+            {"count", Store.view_count(o)},
+            {"docs", page |> Enum.take(@board_page) |> Enum.map(&item_json/1)},
+            {"more", if(length(page) > @board_page, do: Integer.to_string(@board_page))}
+          ])
+        end)
+
+      {:ok, ok(note(who) ++ [{"view", view_json(view)}, {"columns", json}])}
+    end
+  end
+
+  @doc "`GET doc-views`: `{views}`, in the order they were made."
+  def views_json(who) do
+    with {:ok, who} <- who do
+      {:ok, ok(note(who) ++ [{"views", Enum.map(Workshop.Docs.Views.all(), &view_json/1)}])}
+    end
+  end
+
+  @doc "`POST doc-views {name, tags?, edited_days?, group_by?, sort?, layout?}`: a new view. `{view}`."
+  def create_view_json(who, body) do
+    with {:ok, who} <- who,
+         %{} <- body || {:error, invalid("That is not a request.")},
+         :ok <- may_tag(who),
+         {:ok, f} <- valid(Workshop.Docs.Views.check(body, Store.tag_slugs())) do
+      case Workshop.Docs.Views.create(f, actor(who)) do
+        {:ok, v} ->
+          {:ok, ok(note(who) ++ [{"view", view_json(v)}])}
+
+        {:error, :full} ->
+          {:error,
+           {:conflict, "views_full",
+            "#{Workshop.Docs.Views.max_views()} views at most: delete one first."}}
+      end
+    end
+  end
+
+  @doc "`POST doc-views/:slug {...}`: a view changed (a field left out keeps its value). `{view}`."
+  def update_view_json(who, slug, body) do
+    with {:ok, who} <- who,
+         %{} <- body || {:error, invalid("That is not a request.")},
+         :ok <- may_tag(who),
+         {:ok, view} <- find_view(slug),
+         {:ok, f} <-
+           valid(
+             Workshop.Docs.Views.check(
+               body,
+               Store.tag_slugs() |> MapSet.union(MapSet.new(view.tags)),
+               view
+             )
+           ) do
+      case Workshop.Docs.Views.update(slug, f, actor(who)) do
+        {:ok, v} -> {:ok, ok(note(who) ++ [{"view", view_json(v)}])}
+        {:error, :not_found} -> {:error, Rules.not_found()}
+      end
+    end
+  end
+
+  @doc "`POST doc-views/:slug/delete`: the view gone (the docs stay). `{}`."
+  def delete_view_json(who, slug) do
+    with {:ok, who} <- who,
+         :ok <- may_tag(who),
+         true <- Workshop.Docs.Views.slug?(slug) || {:error, Rules.not_found()} do
+      case Workshop.Docs.Views.delete(slug) do
+        :ok -> {:ok, ok(note(who))}
+        {:error, :not_found} -> {:error, Rules.not_found()}
+      end
+    end
+  end
+
+  defp view_json(v) do
+    object([
+      {"slug", v.slug},
+      {"name", v.name},
+      {"tags", v.tags},
+      {"edited_days", v.edited_days},
+      {"group_by", v.group_by},
+      {"sort", v.sort},
+      {"layout", v.layout},
+      {"by", v.by},
+      {"at_ms", v.at_ms}
+    ])
   end
 
   defp query(nil), do: {:ok, nil}
@@ -457,15 +653,16 @@ defmodule Workshop.Handlers.Docs do
     end
   end
 
-  @doc "`POST doc-tags {slug, description, color}`: a new tag. `{tag}`."
+  @doc "`POST doc-tags {slug, description, color, position?}`: a new tag. `{tag}`."
   def create_tag_json(who, body) do
     with {:ok, who} <- who,
          %{} <- body || {:error, invalid("That is not a request.")},
          :ok <- may_tag(who),
          {:ok, slug} <- valid(Docs.check_tag_slug(body["slug"])),
          {:ok, description} <- valid(Docs.check_tag_description(body["description"])),
-         {:ok, color} <- valid(Docs.check_color(body["color"] || "grey")) do
-      case Store.create_tag(slug, description, color, user_of(who)) do
+         {:ok, color} <- valid(Docs.check_color(body["color"] || "grey")),
+         {:ok, position} <- valid(Docs.check_position(body["position"])) do
+      case Store.create_tag(slug, description, color, user_of(who), position) do
         {:ok, tag} ->
           {:ok, ok(note(who) ++ [{"tag", tag_json(tag)}])}
 
@@ -480,7 +677,8 @@ defmodule Workshop.Handlers.Docs do
   end
 
   @doc """
-  `POST doc-tags/:slug {slug?, description?, color?}`: a tag changed. A new
+  `POST doc-tags/:slug {slug?, description?, color?, position?}`: a tag
+  changed (`position` null: back to by name; left out: kept). A new
   slug is written on every doc's current version (past versions keep the
   old). `{tag}`.
   """
@@ -492,8 +690,10 @@ defmodule Workshop.Handlers.Docs do
          {:ok, new_slug} <- valid(Docs.check_tag_slug(body["slug"] || tag.slug)),
          {:ok, description} <-
            valid(Docs.check_tag_description(body["description"] || tag.description)),
-         {:ok, color} <- valid(Docs.check_color(body["color"] || tag.color)) do
-      case Store.update_tag(slug, new_slug, description, color) do
+         {:ok, color} <- valid(Docs.check_color(body["color"] || tag.color)),
+         {:ok, position} <-
+           valid(Docs.check_position(Map.get(body, "position", tag.position))) do
+      case Store.update_tag(slug, new_slug, description, color, position) do
         {:ok, tag} ->
           {:ok, ok(note(who) ++ [{"tag", tag_json(tag)}])}
 
@@ -587,6 +787,7 @@ defmodule Workshop.Handlers.Docs do
       {"slug", tag.slug},
       {"description", tag.description},
       {"color", tag.color},
+      {"position", tag.position},
       {"count", tag.count}
     ])
   end

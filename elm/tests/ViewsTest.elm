@@ -1,0 +1,169 @@
+module ViewsTest exposing (suite)
+
+{-| Saved views and the board (docs/client.md, "Views"): the addresses
+with their query, the views row, the board's columns and their states,
+the settings form, and Delete on a query's page.
+-}
+
+import Expect
+import Html.Attributes
+import Test exposing (Test, describe, test)
+import Test.Html.Query as Query
+import Test.Html.Selector exposing (attribute, class, id, text)
+import Time
+import Url
+import Workshop.Config as Config exposing (Config)
+import Workshop.DocsPane as Docs
+import Workshop.Page as Page exposing (Msg(..))
+import Workshop.QueriesPane as Q
+import Workshop.Route as Route exposing (DocsAt(..))
+import Workshop.Views as V
+
+
+suite : Test
+suite =
+    describe "Views"
+        [ addresses
+        , board
+        , form
+        ]
+
+
+config : Config
+config =
+    let
+        d =
+            Config.defaults
+    in
+    { d | csrf = "tok" }
+
+
+step : Page.Msg -> Page.Model -> Page.Model
+step msg model =
+    let
+        ( next, _, _ ) =
+            Page.update msg model
+    in
+    next
+
+
+at : String -> Maybe Route.Route
+at path =
+    Url.fromString ("https://app.example.com" ++ path) |> Maybe.andThen (Route.fromUrl "/workshop")
+
+
+addresses : Test
+addresses =
+    describe "the addresses"
+        [ test "a view and its layout are the docs' address with a query; they read back" <|
+            \_ ->
+                Expect.all
+                    [ \_ -> at "/workshop/docs?view=work-board&layout=board" |> Expect.equal (Just (Route.Docs (DocView "work-board" (Just True))))
+                    , \_ -> at "/workshop/docs?view=work-board" |> Expect.equal (Just (Route.Docs (DocView "work-board" Nothing)))
+                    , \_ -> at "/workshop/docs?view=Bad!" |> Expect.equal (Just (Route.Docs DocList))
+                    , \_ -> Route.toPath "/workshop" (Route.Docs (DocView "work-board" (Just False))) |> Expect.equal "/workshop/docs?view=work-board&layout=list"
+                    , \_ -> at "/workshop/docs/views/new" |> Expect.equal (Just (Route.Docs ViewNew))
+                    , \_ -> at "/workshop/docs/views/work-board/edit" |> Expect.equal (Just (Route.Docs (ViewEdit "work-board")))
+                    , \_ -> at "/workshop/docs/views" |> Expect.equal Nothing
+                    ]
+                    ()
+        ]
+
+
+workBoard : V.View
+workBoard =
+    { slug = "work-board", name = "Work board", tags = [], editedDays = Nothing, groupBy = Just "status", sort = "recent", layout = "board" }
+
+
+start : DocsAt -> Page.Model
+start route =
+    Page.init config (Route.Docs route)
+        |> Tuple.first
+        |> step (Tick (Time.millisToPosix 1795000000000))
+        |> step (GotListing (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [], skills = 0 }))
+        |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok [ workBoard ]))))
+
+
+card : Int -> V.Card
+card i =
+    { slug = "doc-" ++ String.fromInt i, title = "Doc " ++ String.fromInt i, tags = [ "status:todo", "area:ci" ], by = "Ann" }
+
+
+board : Test
+board =
+    describe "the board"
+        [ test "a column a tag in order, then none; counts; an empty column says so; Show all past three; the views row marks the view" <|
+            \_ ->
+                start (DocView "work-board" Nothing)
+                    |> step
+                        (DocsMsg
+                            (Docs.ViewsMsg
+                                (V.GotBoard "work-board"
+                                    (Ok
+                                        { slug = "work-board"
+                                        , columns =
+                                            [ { tag = "status:todo", count = 15, docs = List.map card (List.range 1 15), more = Nothing }
+                                            , { tag = "status:review", count = 0, docs = [], more = Nothing }
+                                            , { tag = "none", count = 1, docs = [ card 99 ], more = Nothing }
+                                            ]
+                                        }
+                                    )
+                                )
+                            )
+                        )
+                    |> Page.view
+                    |> Query.fromHtml
+                    |> Expect.all
+                        [ Query.findAll [ class "ws-board-col" ] >> Query.count (Expect.equal 3)
+                        , Query.find [ id "ws-board-col-status:todo" ] >> Query.has [ text "15", text "Show all 15" ]
+                        , Query.find [ id "ws-board-col-status:review" ] >> Query.has [ text "Nothing here." ]
+                        , Query.find [ id "ws-board-col-none" ] >> Query.has [ text "none", text "Doc 99" ]
+                        , Query.find [ id "ws-views-row" ] >> Query.find [ class "is-on" ] >> Query.has [ text "Work board" ]
+                        , Query.find [ id "ws-layout-board" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-current" "page") ]
+                        , Query.find [ id "ws-view-edit" ] >> Query.has [ attribute (Html.Attributes.href "/workshop/docs/views/work-board/edit") ]
+                        , Query.has [ text "Grouped by status" ]
+                        ]
+        , test "the list layout of the same view shows no board" <|
+            \_ ->
+                start (DocView "work-board" (Just False))
+                    |> Page.view
+                    |> Query.fromHtml
+                    |> Query.findAll [ id "ws-board" ]
+                    |> Query.count (Expect.equal 0)
+        ]
+
+
+form : Test
+form =
+    describe "the settings"
+        [ test "a view's form: its name, Board only while it groups, Save view, Delete" <|
+            \_ ->
+                start (ViewEdit "work-board")
+                    |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok [ workBoard ]))))
+                    |> Page.view
+                    |> Query.fromHtml
+                    |> Expect.all
+                        [ Query.find [ id "ws-view-name" ] >> Query.has [ attribute (Html.Attributes.value "Work board") ]
+                        , Query.has [ text "Board", text "Save view" ]
+                        , Query.find [ id "ws-view-delete" ] >> Query.has [ text "Delete this view" ]
+                        ]
+        , test "grouping by nothing leaves List alone" <|
+            \_ ->
+                start (ViewEdit "work-board")
+                    |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok [ workBoard ]))))
+                    |> step (DocsMsg (Docs.ViewsMsg (V.GroupBy Nothing)))
+                    |> Page.view
+                    |> Query.fromHtml
+                    |> Query.find [ id "ws-view-form" ]
+                    |> Query.findAll [ text "Board" ]
+                    |> Query.count (Expect.equal 0)
+        , test "a query's page has a quiet Delete that asks why" <|
+            \_ ->
+                start (QueryPage "by-day")
+                    |> step (DocsMsg (Docs.QueriesMsg (Q.GotQuery "by-day" (Ok { name = "by-day", description = "d", sql = "SELECT 1", version = 1, latest = 1, deleted = False, why = "w", by = { kind = "user", name = "Ann" }, atMs = 0 }))))
+                    |> step (DocsMsg (Docs.QueriesMsg (Q.AskDelete True)))
+                    |> step (DocsMsg (Docs.QueriesMsg (Q.Delete "by-day")))
+                    |> Page.view
+                    |> Query.fromHtml
+                    |> Query.has [ text "Say why, in a line: it is kept in the query's history." ]
+        ]

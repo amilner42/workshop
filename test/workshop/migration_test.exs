@@ -12,7 +12,7 @@ defmodule Workshop.MigrationTest do
   use ExUnit.Case, async: false
 
   # The newest migration version: the one place this file names it.
-  @newest 13
+  @newest 14
 
   alias Workshop.MigrationRepo, as: Repo
 
@@ -888,5 +888,61 @@ defmodule Workshop.MigrationTest do
       end
 
     assert error.message =~ "workshop_queries"
+  end
+
+  test "v14 adds the saved views' table alone; its checks hold; down refuses a saved view" do
+    db = fresh("workshop_test_migration_v14")
+
+    run(
+      db,
+      [
+        {0, Workshop.UsersMigration},
+        {1, Workshop.LibraryMigrationV12DropData},
+        {2, Workshop.LibraryMigrationV13}
+      ],
+      :up
+    )
+
+    v13 = shape(db)
+    run(db, [{3, Workshop.LibraryMigrationV14}], :up)
+    assert version(db) == [["14"]]
+    assert Enum.reject(shape(db).columns, &(hd(&1) == "workshop_doc_views")) == v13.columns
+
+    insert = fn slug, name, extra ->
+      q(
+        db,
+        "INSERT INTO workshop_doc_views (slug, name, tags, sort, layout, group_by, edited_days, updated_kind, inserted_at, updated_at) " <>
+          "VALUES ('#{slug}', '#{name}', '{}', 'recent', #{extra}, 'deployer', now(), now())"
+      )
+    end
+
+    # A slug, a plain name, a known sort and layout, a board that groups, a window of 1 to 365 days.
+    assert_raise Postgrex.Error, fn -> insert.("Bad", "n", "'list', NULL, NULL") end
+    assert_raise Postgrex.Error, fn -> insert.("ok", "a\tb", "'list', NULL, NULL") end
+    assert_raise Postgrex.Error, fn -> insert.("ok", "n", "'grid', NULL, NULL") end
+    assert_raise Postgrex.Error, fn -> insert.("ok", "n", "'list', NULL, 0") end
+    insert.("ok", "n", "'board', 'status', 7")
+    assert_raise Postgrex.Error, fn -> insert.("ok", "n", "'list', NULL, NULL") end
+
+    error =
+      assert_raise Workshop.Migration.DataError, fn ->
+        run(db, [{3, Workshop.LibraryMigrationV14}], :down, to: 3)
+      end
+
+    assert error.message =~ "workshop_doc_views"
+
+    # A tag's position: none, or 0 to 999.
+    tag = fn position ->
+      q(
+        db,
+        "INSERT INTO workshop_doc_tags (slug, description, color, position, inserted_at, updated_at) " <>
+          "VALUES ('t#{position}', 'd', 'grey', #{position}, now(), now())"
+      )
+    end
+
+    assert_raise Postgrex.Error, fn -> tag.(1000) end
+    assert_raise Postgrex.Error, fn -> tag.(-1) end
+    tag.(0)
+    tag.(999)
   end
 end
