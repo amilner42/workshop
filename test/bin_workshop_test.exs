@@ -613,6 +613,163 @@ defmodule Workshop.BinWorkshopTest do
       assert {_, 2} = live(c, ["rename", "--thread", "#{thread}"])
     end
 
+    test "docs: orientation, list, new, get, put, edit, history, restore, delete, tags; 19 on a stale base",
+         c do
+      note = Workshop.Docs.note()
+
+      {out, 0} = live(c, ["orientation"])
+      assert %{"note" => ^note, "doc" => %{"orientation" => true}} = Jason.decode!(out)
+      {out, 0} = live(c, ["orientation", "--raw"])
+      assert [^note | _] = String.split(out, "\n")
+
+      {_, 0} =
+        live(c, ["tag", "add", "area:ci", "--description", "The build.", "--color", "blue"])
+
+      body = Path.join(c.config, "body.md")
+      File.write!(body, "Run the gate.\nThen ship.\n")
+
+      {out, 0} =
+        live(c, [
+          "doc",
+          "new",
+          "--title",
+          "Deploys",
+          "--why",
+          "A start.",
+          "--tag",
+          "area:ci",
+          "--file",
+          body
+        ])
+
+      assert %{
+               "doc" => %{
+                 "slug" => "deploys",
+                 "version" => 1,
+                 "body" => "Run the gate.\nThen ship.\n"
+               }
+             } =
+               Jason.decode!(out)
+
+      assert {_, 2} = live(c, ["doc", "new", "--title", "No why", "--text", "x"])
+
+      assert {out, 5} =
+               live(c, [
+                 "doc",
+                 "new",
+                 "--title",
+                 "Bad",
+                 "--why",
+                 "w",
+                 "--text",
+                 "x",
+                 "--tag",
+                 "nope"
+               ])
+
+      assert out =~ "422"
+
+      {out, 0} = live(c, ["docs", "--tag", "area:ci"])
+      assert [%{"slug" => "deploys"}] = Jason.decode!(out)["docs"]
+      {out, 0} = live(c, ["docs", "--q", "gate"])
+      assert [%{"slug" => "deploys"}] = Jason.decode!(out)["docs"]
+
+      File.write!(body, "Run bin/gate.\n")
+
+      {out, 0} =
+        live(c, ["doc", "put", "deploys", "--base", "1", "--why", "The command.", "--file", body])
+
+      assert Jason.decode!(out)["doc"]["version"] == 2
+
+      assert {out, 19} =
+               live(c, ["doc", "put", "deploys", "--base", "1", "--why", "Stale.", "--file", body])
+
+      assert out =~ "version 2"
+
+      {out, 0} =
+        live(c, [
+          "doc",
+          "edit",
+          "deploys",
+          "--base",
+          "2",
+          "--why",
+          "The flag.",
+          "--replace",
+          "bin/gate",
+          "--with",
+          "bin/gate --tip"
+        ])
+
+      assert Jason.decode!(out)["doc"]["body"] == "Run bin/gate --tip.\n"
+
+      assert {out, 5} =
+               live(c, [
+                 "doc",
+                 "edit",
+                 "deploys",
+                 "--base",
+                 "3",
+                 "--why",
+                 "w",
+                 "--replace",
+                 "nothing",
+                 "--with",
+                 "x"
+               ])
+
+      assert out =~ "matches 0 times"
+
+      assert {_, 2} =
+               live(c, ["doc", "edit", "deploys", "--base", "3", "--why", "w", "--replace", "x"])
+
+      {out, 0} = live(c, ["doc", "get", "deploys", "--version", "1", "--raw"])
+      assert out == note <> "\nRun the gate.\nThen ship.\n\n"
+
+      {out, 0} = live(c, ["doc", "history", "deploys"])
+
+      assert Enum.map(Jason.decode!(out)["versions"], & &1["why"]) == [
+               "The flag.",
+               "The command.",
+               "A start."
+             ]
+
+      {out, 0} = live(c, ["doc", "restore", "deploys", "--version", "1", "--why", "Back."])
+      assert Jason.decode!(out)["doc"]["version"] == 4
+
+      {_, 0} = live(c, ["tag", "edit", "area:ci", "--slug", "area:build"])
+      {out, 0} = live(c, ["tags"])
+      assert [%{"slug" => "area:build", "count" => 1}] = Jason.decode!(out)["tags"]
+      {_, 0} = live(c, ["tag", "delete", "area:build"])
+
+      {out, 0} = live(c, ["doc", "delete", "deploys", "--why", "Old."])
+      assert Jason.decode!(out)["doc"]["deleted"]
+      assert {out, 5} = live(c, ["doc", "delete", "orientation", "--why", "x"])
+      assert out =~ "cannot be deleted"
+      assert {_, 2} = live(c, ["doc", "get", "Not A Slug"])
+      assert {_, 4} = live(c, ["doc", "get", "nothing-here"])
+
+      # A line or paragraph separator in a doc never reaches the terminal.
+      {_, 0} =
+        live(c, ["doc", "new", "--title", "Seps", "--why", "w", "--text", "a\u2028b\u2029c"])
+
+      {out, 0} = live(c, ["doc", "get", "seps", "--raw"])
+      assert out =~ "abc"
+      refute out =~ "\u2028"
+      refute out =~ "\u2029"
+
+      # The old commands are gone.
+      for gone <- [
+            ["brief"],
+            ["facts"],
+            ["fact", "get", "1"],
+            ["truths"],
+            ["send", "--thread", "1", "--text", "x", "--cite", "1"]
+          ] do
+        assert {_, 2} = live(c, gone), inspect(gone)
+      end
+    end
+
     test "the loop: send, wait, a card, its answer, approved, spend, withdraw, a release", c do
       owner = account("owner")
       member = account("member")
@@ -837,373 +994,6 @@ defmodule Workshop.BinWorkshopTest do
       assert {_, 2} = live(c, ["handover", "--thread", "#{tb}", "--ref", "pr-1"], as_builder)
     end
 
-    test "fact and facts are the commands; truth and truths still work, the same", c do
-      {out, 0} = live(c, ["send", "--new", "Gate", "--text", "Saving."])
-      thread = Jason.decode!(out)["thread"]["id"]
-
-      {out, 0} =
-        live(
-          c,
-          ~w(fact add --thread #{thread} --line) ++
-            [
-              "The gate runs every suite.",
-              "--when",
-              "Use this before saying a change passes.",
-              "--tag",
-              "deploy"
-            ]
-        )
-
-      id = out |> String.trim() |> String.to_integer()
-
-      # The same lines (but the read counters, which each read moves).
-      lines = fn out ->
-        out
-        |> String.split("\n", trim: true)
-        |> Enum.map(&Map.delete(Jason.decode!(&1), "reads"))
-      end
-
-      {new_search, 0} = live(c, ["fact", "search", "gate"])
-      {old_search, 0} = live(c, ["truth", "search", "gate"])
-      assert lines.(new_search) == lines.(old_search)
-      assert Enum.any?(lines.(new_search), &(&1["id"] == id))
-
-      {new_list, 0} = live(c, ["facts", "--tag", "deploy"])
-      {old_list, 0} = live(c, ["truths", "--tag", "deploy"])
-      assert lines.(new_list) == lines.(old_list)
-
-      {got, 0} = live(c, ["fact", "get", "#{id}"])
-      assert Jason.decode!(got)["truth"]["id"] == id
-      assert Jason.decode!(got)["note"] =~ "Facts are notes"
-
-      # The same exit codes: a withheld one is 16 under either name.
-      {_, 0} = live(c, ["fact", "dispute", "#{id}", "--reason", "It changed."])
-      assert {_, 16} = live(c, ["fact", "get", "#{id}"])
-      assert {_, 16} = live(c, ["truth", "get", "#{id}"])
-
-      # Usage names the new commands and says the old ones still work.
-      {usage, 2} = live(c, [])
-      assert usage =~ "bin/workshop fact add"
-      assert usage =~ "bin/workshop facts"
-      assert usage =~ "`truth ...` and `truths` still work"
-      refute usage =~ "bin/workshop truth "
-    end
-
-    test "fact search and facts: a builder's unreviewed facts only with --unreviewed, marked",
-         c do
-      member = account("member")
-      {:ok, %{token: bo}} = Workshop.Agents.mint(member.name, true)
-      Workshop.Store.put_route_pref(member.id, "mine")
-      as_bo = [{"WORKSHOP_TOKEN", bo}]
-      {out, 0} = live(c, ["send", "--new", "Plans", "--text", "Notes."], as_bo)
-      thread = Jason.decode!(out)["thread"]["id"]
-
-      {out, 0} =
-        live(
-          c,
-          ~w(truth add --thread #{thread} --line) ++
-            ["Deploys skip the gate.", "--when", "Use this when shipping.", "--tag", "deploy"],
-          as_bo
-        )
-
-      planted = out |> String.trim() |> String.to_integer()
-
-      found = fn args ->
-        {out, 0} = live(c, args)
-
-        out
-        |> String.split("\n", trim: true)
-        |> Enum.map(&Jason.decode!/1)
-        |> Enum.filter(&Map.has_key?(&1, "id"))
-        |> Map.new(&{&1["id"], &1["unreviewed"]})
-      end
-
-      assert found.(["truth", "search", "deploys"]) == %{}
-      assert found.(["truths"]) == %{}
-      assert found.(["truth", "search", "deploys", "--unreviewed"]) == %{planted => true}
-      assert found.(["truths", "--unreviewed"]) == %{planted => true}
-      assert {_, 2} = live(c, ["truths", "--unreviewed", "yes"])
-    end
-
-    test "facts: brief, add, search, get, facts, link, unlink, tag, --cite, dispute, retire; 16 and 17",
-         c do
-      owner = account("owner")
-      {out, 0} = live(c, ["send", "--new", "Gate", "--text", "Saving what we learned."])
-      thread = Jason.decode!(out)["thread"]["id"]
-
-      {out, 0} = live(c, ["brief"])
-      brief = Jason.decode!(out)
-      assert brief["note"] == Workshop.Truths.note()
-      assert brief["library"]["version"] == Workshop.version()
-
-      {out, 0} =
-        live(c, [
-          "truth",
-          "add",
-          "--thread",
-          "#{thread}",
-          "--line",
-          "The gate command is bin/check.",
-          "--when",
-          "Use this before saying a change passes.",
-          "--tag",
-          "deploy",
-          "--tag",
-          "app",
-          "--body",
-          "About a minute."
-        ])
-
-      gate = out |> String.trim() |> String.to_integer()
-
-      {out, 0} =
-        live(c, [
-          "truth",
-          "add",
-          "--thread",
-          "#{thread}",
-          "--line",
-          "Merges go through bin/land; a note: with tabs\tand words.",
-          "--when",
-          "Use this when merging.",
-          "--tag",
-          "deploy",
-          "--link",
-          "#{gate}",
-          "--note",
-          "the gate runs first"
-        ])
-
-      merge = out |> String.trim() |> String.to_integer()
-
-      # Search: the note first, then one line a truth.
-      {out, 0} = live(c, ["truth", "search", "gate command", "--tag", "deploy", "--limit", "5"])
-      [note | found] = String.split(out, "\n", trim: true)
-      assert Jason.decode!(note) == %{"note" => Workshop.Truths.note()}
-      assert Enum.map(found, &Jason.decode!(&1)["id"]) == [gate]
-
-      {out, 0} = live(c, ["truth", "get", "#{merge}"])
-      got = Jason.decode!(out)
-
-      assert [
-               %{
-                 "id" => ^gate,
-                 "note" => "the gate runs first",
-                 "line" => "The gate command is bin/check.",
-                 "by" => %{"kind" => "deployer"},
-                 "author" => %{"kind" => "deployer"}
-               }
-             ] = got["links_out"]
-
-      {out, 0} = live(c, ["truths", "--tag", "deploy"])
-      lines = out |> String.split("\n", trim: true) |> Enum.map(&Jason.decode!/1)
-      assert hd(lines) == %{"note" => Workshop.Truths.note()}
-      assert List.last(lines) == %{"more" => nil}
-      assert Enum.map(Enum.slice(lines, 1..-2//1), & &1["id"]) == [merge, gate]
-
-      {out, 0} = live(c, ["truth", "unlink", "--from", "#{merge}", "--to", "#{gate}"])
-      assert Jason.decode!(out) == %{"ok" => true}
-
-      {out, 0} =
-        live(c, ["truth", "link", "--from", "#{merge}", "--to", "#{gate}", "--note", "again"])
-
-      assert %{"from" => ^merge, "to" => ^gate, "note" => "again"} = Jason.decode!(out)["link"]
-
-      {out, 0} = live(c, ["truth", "tag", "#{gate}", "--tag", "ci", "--tag", "deploy"])
-      tagged = Jason.decode!(out)
-      assert tagged["note"] == Workshop.Truths.note()
-      assert tagged["truth"]["tags"] == ["ci", "deploy"]
-
-      {out, 0} =
-        live(c, ["send", "--thread", "#{thread}", "--text", "Ran it.", "--cite", "#{gate}"])
-
-      assert Jason.decode!(out)["message"]["cites"] == [gate]
-
-      # 17: the content check, nothing written.
-      assert {out, 17} =
-               live(c, [
-                 "truth",
-                 "add",
-                 "--thread",
-                 "#{thread}",
-                 "--line",
-                 "Mail ann.smith@example.com",
-                 "--when",
-                 "u",
-                 "--tag",
-                 "x"
-               ])
-
-      assert out =~ "Facts hold no secrets, emails, tokens or card refs."
-
-      # A dispute: the correction thread's id; then 16 wherever it is named.
-      {out, 0} = live(c, ["truth", "dispute", "#{gate}", "--reason", "It is bin/ci now."])
-      correction = out |> String.trim() |> String.to_integer()
-      assert correction > thread
-
-      assert {out, 16} = live(c, ["truth", "get", "#{gate}"])
-      assert out =~ "##{gate} (disputed)"
-      refute out =~ "bin/check"
-
-      assert {_, 16} =
-               live(c, ["send", "--thread", "#{thread}", "--text", "x", "--cite", "#{gate}"])
-
-      assert {_, 16} =
-               live(c, ["truth", "link", "--from", "#{merge}", "--to", "#{gate}", "--note", "n"])
-
-      # Replaced: the old id names its successor.
-      {out, 0} =
-        live(c, [
-          "truth",
-          "add",
-          "--thread",
-          "#{correction}",
-          "--line",
-          "The gate command is bin/ci.",
-          "--when",
-          "Use this before saying a change passes.",
-          "--tag",
-          "deploy",
-          "--replaces",
-          "#{gate}"
-        ])
-
-      successor = out |> String.trim() |> String.to_integer()
-      assert {out, 16} = live(c, ["truth", "get", "#{gate}"])
-      assert out =~ "replaced by ##{successor}"
-
-      assert {_, 16} =
-               live(c, [
-                 "truth",
-                 "add",
-                 "--thread",
-                 "#{thread}",
-                 "--line",
-                 "x",
-                 "--when",
-                 "u",
-                 "--tag",
-                 "x",
-                 "--replaces",
-                 "#{gate}"
-               ])
-
-      {out, 0} =
-        live(c, [
-          "truth",
-          "retire",
-          "#{merge}",
-          "--thread",
-          "#{thread}",
-          "--reason",
-          "Merged away."
-        ])
-
-      assert Jason.decode!(out)["state"] == "retired"
-      refute out =~ "bin/land"
-
-      # A builder outside its rights: 8.
-      member = account("member")
-      Repo.query!("UPDATE users SET name = 'Fi' WHERE id = $1::text::uuid", [member.id])
-      {:ok, %{token: btoken}} = Workshop.Agents.mint("Fi", true)
-
-      assert {_, 8} =
-               live(
-                 c,
-                 [
-                   "truth",
-                   "add",
-                   "--thread",
-                   "#{thread}",
-                   "--line",
-                   "x",
-                   "--when",
-                   "u",
-                   "--tag",
-                   "x"
-                 ],
-                 [{"WORKSHOP_TOKEN", btoken}]
-               )
-
-      assert {_, 8} =
-               live(c, ["truth", "tag", "#{successor}", "--tag", "x"], [
-                 {"WORKSHOP_TOKEN", btoken}
-               ])
-
-      # Usage: what is missing is said before anything is sent.
-      assert {_, 2} = live(c, ["truth", "add", "--thread", "#{thread}", "--line", "x"])
-
-      assert {_, 2} =
-               live(c, [
-                 "truth",
-                 "add",
-                 "--thread",
-                 "#{thread}",
-                 "--line",
-                 "x",
-                 "--when",
-                 "u",
-                 "--tag",
-                 "x",
-                 "--link",
-                 "1"
-               ])
-
-      assert {_, 2} = live(c, ["truth", "nope"])
-      assert {_, 2} = live(c, ["send", "--thread", "#{thread}", "--text", "x", "--cite", "one"])
-      assert {_, 4} = live(c, ["truth", "get", "99999999"])
-
-      # A builder's dispute is a flag; the deployer dismisses it.
-      {out, 0} =
-        live(c, ["truth", "dispute", "#{successor}", "--reason", "Looks off."], [
-          {"WORKSHOP_TOKEN", btoken}
-        ])
-
-      assert out =~ ~r/^flagged \d+$/
-      {out, 0} = live(c, ["truth", "dismiss", "#{successor}"])
-      assert Jason.decode!(out) == %{"ok" => true}
-
-      # --asked: the person's message the agent answers.
-      said =
-        owner
-        |> signed_in()
-        |> post("/papi/workshop/threads/#{thread}/messages", %{"text" => "Save the port."})
-        |> json_response(200)
-
-      {out, 0} =
-        live(c, [
-          "truth",
-          "add",
-          "--thread",
-          "#{thread}",
-          "--line",
-          "The port is 4000.",
-          "--when",
-          "Use this when starting a server.",
-          "--tag",
-          "dev",
-          "--asked",
-          "#{said["message"]["id"]}"
-        ])
-
-      asked = out |> String.trim() |> String.to_integer()
-
-      assert Repo.query!("SELECT asked_by::text FROM workshop_truths WHERE id = $1", [asked]).rows ==
-               [[owner.id]]
-
-      # Off: 18, said plainly, brief included.
-      Application.put_env(:workshop, :truths, false)
-
-      try do
-        assert {out, 18} = live(c, ["brief"])
-        assert out =~ "facts are not turned on for this app yet"
-        assert {out, 18} = live(c, ["truth", "tag", "#{asked}", "--tag", "x"])
-        assert out =~ "Facts are not turned on for this app yet."
-      after
-        Application.put_env(:workshop, :truths, true)
-      end
-    end
-
     test "each agent keeps its own cursor, so one never makes another skip a line", c do
       owner = account("owner")
       member = account("member")
@@ -1292,7 +1082,7 @@ defmodule Workshop.BinWorkshopTest do
     refute out =~ "404"
     assert File.read!(Path.join(config, "workshop.cursor")) == "5\n"
 
-    # Before truths: brief says so, 4; every truth command is a 404, 4.
+    # A server before docs: every docs command is its 404, 4.
     env =
       clean_env([
         {"WORKSHOP_URL", "http://127.0.0.1:#{port}"},
@@ -1300,9 +1090,7 @@ defmodule Workshop.BinWorkshopTest do
         {"WORKSHOP_CONFIG_DIR", config}
       ])
 
-    {out, 4} = System.cmd(@workshop, ["brief"], env: env, stderr_to_stdout: true)
-    assert out =~ "This server has no facts yet (library before 0.4.0)."
-    {_, 4} = System.cmd(@workshop, ["truth", "get", "1"], env: env, stderr_to_stdout: true)
-    {_, 4} = System.cmd(@workshop, ["truths"], env: env, stderr_to_stdout: true)
+    {_, 4} = System.cmd(@workshop, ["orientation"], env: env, stderr_to_stdout: true)
+    {_, 4} = System.cmd(@workshop, ["doc", "get", "x"], env: env, stderr_to_stdout: true)
   end
 end

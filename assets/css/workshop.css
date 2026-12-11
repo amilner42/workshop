@@ -74,7 +74,7 @@
    at a time (the item replaces the list, a back arrow returns). "My
    agent" has no list: it takes the whole width. Inside the item's side the
    head lines up with the reading measure. */
-.ws.is-agent .ws-pane { grid-column: 1 / -1; }
+.ws.is-agent .ws-pane, .ws.is-wide .ws-pane { grid-column: 1 / -1; }
 @media (min-width: 1024px) {
   .ws { grid-template-columns: 340px minmax(0, 1fr); width: 100%; }
   .ws .ws-list, .ws.is-open .ws-list { display: flex; border-right: 1px solid var(--ws-line); }
@@ -1088,155 +1088,10 @@ html.ws-viewer-open, html.ws-viewer-open body { overflow: hidden; }
   .ws-tg-track, .ws-tg-knob { transition: none; }
 }
 
-/* ---- The knowledge base (Workshop.Truth, Workshop.Knowledge;
-   docs/client.md, "Knowledge") ----
-   A truth born in a thread is a line with a small mark, one muted line
-   under it and "Wrong?" at its end (its room kept whether it is offered or
-   not); several in a row stack tightly. A struck line is a truth no longer
-   read (disputed, replaced, retired). "Unconfirmed", "unreviewed" and
-   "being corrected" wear the warning's text tone (`--warning-fg`; without
-   it the secondary ink). The cited row and the strip are disclosures: the
-   control keeps its height, the list opens under it. */
-:root { --ws-warn-fg: var(--warning-fg, var(--fg-secondary)); }
-.ws-truth { margin: 10px 0 0 31px; max-width: min(100% - 31px, 600px); min-width: 0; }
-.ws-truth + .ws-truth { margin-top: 4px; }
-.ws-truth-row { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
-.ws-truth-mark { flex: none; display: grid; place-items: center; width: 16px; height: 22px; color: var(--ws-warn-fg); }
-.ws-truth-main { flex: 1 1 auto; min-width: 0; }
-.ws-truth-line {
-  display: block; font-size: var(--fs-md); font-weight: 700; line-height: 22px; color: var(--fg); text-decoration: none;
-  overflow-wrap: anywhere;
-}
-.ws-truth-line:hover { text-decoration: underline; text-underline-offset: 2px; }
-.ws-truth-line:focus-visible, .ws-kn-line:focus-visible, .ws-strip-line:focus-visible, .ws-correction-line a:focus-visible {
-  outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--round-sm);
-}
-.ws-truth-meta { margin: 1px 0 0; font-size: var(--fs-xs); line-height: 16px; color: var(--ws-muted); overflow-wrap: anywhere; }
-.ws-truth-verb { font-weight: 700; color: var(--fg-secondary); }
-.ws-truth-state { font-weight: 600; }
-.ws-truth-state.is-unconfirmed, .ws-truth-state.is-unreviewed, .ws-truth-state.is-disputed { color: var(--ws-warn-fg); }
-a.ws-truth-state { text-decoration: underline; text-underline-offset: 2px; }
-a.ws-truth-state:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.ws-truth-state.is-ended { color: var(--ws-muted); }
-.is-struck > .ws-truth-row .ws-truth-line, .is-struck .ws-strip-line, .ws-kn-row.is-struck .ws-kn-line-words,
-.ws-kn-card.is-struck .ws-kn-title, .ws-correction.is-struck .ws-correction-line a, .ws-link.is-struck, .ws-kn-step-line.is-struck {
-  text-decoration: line-through; color: var(--ws-muted);
-}
-.is-struck > .ws-truth-row .ws-truth-line { font-weight: 600; }
-/* "Wrong?": a quiet underlined word, a 28px target (36px on a touch
-   screen); its room is kept when it is not offered. */
-.ws-wrong {
-  flex: none; min-width: 56px; min-height: 28px; padding: 0 4px; box-sizing: border-box; border: 0; border-radius: var(--round-sm);
-  background: none; font: inherit; font-size: var(--fs-sm); font-weight: 700; line-height: 28px; color: var(--fg-secondary);
-  text-decoration: underline; text-underline-offset: 3px; cursor: pointer; white-space: nowrap;
-}
-.ws-wrong:hover { color: var(--fg); background: var(--ws-active); }
-.ws-wrong:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.ws-wrong.is-room { visibility: hidden; }
-@media (pointer: coarse) { .ws-wrong { min-height: 36px; line-height: 36px; } .ws-truth-mark { height: 22px; } }
-/* "Wrong?" asked: the reason's box under the truth, its error line always
-   there. */
-.ws-ask {
-  margin: 6px 0 4px 24px; padding: 10px 12px; border: 1px solid var(--ws-line); border-radius: var(--round-lg);
-  background: var(--ws-panel); display: flex; flex-direction: column; gap: 6px;
-}
-.ws-ask-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.ws-ask-label { font-size: var(--fs-sm); font-weight: 700; color: var(--fg); }
-/* Characters left, near the limit: its room kept (no shift as it shows). */
-.ws-ask-left { flex: none; min-width: 7ch; text-align: right; font-size: var(--fs-xs); color: var(--ws-muted); font-variant-numeric: tabular-nums; }
-.ws-ask-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.ws-ask-input {
-  width: 100%; min-width: 0; height: 36px; box-sizing: border-box; padding: 0 10px; font: inherit; font-size: 16px;
-  color: var(--fg); background: var(--ws-field); border: 1px solid var(--ws-line); border-radius: var(--round-md);
-}
-.ws-ask-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; border-color: var(--border-strong); }
-/* The refusal's room: two lines (the server's longest sentence at 320px),
-   so it appears without moving what follows. */
-.ws-ask-error { margin: 0; min-height: 2.8em; font-size: var(--fs-sm); line-height: 1.4; color: var(--fg-error); }
-/* At a phone's width the longest refusal takes three lines: their room. */
-@media (max-width: 400px) { .ws-ask-error { min-height: 4.2em; } }
-.ws-ask-note { margin: 0; font-size: var(--fs-xs); color: var(--ws-muted); }
+/* ---- Lists in a column (Workshop.DocsPane, Workshop.SkillsPane): a
+   search, a quiet note, rows, a refusal in its own words. ---- */
 .ws-agent-btn.is-busy, .ws-agent-btn[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
-.ws-kn .ws-ask { margin-left: 0; }
-
-/* The truths an agent message used. */
-.ws-cited { margin: 2px 0 2px; min-width: 0; max-width: 100%; }
-.ws-cited-toggle {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; border: 0; border-radius: var(--round-md);
-  background: none; font: inherit; font-size: var(--fs-sm); font-weight: 700; color: var(--ws-muted); cursor: pointer;
-}
-.ws-cited-toggle:hover { background: var(--ws-active); color: var(--fg); }
-.ws-cited-toggle:focus-visible, .ws-strip-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.ws-cited-toggle .ws-ico, .ws-strip-toggle .ws-ico-chevron-down { transition: transform var(--motion-fast) var(--motion-ease); }
-.ws-cited.is-open .ws-cited-toggle .ws-ico { transform: rotate(90deg); }
-.ws-cited-warn { color: var(--ws-warn-fg); }
-@media (pointer: coarse) { .ws-cited-toggle { min-height: 36px; } }
-.ws-cited-list {
-  list-style: none; margin: 2px 0 4px 14px; padding: 0 0 0 12px; border-left: 2px solid var(--ws-line);
-  display: flex; flex-direction: column; gap: 8px; max-width: 560px;
-}
-.ws-cited-item .ws-truth-line { font-weight: 500; font-size: var(--fs-md); }
-.ws-cited-item.is-struck .ws-truth-line { text-decoration: line-through; color: var(--ws-muted); }
-.ws-cited-item .ws-ask { margin-left: 0; }
-
-/* The "always read" strip over a new thread. */
-.ws-strip { margin: 8px 0 4px; border: 1px solid var(--ws-line); border-radius: var(--round-lg); background: var(--ws-panel); overflow: hidden; }
-.ws-strip-toggle {
-  width: 100%; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; box-sizing: border-box;
-  border: 0; background: none; font: inherit; font-size: var(--fs-sm); font-weight: 700; color: var(--fg-secondary); cursor: pointer; text-align: left;
-}
-.ws-strip-toggle:hover { background: var(--ws-active); }
-.ws-strip-words { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws-strip.is-open .ws-ico-chevron-down { transform: rotate(180deg); }
-.ws-strip-list { list-style: none; margin: 0; padding: 0; }
-.ws-strip-item { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 6px 0 14px; border-top: 1px solid var(--ws-line); }
-.ws-strip-line { flex: 1 1 auto; min-width: 0; padding: 8px 0; display: flex; flex-direction: column; gap: 1px; font-size: var(--fs-sm); color: var(--fg); text-decoration: none; overflow-wrap: anywhere; }
-.ws-strip-by { font-size: var(--fs-xs); color: var(--ws-muted); }
-.ws-strip-error { margin: 0; padding: 10px 14px; font-size: var(--fs-sm); color: var(--fg-error); }
-.ws-strip-line:hover { text-decoration: underline; }
-.ws-strip-unpin {
-  flex: none; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--round-md);
-  background: transparent; color: var(--ws-muted); cursor: pointer;
-}
-.ws-strip-unpin:hover { background: var(--ws-active); color: var(--fg); }
-.ws-strip-unpin:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 0; }
-.ws-strip-unpin:disabled { opacity: 0.5; cursor: default; }
-
-/* A correction thread's header: the release card's frame and foot. */
-.ws-correction-line { margin: 2px 0 8px; font-size: var(--fs-xl); font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
-.ws-correction-line a { color: inherit; text-decoration: none; }
-.ws-correction-line a:hover { text-decoration: underline; }
-.ws-withheld {
-  display: inline-flex; align-items: center; gap: 5px; margin: 0 0 8px; padding: 2px 8px; border-radius: var(--round-pill);
-  font-size: var(--fs-xs); font-weight: 700; line-height: 18px; background: var(--surface-sunken); color: var(--ws-warn-fg);
-}
-.ws-correction-meta { margin: 0 0 4px; font-size: var(--fs-sm); color: var(--fg-secondary); overflow-wrap: anywhere; }
-.ws-correction-meta strong { color: var(--fg); }
-.ws-correction-links {
-  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 10px 0 0; padding-top: 10px;
-  border-top: 1px solid var(--ws-line); font-size: var(--fs-sm);
-}
-.ws-correction-links dt { color: var(--ws-muted); }
-.ws-correction-links dd { margin: 0; overflow-wrap: anywhere; }
-.ws-correction-links a, .ws-kn-pointer a { color: var(--link); }
-/* The foot keeps the card's 48px: a refusal stands beside the button, in
-   the same height (two lines at most at 320px), so nothing grows. */
-.ws-correction-foot { flex-wrap: nowrap; justify-content: flex-end; }
-.ws-correction-foot .ws-hold { flex: none; }
-.ws-correction-foot .ws-hold.is-busy { opacity: 0.6; cursor: progress; }
-.ws-correction-error {
-  flex: 1 1 auto; min-width: 0; margin: 0; font-size: var(--fs-xs); line-height: 16px; max-height: 32px; overflow: hidden;
-  color: var(--fg-error); text-align: right;
-}
-
-/* A correction thread's row in the list; a truth's bell entry. */
-.ws-archived-tag.is-correction { display: inline-flex; align-items: center; gap: 4px; color: var(--ws-warn-fg); }
-.ws-bell-item.is-truth .ws-bell-av { background: var(--surface-sunken); color: var(--fg-secondary); }
-.ws-head-title.is-fixed { cursor: default; }
 .ws-head-edit.is-blank { visibility: hidden; }
-
-/* The Knowledge pane: on the thread's reading measure, like the
-   releases. */
 .ws-kn-log { padding-top: 12px; scrollbar-gutter: stable; }
 .ws-kn { max-width: var(--ws-measure); margin: 0 auto; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .ws-kn-search {
@@ -1246,123 +1101,11 @@ a.ws-truth-state:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .ws-kn-search:focus-within { border-color: var(--border-strong); outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .ws-kn-input { flex: 1; min-width: 0; height: 100%; border: 0; padding: 0; background: transparent; font: inherit; font-size: 16px; color: var(--fg); outline: none; }
 .ws-kn-input::placeholder { color: var(--ws-hint); }
-.ws-kn-tags { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; min-height: 34px; align-items: center; }
-/* A row that scrolls sideways (the tags, the five lists): its last 24px
-   fade, so a cut item says more are there; its end scrolls clear. */
-.ws-scroll-row {
-  -webkit-mask-image: linear-gradient(to right, var(--fg) calc(100% - 24px), transparent);
-  mask-image: linear-gradient(to right, var(--fg) calc(100% - 24px), transparent);
-  padding-right: 24px; box-sizing: border-box; scroll-padding-inline: 24px;
-}
-.ws-kn-tags::-webkit-scrollbar { display: none; }
-/* A short landscape screen (a phone on its side): the search and the tags
-   share a line and the gaps close up, so the first truth is in view
-   without a scroll. */
-@media (min-width: 600px) and (max-height: 500px) {
-  .ws-kn-log { padding-top: 6px; }
-  .ws-kn { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 12px; }
-  .ws-kn > :not(.ws-kn-search):not(.ws-kn-tags) { grid-column: 1 / -1; }
-}
-
-.ws-kn-tag { flex: none; }
-.ws-tabs.is-sub {
-  align-self: auto; flex: none; height: 40px; border-bottom: 1px solid var(--ws-line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
-}
-.ws-tabs.is-sub::-webkit-scrollbar { display: none; }
-.ws-tabs.is-sub .ws-tab { flex: none; height: 40px; padding: 0 8px; font: inherit; font-size: var(--fs-sm); font-weight: 700; background: none; border: 0; cursor: pointer; color: var(--fg-muted); }
-.ws-tabs.is-sub .ws-tab.is-on { color: var(--fg-strong); }
-.ws-kn-panel { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-/* The tab's note, and on the same line (its room kept) "N new or changed"
-   when the lobby told of changes the list has no row for. */
-.ws-kn-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin: 0; font-size: var(--fs-xs); color: var(--ws-muted); }
-.ws-kn-note-words { min-width: 0; }
-/* Its room is the same whether it shows or not, so it appearing moves
-   nothing: a fixed width on the note's line, or, under 600px, a line of
-   its own under the note. */
-.ws-kn-fresh {
-  flex: none; width: 13em; min-height: 28px; font-size: var(--fs-xs); text-align: right;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.ws-kn-fresh:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; border-radius: var(--round-sm); }
-@media (max-width: 599.98px) {
-  .ws-kn-note { flex-direction: column; align-items: stretch; gap: 0; }
-  .ws-kn-note-words { display: flex; align-items: center; min-height: 28px; }
-  .ws-kn-fresh { width: auto; align-self: flex-end; max-width: 100%; }
-}
+.ws-kn-note { display: flex; align-items: center; gap: 8px; min-height: 28px; margin: 0; font-size: var(--fs-xs); color: var(--ws-muted); }
 .ws-kn-refused { margin: 6px 0 0; font-size: var(--fs-xs); color: var(--fg-error); }
-.ws-kn-card .ws-kn-refused { min-height: 1.4em; }
-.ws-kn-more { display: flex; flex-direction: column; align-items: center; }
-.ws-kn-more-error { margin: 0; min-height: 1.4em; font-size: var(--fs-xs); color: var(--fg-error); }
 .ws-kn-skel { height: 58px; margin: 6px 0; }
-.ws-kn-card-skel { height: 220px; margin: 0; }
-.ws-kn-empty { margin-top: 12vh; }
-.ws-kn-rows { list-style: none; margin: 0; padding: 0; }
-.ws-kn-row { padding: 12px 0; border-bottom: 1px solid var(--ws-line); min-width: 0; }
-.ws-kn-row-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.ws-kn-main { flex: 1 1 auto; min-width: 0; }
-.ws-kn-line { display: flex; gap: 6px; align-items: baseline; font-size: var(--fs-md); font-weight: 700; color: var(--fg); text-decoration: none; overflow-wrap: anywhere; }
-.ws-kn-line:hover .ws-kn-line-words { text-decoration: underline; text-underline-offset: 2px; }
-.ws-kn-line-words { min-width: 0; }
-.ws-kn-pinned { flex: none; color: var(--ws-muted); }
-.ws-kn-facts { margin: 6px 0 0; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: var(--fs-xs); color: var(--ws-muted); }
-.ws-tag-chip {
-  display: inline-block; padding: 0 6px; line-height: 18px; border-radius: var(--round-sm); font-size: var(--fs-xs); font-weight: 600;
-  color: var(--fg-secondary); background: var(--surface-sunken); border: 1px solid var(--ws-line);
-}
-.ws-kn-acts { flex: none; display: flex; align-items: center; gap: 4px; }
-.ws-confirm, .ws-kn-actions .ws-agent-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
-.ws-confirm.is-room { visibility: hidden; }
-.ws-kn .ws-older { margin-top: 12px; }
-/* One truth's page. */
 .ws-kn-back { text-decoration: none; }
 .ws-kn-back:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.ws-kn-card { max-width: none; margin: 0; }
-.ws-kn-card-state { display: inline-flex; align-items: center; gap: 8px; }
-.ws-kn-chip {
-  flex: none; font-family: var(--family-pixel); font-size: var(--fs-xs); letter-spacing: 0.08em; padding: 4px 6px 3px; border-radius: var(--round-sm);
-  background: var(--surface-sunken); color: var(--ws-muted);
-}
-.ws-kn-chip.is-live { background: var(--success-soft); color: var(--success-fg); }
-.ws-kn-chip.is-disputed, .ws-kn-chip.is-unreviewed { color: var(--ws-warn-fg); }
-.ws-kn-pinned-word { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); font-weight: 600; color: var(--ws-muted); }
-.ws-kn-use { margin: 0 0 8px; font-size: var(--fs-sm); color: var(--fg-secondary); overflow-wrap: anywhere; }
-.ws-kn-use strong { color: var(--fg); }
-.ws-kn-body { margin: 0 0 10px; }
-.ws-kn-actions { margin-top: 12px; }
-.ws-kn-provenance {
-  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 12px 0 0; padding-top: 12px;
-  border-top: 1px solid var(--ws-line); font-size: var(--fs-sm);
-}
-.ws-kn-provenance dt { color: var(--ws-muted); }
-.ws-kn-provenance dd { margin: 0; color: var(--fg); overflow-wrap: anywhere; }
-/* A phone: each label over its value, so the values keep the width. */
-@media (max-width: 400px) {
-  .ws-kn-provenance { grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .ws-kn-provenance dt { margin-top: 8px; font-size: var(--fs-xs); }
-  .ws-kn-provenance dt:first-child { margin-top: 0; }
-}
-.ws-kn-section { padding: 12px 14px; border: 1px solid var(--ws-line); border-radius: var(--round-xl); background: var(--ws-panel); min-width: 0; }
-.ws-kn-eyebrow { margin: 0 0 8px; font-family: var(--family-pixel); font-size: var(--fs-xs); font-weight: 400; letter-spacing: 0.08em; color: var(--ws-muted); }
-.ws-kn-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-sm); }
-.ws-kn-section .ws-agent-actions { margin-top: 10px; }
-.ws-kn-flag-who { font-weight: 700; color: var(--fg); }
-.ws-kn-flag-when { color: var(--ws-muted); }
-.ws-kn-flag-reason { margin: 2px 0 0; color: var(--fg-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ws-kn-pointer { overflow-wrap: anywhere; }
-.ws-kn-pointer-label { color: var(--ws-muted); margin-right: 4px; }
-.ws-kn-pointer-note { color: var(--ws-muted); }
-.ws-kn-history { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--ws-line); display: flex; flex-direction: column; gap: 10px; }
-.ws-kn-step { display: flex; flex-direction: column; gap: 1px; font-size: var(--fs-sm); min-width: 0; }
-.ws-kn-step-line { color: var(--fg); overflow-wrap: anywhere; }
-a.ws-kn-step-line { text-decoration: line-through; }
-.ws-kn-step.is-now .ws-kn-step-line { font-weight: 700; }
-.ws-kn-step-meta { font-size: var(--fs-xs); color: var(--ws-muted); overflow-wrap: anywhere; }
-@media (prefers-reduced-motion: reduce) {
-  .ws-cited-toggle .ws-ico, .ws-strip-toggle .ws-ico-chevron-down { transition: none; }
-}
-/* Three tabs (the version then rides on the Releases pane only), the gear
-   and the plus on one line at 320px, inside the 340px column from 1024px,
-   the Inbox keeping its left padding. */
 /* Four sections, the version and the gear on one line on a phone: the
    pills tighten; under 360px with all four the version leaves the bar
    (the Releases column's head says what is live). Never a second row,
@@ -1377,7 +1120,187 @@ a.ws-kn-step-line { text-decoration: line-through; }
   .ws-sections .ws-ver { max-width: 52px; }
   .ws-sections.has-four .ws-ver { display: none; }
 }
-.ws-kn-standing .ws-truth-state { white-space: nowrap; }
+
+/* ---- Docs (Workshop.DocsPane; docs/client.md, "Docs") ----
+   The column's head: Docs | Tags, a segmented switch, and the one New
+   button. A row is one title (two lines at most) over one line of tags,
+   who and when. A doc reads like a README: the title, its tags, the
+   version line, then the why in the secondary ink. The editor fills the
+   pane: the title and the tags, then the text beside its preview from
+   1024px (Write | Preview tabs under it), the why and Save at its foot,
+   their heights fixed so nothing moves as words come and go. A tag's
+   colour is a dot. */
+:root {
+  --ws-tag-grey: var(--fg-muted);
+  --ws-tag-blue: var(--link);
+  --ws-tag-green: var(--success-fg);
+  --ws-tag-amber: var(--warning, var(--fg-muted));
+  --ws-tag-red: var(--danger);
+  --ws-tag-pink: var(--person-0, var(--danger));
+  --ws-tag-violet: var(--person-2, var(--link));
+  --ws-tag-ink: var(--fg-strong);
+}
+.ws-docs-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ws-seg {
+  display: inline-flex; align-items: center; gap: 2px; height: 36px; padding: 3px; box-sizing: border-box;
+  border-radius: var(--round-pill); background: var(--ws-field); flex: none;
+}
+.ws-seg-btn {
+  display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border: 0; border-radius: var(--round-pill);
+  background: none; font: inherit; font-size: var(--fs-sm); font-weight: 700; color: var(--fg-muted); text-decoration: none; cursor: pointer;
+}
+.ws-seg-btn.is-on { background: var(--ws-panel); color: var(--fg-strong); box-shadow: var(--elev-raised); }
+.ws-seg-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+/* The tags as filters: one row that scrolls sideways, so the list stays
+   in view; its last 24px fade, so a cut chip says more are there. */
+.ws-docs-filters {
+  display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; min-height: 28px; align-items: center;
+  -webkit-mask-image: linear-gradient(to right, var(--fg) calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to right, var(--fg) calc(100% - 24px), transparent);
+  padding-right: 24px; box-sizing: border-box;
+}
+.ws-docs-filters::-webkit-scrollbar { display: none; }
+.ws-docs-filters .ws-doc-filter { flex: none; }
+.ws-doc-filter {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; box-sizing: border-box;
+  border: 1px solid var(--ws-line); border-radius: var(--round-pill); background: none; cursor: pointer;
+  font: inherit; font-size: var(--fs-xs); font-weight: 600; color: var(--fg-secondary);
+}
+.ws-doc-filter.is-on { border-color: var(--border-strong); background: var(--ws-active); color: var(--fg-strong); }
+.ws-doc-filter:focus-visible, .ws-doc-row:focus-visible, .ws-tag-color:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.ws-doc-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ws-tag-grey); }
+.ws-doc-dot.is-blue { background: var(--ws-tag-blue); }
+.ws-doc-dot.is-green { background: var(--ws-tag-green); }
+.ws-doc-dot.is-amber { background: var(--ws-tag-amber); }
+.ws-doc-dot.is-red { background: var(--ws-tag-red); }
+.ws-doc-dot.is-pink { background: var(--ws-tag-pink); }
+.ws-doc-dot.is-violet { background: var(--ws-tag-violet); }
+.ws-doc-dot.is-ink { background: var(--ws-tag-ink); }
+.ws-doc-row {
+  display: flex; flex-direction: column; gap: 4px; width: 100%; box-sizing: border-box; padding: 12px 0; min-width: 0;
+  border: 0; border-bottom: 1px solid var(--ws-line); background: none; text-align: left; font: inherit; color: inherit; text-decoration: none; cursor: pointer;
+}
+.ws-doc-row.is-selected { background: var(--ws-active); margin: 0 -16px; padding-left: 16px; padding-right: 16px; width: calc(100% + 32px); }
+.ws-doc-row-title {
+  font-size: var(--fs-md); font-weight: 700; line-height: 1.35; color: var(--fg-strong); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+.ws-doc-row:hover .ws-doc-row-title { text-decoration: underline; text-underline-offset: 2px; }
+.ws-doc-row-meta { display: flex; align-items: center; gap: 4px 10px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: var(--fs-xs); color: var(--ws-muted); }
+.ws-doc-tag { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: var(--fs-xs); font-weight: 600; color: var(--fg-secondary); }
+.ws-doc-tag.is-gone { color: var(--ws-muted); font-weight: 400; text-decoration: line-through; }
+.ws-doc-row-by { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ws-doc-first { flex: none; font-size: var(--fs-xs); font-weight: 700; color: var(--fg-strong); }
+.ws-docs-more { align-self: center; }
+.ws-tags-group { margin: 14px 0 0; font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-muted); }
+.ws-tag-name { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); }
+.ws-tag-desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* The detail: its head holds the one action at its end. */
+.ws-docs-detail-head { gap: 8px; }
+.ws-docs-head-action { flex: none; margin-left: auto; display: flex; align-items: center; }
+.ws-doc-close { border: 0; background: none; cursor: pointer; }
+/* The editor has no list beside it: its close shows at every width. */
+.ws-head .ws-back.ws-doc-close { display: inline-flex; }
+.ws-doc-card .ws-doc-title { border-bottom: 0; padding-bottom: 0; }
+.ws-doc-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 10px; }
+.ws-doc-version { color: var(--fg-muted); }
+.ws-doc-version strong { color: var(--fg-strong); }
+.ws-doc-history-link { color: var(--link); font-weight: 700; text-decoration: none; }
+.ws-doc-history-link:hover { text-decoration: underline; }
+.ws-doc-why { margin: 4px 0 0; font-size: var(--fs-sm); line-height: 1.45; color: var(--fg-secondary); overflow-wrap: anywhere; }
+.ws-doc-old, .ws-doc-newer {
+  margin: 0 0 20px; padding: 12px 14px; border-left: 3px solid var(--warning, var(--border-strong));
+  border-radius: var(--round-md); background: var(--ws-field); font-size: var(--fs-sm); line-height: 1.45; color: var(--fg);
+}
+.ws-doc-old-line { margin: 0 0 6px; overflow-wrap: anywhere; }
+.ws-doc-old-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 8px; }
+.ws-doc-foot { margin-top: 40px; padding-top: 12px; border-top: 1px solid var(--ws-line); }
+.ws-doc-delete, .ws-danger-link { color: var(--fg-error); }
+.ws-doc-delete-ask { display: flex; flex-direction: column; gap: 6px; }
+.ws-doc-delete-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ws-doc-label { display: block; margin: 16px 0 6px; font-size: var(--fs-sm); font-weight: 700; color: var(--fg-strong); }
+.ws-doc-hint { margin: 6px 0 0; }
+.ws-doc-field {
+  width: 100%; height: 40px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--ws-line); border-radius: var(--round-md);
+  background: var(--ws-field); font: inherit; font-size: 16px; color: var(--fg);
+}
+.ws-doc-delete-row .ws-doc-field { flex: 1 1 220px; width: auto; }
+.ws-doc-field:focus-visible, .ws-doc-title-input:focus-visible, .ws-doc-why-input:focus-visible, .ws-doc-text:focus-visible {
+  outline: 2px solid var(--focus-ring); outline-offset: 1px; border-color: var(--border-strong);
+}
+/* An error line always has its room, so it appears without a move. */
+.ws-doc-error-line { margin: 4px 0 0; min-height: 1.4em; font-size: var(--fs-xs); line-height: 1.4; color: var(--fg-error); }
+.ws-doc-history { list-style: none; margin: 0 auto; }
+.ws-doc-ver { display: flex; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--ws-line); min-width: 0; }
+.ws-doc-ver-n {
+  flex: none; width: 44px; display: flex; flex-direction: column; gap: 2px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-sm); font-weight: 700; color: var(--fg-strong);
+}
+.ws-doc-ver-now { font-family: inherit; font-size: var(--fs-xs); font-weight: 700; color: var(--success-fg); }
+.ws-doc-ver-main { flex: 1; min-width: 0; }
+.ws-doc-ver-why { margin: 0 0 4px; font-size: var(--fs-md); line-height: 1.45; color: var(--fg); overflow-wrap: anywhere; }
+.ws-doc-ver-open { color: var(--link); font-weight: 700; text-decoration: none; }
+.ws-doc-ver-open:hover { text-decoration: underline; }
+
+/* The editor: the pane's height, the text and its preview filling it. */
+.ws-doc-editor { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ws-doc-edit-top { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 14px 20px 12px; border-bottom: 1px solid var(--ws-line); }
+.ws-doc-edit-top .ws-doc-newer { margin: 0; }
+.ws-doc-title-input {
+  width: 100%; height: 44px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--ws-line); border-radius: var(--round-md);
+  background: var(--ws-field); font: inherit; font-size: 20px; font-weight: 700; color: var(--fg-strong);
+}
+.ws-doc-pick-tags { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; min-height: 28px; align-items: center; }
+.ws-doc-pick-tags::-webkit-scrollbar { display: none; }
+.ws-doc-pick-tags .ws-doc-filter { flex: none; }
+.ws-doc-tabs { display: none; align-self: flex-start; }
+.ws-doc-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.ws-doc-text {
+  min-height: 0; height: 100%; width: 100%; box-sizing: border-box; resize: none; margin: 0; padding: 16px 20px; border: 0;
+  border-right: 1px solid var(--ws-line); border-radius: 0; background: var(--ws-bg); color: var(--fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; line-height: 1.6;
+}
+.ws-doc-editor .ws-doc-preview { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 20px 40px; max-width: none; margin: 0; }
+.ws-doc-save { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 20px 0; border-top: 1px solid var(--ws-line); }
+.ws-doc-why-input {
+  flex: 1; min-width: 0; height: 40px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--ws-line); border-radius: var(--round-md);
+  background: var(--ws-field); font: inherit; font-size: 16px; color: var(--fg);
+}
+.ws-doc-editor > .ws-doc-error-line { flex: none; margin: 4px 20px 8px; }
+@media (max-width: 1023.98px) {
+  .ws-doc-tabs { display: inline-flex; }
+  .ws-doc-split { grid-template-columns: minmax(0, 1fr); }
+  .ws-doc-text { border-right: 0; }
+  .ws-doc-editor:not(.is-preview) .ws-doc-preview { display: none; }
+  .ws-doc-editor.is-preview .ws-doc-text { display: none; }
+}
+/* A short screen (a phone on its side): the editor scrolls as one, the
+   text keeps a usable height, and Save stays in view at its foot. */
+@media (max-height: 500px) {
+  .ws-doc-editor { overflow-y: auto; overscroll-behavior: contain; }
+  .ws-doc-split { flex: none; height: 240px; }
+  .ws-doc-save { position: sticky; bottom: 0; z-index: 1; background: var(--ws-bg); padding-bottom: 8px; }
+  .ws-doc-edit-top { gap: 6px; padding-top: 8px; padding-bottom: 8px; }
+}
+@media (max-width: 599.98px) {
+  .ws-doc-edit-top, .ws-doc-save { padding-left: 16px; padding-right: 16px; }
+  .ws-doc-text, .ws-doc-editor .ws-doc-preview { padding-left: 16px; padding-right: 16px; }
+  .ws-doc-title-input { font-size: 18px; }
+}
+.ws-tag-colors { display: flex; flex-wrap: wrap; gap: 10px; }
+.ws-tag-color {
+  width: 30px; height: 30px; border-radius: 50%; border: 2px solid transparent; background: var(--ws-tag-grey); cursor: pointer; padding: 0;
+}
+.ws-tag-color.is-on { border-color: var(--fg-strong); box-shadow: inset 0 0 0 3px var(--surface-page); }
+.ws-tag-color.is-blue { background: var(--ws-tag-blue); }
+.ws-tag-color.is-green { background: var(--ws-tag-green); }
+.ws-tag-color.is-amber { background: var(--ws-tag-amber); }
+.ws-tag-color.is-red { background: var(--ws-tag-red); }
+.ws-tag-color.is-pink { background: var(--ws-tag-pink); }
+.ws-tag-color.is-violet { background: var(--ws-tag-violet); }
+.ws-tag-color.is-ink { background: var(--ws-tag-ink); }
+.ws-tag-delete { margin-top: 24px; }
 
 /* ---- Skills (Workshop.SkillsPane): the library's skills, read only.
    The Truths | Skills switch over the Knowledge tab's pane keeps one
@@ -1447,8 +1370,8 @@ ol.ws-md-list { list-style: decimal outside; }
 .ws-empty-words .ws-empty-title { font-size: var(--fs-xl); font-weight: 700; color: var(--fg); }
 
 /* A selected row in any list: the one tint that says "this is open". */
-.ws-kn-row.is-selected, .ws-sk-row.is-selected, .ws-rel-entry.is-selected .ws-rel-row { background: var(--ws-active); }
-.ws-kn-row.is-selected, .ws-sk-row.is-selected { margin: 0 -16px; padding-left: 16px; padding-right: 16px; }
+.ws-sk-row.is-selected, .ws-rel-entry.is-selected .ws-rel-row { background: var(--ws-active); }
+.ws-sk-row.is-selected { margin: 0 -16px; padding-left: 16px; padding-right: 16px; }
 
 /* Releases: rows on the left (no cards), the release in full on the right. */
 .ws-list .ws-rel-entries { gap: 0; padding: 0; margin: 0 -16px; }
@@ -1514,38 +1437,19 @@ ol.ws-md-list { list-style: decimal outside; }
   .ws-detail { padding: 16px 16px 40px; }
 }
 
-/* Lists in the column are always narrow: the Knowledge note's fresh
-   control keeps its own line there. */
-.ws-list .ws-kn-note { flex-direction: column; align-items: stretch; gap: 0; }
-.ws-list .ws-kn-note-words { display: flex; align-items: center; min-height: 28px; }
-.ws-list .ws-kn-fresh { width: auto; align-self: flex-end; max-width: 100%; }
 .ws-list .ws-kn { gap: 10px; }
 
 /* The item side lines up with its head; no card around an item. */
 @media (min-width: 1024px) {
   .ws-detail { padding-left: 0; padding-right: 0; }
   .ws-doc { max-width: var(--ws-measure); padding-left: 0; padding-right: 0; }
-  .ws-pane #ws-truth-page .ws-kn { padding-left: 0; padding-right: 0; }
 }
 .ws-rel-detail .ws-rel-top { gap: 10px; }
 .ws-rel-detail .ws-rel-version { font-size: var(--fs-xl); font-weight: 800; background: none; padding: 0; color: var(--fg-strong); }
 .ws-rel-detail .ws-rel-thread { background: none; border: 0; padding: 4px 0; margin-right: 14px; }
 .ws-rel-detail .ws-rel-threads { align-items: center; }
-.ws-pane .ws-kn-card { border: 0; background: none; box-shadow: none; border-radius: 0; padding: 8px 0 0; }
-.ws-pane #ws-truth-page .ws-kn { padding: 16px 16px 40px; box-sizing: border-box; }
-/* The Knowledge note in the column: one line, the fresh control's room
-   always kept beside it. */
-.ws-list .ws-kn-note { flex-direction: row; align-items: center; gap: 8px; height: 34px; line-height: 1.45; }
-.ws-list .ws-kn-note-words {
-  flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; min-height: 0;
-}
-/* One line, room kept: wide enough for "99+ new or changed · Show". */
-.ws-list .ws-kn-fresh, .ws-list .ws-kn-fresh.is-room { flex: none; width: 12.8em; align-self: auto; white-space: nowrap; overflow: hidden; text-align: right; min-height: 0; }
-.ws-tabs.is-sub .ws-tab.is-on, .ws-tabs.is-sub .ws-tab:hover { background: none; box-shadow: none; }
-/* In a list a repeated action is quiet (a text button), so no row shouts;
-   the truth's own page keeps Confirm as its one filled button. */
-.ws-list .ws-kn-row .ws-confirm { background: none; border-color: transparent; box-shadow: none; color: var(--link); padding: 0 8px; }
-.ws-list .ws-kn-row .ws-confirm:hover { background: var(--ws-active); }
+/* The note in the column: one line. */
+.ws-list .ws-kn-note { height: 34px; line-height: 1.45; }
 /* The live version beside Releases is quiet text, not a box. */
 .ws-sections .ws-ver { background: none; border: 0; padding: 0; color: var(--ws-muted); font-weight: 600; }
 .ws-sections .ws-tab.is-on .ws-ver { color: var(--fg-muted); }
@@ -1557,5 +1461,4 @@ ol.ws-md-list { list-style: decimal outside; }
 /* A detail head and its body share one left edge from 1024px: the head's
    title and the body's text both start at the reading measure's edge. */
 .ws-doc-lead { font-size: var(--fs-md); line-height: 1.5; color: var(--fg-muted); }
-@media (min-width: 1024px) { .ws-pane #ws-truth-page .ws-kn { padding-left: 0; padding-right: 0; } }
-.ws-pane #ws-truth-page { scrollbar-gutter: stable both-edges; }
+.ws-pane #ws-doc-page { scrollbar-gutter: stable both-edges; }

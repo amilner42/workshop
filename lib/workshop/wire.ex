@@ -87,9 +87,7 @@ defmodule Workshop.Wire do
   @doc """
   A thread. With `starter: true` (only for a reader who may move it: its
   starter or an owner) it also says its starter's active builder
-  (`starter_agent`); nobody else, and no agent, is told that. With
-  `truth_id:` (people's reads only) it says which truth it corrects: the
-  server's own column, null for any other thread.
+  (`starter_agent`); nobody else, and no agent, is told that.
   """
   def thread_json(thread, unread, now_ms, opts \\ []) do
     starter =
@@ -97,13 +95,7 @@ defmodule Workshop.Wire do
         do: [{"starter_agent", thread_agent_json(Map.get(thread, :starter_agent), now_ms)}],
         else: []
 
-    object(thread_fields(thread, unread, now_ms) ++ starter ++ truth_id_json(opts))
-  end
-
-  # A correction thread's truth, on people's wire only (an option the
-  # people's handlers pass; the agent's wire never has the key).
-  defp truth_id_json(opts) do
-    if Keyword.has_key?(opts, :truth_id), do: [{"truth_id", opts[:truth_id]}], else: []
+    object(thread_fields(thread, unread, now_ms) ++ starter)
   end
 
   @doc """
@@ -145,7 +137,7 @@ defmodule Workshop.Wire do
           {"needs_you", needs_you? and listed.pending},
           {"pending_card", facts? and listed.pending},
           {"preview", preview && preview_json(preview)}
-        ] ++ facts ++ pinned_json(Map.get(listed, :pinned)) ++ truth_id_json(opts)
+        ] ++ facts ++ pinned_json(Map.get(listed, :pinned))
     )
   end
 
@@ -274,9 +266,8 @@ defmodule Workshop.Wire do
   written}]`: whom, their name now, and the tag as written) and
   `reactions` are people's alone. `refs` (`[{id, title}]`) are the
   threads its words reference (`#12`) that exist, each titled as it is
-  now (docs/workshop.md, "Thread references"). `truth` and `cites` are
-  what it carries of truths (docs/workshop.md, "Truths"), as
-  `Workshop.Truths.Wire.decorate_people/1` put them on the message.
+  now (docs/workshop.md, "Thread references"). A `truth` or `dispute`
+  line written before 0.10.0 is a quiet line by its words.
   """
   def message_json(message, client_ref) do
     base = Workshop.Config.path() <> "/files/"
@@ -303,12 +294,7 @@ defmodule Workshop.Wire do
       {"reactions", reactions_json(Map.get(message, :reactions, []))},
       {"refs",
        Enum.map(Map.get(message, :refs, []), &object([{"id", &1.id}, {"title", &1.title}]))},
-      {"handover_ref", Map.get(message, :handover_ref)},
-      # v9: a `truth` or `dispute` line's truth, and the truths an agent
-      # cited on it (`Workshop.Truths.Wire.decorate_people/1`); else null
-      # and none.
-      {"truth", Map.get(message, :truth_json)},
-      {"cites", Map.get(message, :cites_json, [])}
+      {"handover_ref", Map.get(message, :handover_ref)}
     ])
   end
 
@@ -405,19 +391,16 @@ defmodule Workshop.Wire do
         {false, "approval", %{title: title}} ->
           title <> "\n\n" <> message.body
 
-        # A `truth` line: its words only when the decoration says the agent
-        # may read them (`withheld_text` there and nil); an undecorated
-        # line fails closed.
-        {_, "truth", _} ->
-          case Map.fetch(message, :withheld_text) do
-            {:ok, nil} -> message.body
-            {:ok, text} -> text
-            :error -> Workshop.Truths.withheld_line(nil)
-          end
-
         _ ->
           message.body
       end
+
+    # A line of the knowledge base before docs: never its stored words
+    # (some were withheld when disputed or retired), and nobody's.
+    {author_kind, author_id, name, role, text, legacy?} =
+      if message.kind in ["truth", "dispute"],
+        do: {"system", nil, "Workshop", nil, legacy_line(), true},
+        else: {author_kind, author_id, name, role, text, false}
 
     object([
       {"id", message.id},
@@ -430,20 +413,16 @@ defmodule Workshop.Wire do
       {"role", role},
       {"text", text},
       {"replies", message.replies},
-      {"file_ids", Enum.map(message.images, & &1.id)},
+      {"file_ids", if(legacy?, do: [], else: Enum.map(message.images, & &1.id))},
       {"approval", approval},
       {"at_ms", message.inserted_ms},
       {"ref", Map.get(message, :handover_ref)},
-      {"agent", writer_json(message)},
-      # v9 (`Workshop.Truths.Wire.decorate_agent/1`): a `truth` or
-      # `dispute` line's truth `{id, line, state}` (`line` null unless the
-      # agent may read it here), the ids it cites, and `{truth_id}` on a
-      # line in a correction thread.
-      {"truth", Map.get(message, :agent_truth)},
-      {"cites", Map.get(message, :agent_cites, [])},
-      {"correction", Map.get(message, :correction)}
+      {"agent", if(legacy?, do: nil, else: writer_json(message))}
     ])
   end
+
+  @doc "What an agent reads for a `truth` or `dispute` line: a fixed line, no words of it."
+  def legacy_line, do: "An old knowledge-base line, removed."
 
   defp writer_json(%{author: :agent} = message) do
     case Map.get(message, :agent) do

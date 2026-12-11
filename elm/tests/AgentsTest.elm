@@ -28,12 +28,12 @@ bo =
 
 thread : Maybe W.ThreadAgent -> W.Thread
 thread agent =
-    { id = 7, title = "Bigger levels", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = agent, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False, truthId = Nothing }
+    { id = 7, title = "Bigger levels", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = agent, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False }
 
 
 message : Int -> Author -> String -> Message
 message n author body =
-    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, truth = Nothing, cites = [] }
+    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing }
 
 
 handover : Message
@@ -42,7 +42,7 @@ handover =
         m =
             message 5 (Agent bo) "Ready for review: the sheet is bigger."
     in
-    { m | kind = "handover", handoverRef = Just "pr-12@0123456789abcdef0123456789abcdef01234567", truth = Nothing, cites = [] }
+    { m | kind = "handover", handoverRef = Just "pr-12@0123456789abcdef0123456789abcdef01234567" }
 
 
 opened : Maybe W.ThreadAgent -> List Message -> Page.Model
@@ -63,7 +63,6 @@ opened agent messages =
                         , more = False
                         , people = []
                         , reactionKinds = []
-                        , correction = Nothing
                         }
                     )
                 )
@@ -177,7 +176,6 @@ suite =
                                         , more = False
                                         , people = []
                                         , reactionKinds = []
-                                        , correction = Nothing
                                         }
                                     )
                                 )

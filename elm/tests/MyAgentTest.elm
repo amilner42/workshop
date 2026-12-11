@@ -31,7 +31,7 @@ bo =
 
 thread : Maybe W.ThreadAgent -> Maybe W.ThreadAgent -> W.Thread
 thread agent starter =
-    { id = 7, title = "Louder", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = agent, startedBy = Just "bo", starterAgent = starter, messages = 0, releases = 0, participants = [], pinned = False, truthId = Nothing }
+    { id = 7, title = "Louder", lastMessageMs = 0, lastMessageId = 3, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = agent, startedBy = Just "bo", starterAgent = starter, messages = 0, releases = 0, participants = [], pinned = False }
 
 
 opened : String -> String -> W.Thread -> List Message -> Page.Model
@@ -52,7 +52,6 @@ opened role me t messages =
                         , more = False
                         , people = []
                         , reactionKinds = []
-                        , correction = Nothing
                         }
                     )
                 )
@@ -165,7 +164,7 @@ suite =
                 \_ ->
                     let
                         m =
-                            { id = 9, threadId = 7, kind = "move", author = Person { id = "sam", name = "Sam", role = Just "owner" }, body = "Moved to the main agent by Sam", replies = [], card = Nothing, images = [], at = 9000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, truth = Nothing, cites = [] }
+                            { id = 9, threadId = 7, kind = "move", author = Person { id = "sam", name = "Sam", role = Just "owner" }, body = "Moved to the main agent by Sam", replies = [], card = Nothing, images = [], at = 9000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing }
                     in
                     Page.rows Time.utc 100000 "bo" [ m ]
                         |> List.filterMap

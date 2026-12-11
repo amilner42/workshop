@@ -6,7 +6,7 @@ defmodule Workshop.Migration do
       defmodule MyApp.Repo.Migrations.AddWorkshop do
         use Ecto.Migration
 
-        def up, do: Workshop.Migration.up(version: 11)
+        def up, do: Workshop.Migration.up(version: 12)
 
         # Never reverse the Workshop over data people wrote.
         def down, do: :ok
@@ -18,7 +18,7 @@ defmodule Workshop.Migration do
 
       def up do
         Workshop.Migration.adopt()
-        Workshop.Migration.up(version: 11)
+        Workshop.Migration.up(version: 12)
       end
 
       def down, do: :ok
@@ -55,6 +55,10 @@ defmodule Workshop.Migration do
     * **v11**: SHA-256 commits (`Workshop.Migrations.V11`): a release's
       `sha` may be 64 lowercase hex as well as 40 (`workshop_releases_sha`
       relaxed).
+    * **v12**: docs (`Workshop.Migrations.V12`): `workshop_docs` (every
+      version of every doc, each with who made it and why; the
+      orientation) and `workshop_doc_tags`. From v12 nothing reads or
+      writes v10's tables; a later version may drop them.
 
   The version reached is recorded as the comment on `workshop_threads`, so
   `up/1` runs only the versions not yet there and `down/1` only those that
@@ -82,7 +86,7 @@ defmodule Workshop.Migration do
 
   # The newest version: the one place this release names it (the
   # registry `module/1` below lists every version's module).
-  @current 11
+  @current 12
 
   defmodule DataError do
     @moduledoc "`down/1` refused: it would delete data. Nothing was changed."
@@ -460,6 +464,14 @@ defmodule Workshop.Migration do
   # v11's down deletes the releases recorded with a 64-hex commit.
   defp losses(11), do: [{:rows, "workshop_releases", "sha", "sha !~ '^[0-9a-f]{40}$'"}]
 
+  # v12's down drops the docs: anything but the library's own seed is data.
+  defp losses(12) do
+    [
+      {:table, "workshop_doc_tags"},
+      {:rows, "workshop_docs", "id", "actor_kind <> 'library'"}
+    ]
+  end
+
   defp refuse_if_data!(from, to) do
     losses = from..to//-1 |> Enum.flat_map(&losses/1) |> Enum.uniq()
     lock_for_count(losses)
@@ -613,4 +625,5 @@ defmodule Workshop.Migration do
   defp module(9), do: Workshop.Migrations.V9
   defp module(10), do: Workshop.Migrations.V10
   defp module(11), do: Workshop.Migrations.V11
+  defp module(12), do: Workshop.Migrations.V12
 end

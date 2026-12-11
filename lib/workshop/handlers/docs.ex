@@ -1,0 +1,593 @@
+defmodule Workshop.Handlers.Docs do
+  @moduledoc """
+  Docs' doors (docs/workshop.md, "Docs"), the same for people and agents:
+  people under `path` (any role-holder; anybody else the unknown answer),
+  agents under `<path>/agent` (both kinds). Every doc and tag write is
+  open to all of them; each version records who made it and why.
+
+      GET  docs?q=&tag=&before=          the list (the orientation first)
+      GET  docs/:slug?v=                 a doc, current or one version
+      GET  docs/:slug/history?before=    its versions, newest first
+      POST docs                          a new doc
+      POST docs/:slug                    a new version (the whole doc), from `base`
+      POST docs/:slug/edit               a new version by exact-text edits, from `base`
+      POST docs/:slug/restore            a new version with an old one's words
+      POST docs/:slug/delete, /undelete  a new version, deleted or not
+      GET  doc-tags; POST doc-tags; POST doc-tags/:slug; POST doc-tags/:slug/delete
+      GET  orientation                   (agents) the orientation
+
+  An agent's answer carrying a doc's words has `note`
+  (`Workshop.Docs.note/0`). Nothing rings a bell for a doc; a write is
+  said on the lobby (`{kind: "doc", slug, version}`) so an open page can
+  say a newer version exists.
+  """
+
+  import Workshop.Json, only: [object: 1, ok: 1, invalid: 1]
+
+  alias Workshop.{Docs, Rules}
+  alias Workshop.Docs.Store
+  alias Workshop.Handlers.People
+
+  @store Application.compile_env(:workshop, :store, Workshop.Store)
+
+  # A version is a Postgres integer: anything above 2^31 - 1 is no version.
+  @max_int 2_147_483_647
+
+  # ---------- Who is asking ----------
+
+  @doc "A person: a role-holder (`{:person, user_id, role}`), else the unknown answer."
+  def person(reader) do
+    case Rules.enter(reader) do
+      {:ok, {user_id, role}} -> {:ok, {:person, user_id, role}}
+      e -> e
+    end
+  end
+
+  @doc "An agent, as the agent door admitted it."
+  def agent(agent), do: {:ok, {:agent, agent}}
+
+  # Every shape named: an agent of any other kind fails closed (no clause).
+  defp actor({:person, user_id, role}), do: {:user, user_id, role}
+  defp actor({:agent, %{kind: "builder", id: id, user_id: person}}), do: {:builder, id, person}
+  defp actor({:agent, %{kind: "deployer"}}), do: :deployer
+
+  defp note({:agent, _}), do: [{"note", Docs.note()}]
+  defp note(_), do: []
+
+  # A write's limits: a person's minute of acts before it; every writer's
+  # day of doc versions inside the write (`cap/1`, counted in Postgres).
+  defp may_write({:person, user_id, _}), do: People.acting(user_id)
+  defp may_write({:agent, _}), do: :ok
+
+  defp cap({:person, _, _}), do: Docs.person_day()
+  defp cap({:agent, %{kind: "builder"}}), do: Docs.builder_day()
+  defp cap({:agent, _}), do: Docs.deployer_day()
+
+  # A tag write: a minute's budget for each writer, people and agents.
+  defp may_tag(who) do
+    key =
+      case actor(who) do
+        {:user, id, _} -> "user:" <> id
+        :deployer -> "deployer"
+        {:builder, id, _} -> "builder:#{id}"
+      end
+
+    People.tagging(key)
+  end
+
+  defp written({:ok, doc}, who) do
+    said(doc)
+    {:ok, ok(note(who) ++ [{"doc", doc_json(doc)}])}
+  end
+
+  defp written({:error, e}, _who), do: {:error, write_error(e)}
+
+  defp write_error({:over_cap, cap}),
+    do:
+      {:limited, "docs_budget", "#{cap} doc versions a day for each writer. Try again tomorrow.",
+       3600}
+
+  defp write_error({:unknown_tags, gone}),
+    do: invalid("No tag is named #{Enum.join(gone, ", ")} now: make it under Tags first.")
+
+  defp write_error(:slug_full),
+    do: {:conflict, "slug_taken", "Too many docs share that title: choose another."}
+
+  defp write_error(e), do: e
+
+  # ---------- Reads ----------
+
+  @doc "`GET docs?q=&tag=&before=`: `{docs, more}`; the orientation first on the first page."
+  def list_json(who, params) do
+    with {:ok, who} <- who,
+         {:ok, q} <- query(params["q"]),
+         {:ok, tags} <- tag_filter(params["tag"]),
+         {:ok, cursor} <- cursor(params["before"]) do
+      Store.ensure_orientation()
+      page = Store.list(q, tags, cursor, Docs.page() + 1)
+      more? = length(page) > Docs.page()
+      page = Enum.take(page, Docs.page())
+
+      first =
+        if cursor == nil and q == nil and tags == [],
+          do: List.wrap(Store.orientation()),
+          else: []
+
+      {:ok,
+       ok(
+         note(who) ++
+           [
+             {"docs", Enum.map(first ++ page, &item_json/1)},
+             {"more", if(more?, do: cursor_of(List.last(page)))}
+           ]
+       )}
+    end
+  end
+
+  defp query(nil), do: {:ok, nil}
+
+  defp query(q) when is_binary(q) do
+    case String.trim(q) do
+      "" ->
+        {:ok, nil}
+
+      q ->
+        if String.length(q) <= 200,
+          do: {:ok, q},
+          else: {:error, invalid("200 characters at most.")}
+    end
+  end
+
+  defp query(_), do: {:error, invalid("That is not a search.")}
+
+  defp tag_filter(nil), do: {:ok, []}
+  defp tag_filter(""), do: {:ok, []}
+
+  defp tag_filter(raw) when is_binary(raw) do
+    tags = raw |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+
+    if Enum.all?(tags, &Docs.tag?/1) and length(tags) <= Docs.max_tags(),
+      do: {:ok, tags},
+      else: {:error, invalid("A tag filter is tag names, separated by commas.")}
+  end
+
+  defp tag_filter(_), do: {:error, invalid("A tag filter is tag names, separated by commas.")}
+
+  defp cursor(nil), do: {:ok, nil}
+  defp cursor(""), do: {:ok, nil}
+
+  defp cursor(raw) when is_binary(raw) do
+    with [a, b] <- String.split(raw, "_"),
+         {:ok, ms} <- Rules.parse_bounded(a),
+         {:ok, id} <- Rules.parse_bounded(b) do
+      {:ok, {ms, id}}
+    else
+      _ -> {:error, invalid("That is not a cursor.")}
+    end
+  end
+
+  defp cursor(_), do: {:error, invalid("That is not a cursor.")}
+
+  defp cursor_of(doc), do: "#{doc.at_ms}_#{doc.id}"
+
+  @doc "`GET docs/:slug?v=`: `{doc}`, the current version or the one asked (read-only)."
+  def get_json(who, slug, v) do
+    with {:ok, who} <- who,
+         :ok <- Store.ensure_orientation(),
+         {:ok, doc} <- find(slug, v) do
+      {:ok, ok(note(who) ++ [{"doc", doc_json(doc)}])}
+    end
+  end
+
+  defp find(slug, v) when v in [nil, ""] do
+    case Docs.slug?(slug) && Store.current(slug) do
+      %{} = doc -> {:ok, doc}
+      _ -> {:error, Rules.not_found()}
+    end
+  end
+
+  defp find(slug, v) do
+    with true <- Docs.slug?(slug),
+         {:ok, n} when n <= @max_int <- Rules.parse_bounded(v),
+         %{} = doc <- Store.version(slug, n) do
+      {:ok, doc}
+    else
+      _ -> {:error, Rules.not_found()}
+    end
+  end
+
+  @doc "`GET docs/:slug/history?before=`: `{doc: {slug, title, latest}, versions, more}`, newest first."
+  def history_json(who, slug, before) do
+    with {:ok, who} <- who,
+         {:ok, current} <- find(slug, nil) do
+      before =
+        case before && Rules.parse_bounded(before) do
+          {:ok, n} when n <= @max_int -> n
+          _ -> 0
+        end
+
+      page = Store.history(slug, before, Docs.history_page() + 1)
+      more? = length(page) > Docs.history_page()
+      page = Enum.take(page, Docs.history_page())
+
+      {:ok,
+       ok(
+         note(who) ++
+           [
+             {"doc",
+              object([
+                {"slug", current.slug},
+                {"title", current.title},
+                {"latest", current.version},
+                {"orientation", current.orientation},
+                {"deleted", current.deleted}
+              ])},
+             {"versions", Enum.map(page, &version_json/1)},
+             {"more", if(more?, do: List.last(page).version)}
+           ]
+       )}
+    end
+  end
+
+  @doc "`GET orientation` (agents): `{note, doc}`."
+  def orientation_json(who) do
+    with {:ok, who} <- who do
+      {:ok, ok(note(who) ++ [{"doc", doc_json(Store.orientation())}])}
+    end
+  end
+
+  # ---------- Writes ----------
+
+  @doc "`POST docs {title, body, summary?, tags?, why}`: version 1 of a new doc. `{doc}`."
+  def create_json(who, body) do
+    with {:ok, who} <- who,
+         %{} <- body || {:error, invalid("That is not a request.")},
+         :ok <- may_write(who),
+         {:ok, title} <- valid(Docs.check_title(body["title"])),
+         {:ok, summary} <- valid(Docs.check_summary(body["summary"])),
+         {:ok, text} <- valid(Docs.check_body(body["body"] || "")),
+         {:ok, tags} <- valid(Docs.check_tags(body["tags"], Store.tag_slugs())),
+         {:ok, why} <- valid(Docs.check_why(body["why"])) do
+      Store.create(
+        %{title: title, summary: summary, body: text, tags: tags, why: why},
+        actor(who),
+        cap(who)
+      )
+      |> written(who)
+    end
+  end
+
+  @doc """
+  `POST docs/:slug {base, body, title?, summary?, tags?, why}`: the next
+  version, the whole doc (a field left out keeps its value). 409 `changed`
+  (with `current`) when `base` is not the latest version.
+  """
+  def save_json(who, slug, body) do
+    with {:ok, who} <- who,
+         %{} <- body || {:error, invalid("That is not a request.")},
+         :ok <- may_write(who),
+         {:ok, base} <- base(body["base"]),
+         {:ok, why} <- valid(Docs.check_why(body["why"])),
+         {:ok, fields} <- fields(body) do
+      next(who, slug, base, fn current ->
+        if current.deleted,
+          do: {:error, deleted_error()},
+          else: {:ok, Map.put(fields, :why, why)}
+      end)
+    end
+  end
+
+  defp fields(body) do
+    known = Store.tag_slugs()
+
+    Enum.reduce_while(
+      [
+        {"title", :title, &Docs.check_title/1},
+        {"summary", :summary, &Docs.check_summary/1},
+        {"body", :body, &Docs.check_body/1},
+        {"tags", :tags, &Docs.check_tags(&1, known)}
+      ],
+      {:ok, %{}},
+      fn {key, field, check}, {:ok, acc} ->
+        if Map.has_key?(body, key) do
+          case check.(body[key]) do
+            {:ok, value} -> {:cont, {:ok, Map.put(acc, field, value)}}
+            {:error, sentence} -> {:halt, {:error, invalid(sentence)}}
+          end
+        else
+          {:cont, {:ok, acc}}
+        end
+      end
+    )
+  end
+
+  @doc """
+  `POST docs/:slug/edit {base, why, edits: [{replace, with}]}`: the next
+  version by exact-text edits on the body, in order, each matching
+  exactly once (422 with the count otherwise).
+  """
+  def edit_json(who, slug, body) do
+    with {:ok, who} <- who,
+         %{} <- body || {:error, invalid("That is not a request.")},
+         :ok <- may_write(who),
+         {:ok, base} <- base(body["base"]),
+         {:ok, why} <- valid(Docs.check_why(body["why"])),
+         {:ok, edits} <- edits(body["edits"]) do
+      next(who, slug, base, fn current ->
+        cond do
+          current.deleted ->
+            {:error, deleted_error()}
+
+          true ->
+            with {:ok, text} <- Docs.apply_edits(current.body, edits),
+                 {:ok, text} <- Docs.check_body(text) do
+              {:ok, %{body: text, why: why}}
+            else
+              {:error, sentence} -> {:error, invalid(sentence)}
+            end
+        end
+      end)
+    end
+  end
+
+  defp edits(list) when is_list(list) do
+    if Enum.all?(
+         list,
+         &match?(%{"replace" => r, "with" => w} when is_binary(r) and is_binary(w), &1)
+       ),
+       do: {:ok, Enum.map(list, &{&1["replace"], &1["with"]})},
+       else: {:error, invalid("Each edit is {replace, with}: the exact old text and the new.")}
+  end
+
+  defp edits(_), do: {:error, invalid("Name the edits: [{replace, with}].")}
+
+  @doc """
+  `POST docs/:slug/restore {version, why}`: the next version with an old
+  version's title, summary, body and tags (a tag since deleted is left
+  off). `{doc}`.
+  """
+  def restore_json(who, slug, body) do
+    with {:ok, who} <- who,
+         %{} <- body || {:error, invalid("That is not a request.")},
+         :ok <- may_write(who),
+         {:ok, why} <- valid(Docs.check_why(body["why"])),
+         {:ok, n} <- whole(body["version"], "Name the version to restore."),
+         %{} = old <- (Docs.slug?(slug) && Store.version(slug, n)) || {:error, Rules.not_found()} do
+      next(who, slug, nil, fn current ->
+        if old.version == current.version,
+          do: {:error, invalid("That is the current version already.")},
+          else:
+            {:ok,
+             %{
+               title: old.title,
+               summary: old.summary,
+               body: old.body,
+               # Read inside the write, under the tags' lock.
+               tags: Enum.filter(old.tags, &MapSet.member?(Store.tag_slugs(), &1)),
+               deleted: false,
+               why: why
+             }}
+      end)
+    end
+  end
+
+  @doc "`POST docs/:slug/delete {why}` and `/undelete`: a version, deleted or back. Never the orientation."
+  def delete_json(who, slug, body, deleted?) do
+    with {:ok, who} <- who,
+         %{} <- body || {:error, invalid("That is not a request.")},
+         :ok <- may_write(who),
+         {:ok, why} <- valid(Docs.check_why(body["why"])) do
+      next(who, slug, nil, fn current ->
+        cond do
+          current.orientation and deleted? ->
+            {:error,
+             {:conflict, "orientation",
+              "The orientation cannot be deleted: every app has one, and the agents read it first."}}
+
+          current.deleted == deleted? ->
+            {:error,
+             {:conflict, "unchanged",
+              if(deleted?, do: "That doc is deleted already.", else: "That doc is not deleted.")}}
+
+          true ->
+            {:ok, %{deleted: deleted?, why: why}}
+        end
+      end)
+    end
+  end
+
+  defp next(who, slug, base, change) do
+    with true <- Docs.slug?(slug) || {:error, Rules.not_found()} do
+      case Store.next(slug, base, actor(who), cap(who), change) do
+        {:ok, doc} ->
+          written({:ok, doc}, who)
+
+        {:error, :not_found} ->
+          {:error, Rules.not_found()}
+
+        {:error, {:changed, current}} ->
+          {:error,
+           {:conflict, "changed",
+            "This doc changed since version #{base}: it is at version #{current} now. Read it again.",
+            [{"current", current}]}}
+
+        {:error, e} ->
+          {:error, write_error(e)}
+      end
+    end
+  end
+
+  defp deleted_error, do: {:conflict, "deleted", "That doc is deleted: undelete it first."}
+
+  defp base(raw), do: whole(raw, "Name the version you read (`base`).")
+
+  defp whole(n, _) when is_integer(n) and n > 0 and n <= @max_int, do: {:ok, n}
+
+  defp whole(raw, sentence) when is_binary(raw) do
+    case Rules.parse_bounded(raw) do
+      {:ok, n} when n > 0 and n <= @max_int -> {:ok, n}
+      _ -> {:error, invalid(sentence)}
+    end
+  end
+
+  defp whole(_, sentence), do: {:error, invalid(sentence)}
+
+  defp valid({:ok, v}), do: {:ok, v}
+  defp valid({:error, sentence}), do: {:error, invalid(sentence)}
+
+  # A write, said on the lobby: an open page says a newer version exists.
+  defp said(doc) do
+    @store.announce(
+      {:lobby,
+       object([
+         {"kind", "doc"},
+         {"slug", doc.slug},
+         {"version", doc.version},
+         {"deleted", doc.deleted}
+       ])}
+    )
+  end
+
+  # ---------- Tags ----------
+
+  @doc "`GET doc-tags`: `{tags}`, each `{slug, description, color, count}`."
+  def tags_json(who) do
+    with {:ok, who} <- who do
+      {:ok, ok(note(who) ++ [{"tags", Enum.map(Store.tags(), &tag_json/1)}])}
+    end
+  end
+
+  @doc "`POST doc-tags {slug, description, color}`: a new tag. `{tag}`."
+  def create_tag_json(who, body) do
+    with {:ok, who} <- who,
+         %{} <- body || {:error, invalid("That is not a request.")},
+         :ok <- may_tag(who),
+         {:ok, slug} <- valid(Docs.check_tag_slug(body["slug"])),
+         {:ok, description} <- valid(Docs.check_tag_description(body["description"])),
+         {:ok, color} <- valid(Docs.check_color(body["color"] || "grey")) do
+      case Store.create_tag(slug, description, color, user_of(who)) do
+        {:ok, tag} ->
+          {:ok, ok(note(who) ++ [{"tag", tag_json(tag)}])}
+
+        {:error, :taken} ->
+          {:error, {:conflict, "taken", "A tag named #{slug} exists already."}}
+
+        {:error, :full} ->
+          {:error,
+           {:conflict, "tags_full", "#{Docs.max_tag_count()} tags at most: delete one first."}}
+      end
+    end
+  end
+
+  @doc """
+  `POST doc-tags/:slug {slug?, description?, color?}`: a tag changed. A new
+  slug is written on every doc's current version (past versions keep the
+  old). `{tag}`.
+  """
+  def update_tag_json(who, slug, body) do
+    with {:ok, who} <- who,
+         %{} <- body || {:error, invalid("That is not a request.")},
+         :ok <- may_tag(who),
+         %{} = tag <- Store.tag(slug) || {:error, Rules.not_found()},
+         {:ok, new_slug} <- valid(Docs.check_tag_slug(body["slug"] || tag.slug)),
+         {:ok, description} <-
+           valid(Docs.check_tag_description(body["description"] || tag.description)),
+         {:ok, color} <- valid(Docs.check_color(body["color"] || tag.color)) do
+      case Store.update_tag(slug, new_slug, description, color) do
+        {:ok, tag} ->
+          {:ok, ok(note(who) ++ [{"tag", tag_json(tag)}])}
+
+        {:error, :taken} ->
+          {:error, {:conflict, "taken", "A tag named #{new_slug} exists already."}}
+
+        {:error, :scope_clash} ->
+          {:error,
+           {:conflict, "scope",
+            "A doc would then carry two tags of one scope: change those docs first."}}
+
+        {:error, :not_found} ->
+          {:error, Rules.not_found()}
+      end
+    end
+  end
+
+  @doc "`POST doc-tags/:slug/delete`: the tag gone, taken off every doc's current version. `{}`."
+  def delete_tag_json(who, slug) do
+    with {:ok, who} <- who,
+         :ok <- may_tag(who) do
+      case Store.delete_tag(slug) do
+        :ok -> {:ok, ok(note(who))}
+        {:error, :not_found} -> {:error, Rules.not_found()}
+      end
+    end
+  end
+
+  defp user_of({:person, user_id, _}), do: user_id
+  defp user_of(_), do: nil
+
+  # ---------- JSON ----------
+
+  # `role_at_write`: a person's role when they wrote the version (owner or
+  # member); null for an agent and the library.
+  defp by_json(by),
+    do:
+      object([
+        {"kind", by.kind},
+        {"id", by.id},
+        {"name", by.name},
+        {"role_at_write", by[:role]}
+      ])
+
+  @doc "A doc in full (one version)."
+  def doc_json(doc) do
+    object([
+      {"slug", doc.slug},
+      {"title", doc.title},
+      {"summary", doc.summary},
+      {"body", doc.body},
+      {"tags", doc.tags},
+      {"version", doc.version},
+      {"latest", doc.latest},
+      {"orientation", doc.orientation},
+      {"deleted", doc.deleted},
+      {"why", doc.why},
+      {"by", by_json(doc.by)},
+      {"at_ms", doc.at_ms}
+    ])
+  end
+
+  defp item_json(doc) do
+    object([
+      {"slug", doc.slug},
+      {"title", doc.title},
+      {"summary", doc.summary},
+      {"tags", doc.tags},
+      {"version", doc.version},
+      {"orientation", doc.orientation},
+      {"why", doc.why},
+      {"by", by_json(doc.by)},
+      {"at_ms", doc.at_ms}
+    ])
+  end
+
+  defp version_json(doc) do
+    object([
+      {"version", doc.version},
+      {"title", doc.title},
+      {"tags", doc.tags},
+      {"deleted", doc.deleted},
+      {"why", doc.why},
+      {"by", by_json(doc.by)},
+      {"at_ms", doc.at_ms}
+    ])
+  end
+
+  defp tag_json(tag) do
+    object([
+      {"slug", tag.slug},
+      {"description", tag.description},
+      {"color", tag.color},
+      {"count", tag.count}
+    ])
+  end
+end

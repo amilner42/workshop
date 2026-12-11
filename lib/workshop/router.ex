@@ -106,40 +106,47 @@ defmodule Workshop.Router do
         post "/releases", Workshop.Web.AgentController, :post_release,
           private: %{workshop_agent_kinds: :deployer}
 
-        # The knowledge base (docs/workshop.md, "Truths"): both kinds; a
-        # builder's writes are its own threads' and their truths'.
-        get "/brief", Workshop.Web.TruthsController, :brief,
+        # Docs (docs/workshop.md, "Docs"): both kinds read and write.
+        get "/orientation", Workshop.Web.DocsController, :orientation,
           private: %{workshop_agent_kinds: :both}
 
-        get "/truths/search", Workshop.Web.TruthsController, :search,
+        get "/docs", Workshop.Web.DocsController, :list, private: %{workshop_agent_kinds: :both}
+
+        post "/docs", Workshop.Web.DocsController, :create,
           private: %{workshop_agent_kinds: :both}
 
-        get "/truths", Workshop.Web.TruthsController, :list,
+        get "/docs/:slug", Workshop.Web.DocsController, :show,
           private: %{workshop_agent_kinds: :both}
 
-        get "/truths/:id", Workshop.Web.TruthsController, :get,
+        get "/docs/:slug/history", Workshop.Web.DocsController, :history,
           private: %{workshop_agent_kinds: :both}
 
-        post "/truths", Workshop.Web.TruthsController, :create,
+        post "/docs/:slug", Workshop.Web.DocsController, :save,
           private: %{workshop_agent_kinds: :both}
 
-        post "/truths/:id/links", Workshop.Web.TruthsController, :link,
+        post "/docs/:slug/edit", Workshop.Web.DocsController, :edit,
           private: %{workshop_agent_kinds: :both}
 
-        post "/truths/:id/unlink", Workshop.Web.TruthsController, :unlink,
+        post "/docs/:slug/restore", Workshop.Web.DocsController, :restore,
           private: %{workshop_agent_kinds: :both}
 
-        post "/truths/:id/tags", Workshop.Web.TruthsController, :tags,
+        post "/docs/:slug/delete", Workshop.Web.DocsController, :delete,
           private: %{workshop_agent_kinds: :both}
 
-        post "/truths/:id/retire", Workshop.Web.TruthsController, :retire,
+        post "/docs/:slug/undelete", Workshop.Web.DocsController, :undelete,
           private: %{workshop_agent_kinds: :both}
 
-        post "/truths/:id/dispute", Workshop.Web.TruthsController, :dispute,
+        get "/doc-tags", Workshop.Web.DocsController, :tags,
           private: %{workshop_agent_kinds: :both}
 
-        post "/truths/:id/dismiss", Workshop.Web.TruthsController, :dismiss,
-          private: %{workshop_agent_kinds: :deployer}
+        post "/doc-tags", Workshop.Web.DocsController, :create_tag,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/doc-tags/:slug", Workshop.Web.DocsController, :update_tag,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/doc-tags/:slug/delete", Workshop.Web.DocsController, :delete_tag,
+          private: %{workshop_agent_kinds: :both}
       end
 
       scope @workshop_path, alias: false do
@@ -183,16 +190,19 @@ defmodule Workshop.Router do
         post "/telegram/check", Workshop.Web.PeopleController, :telegram_check
         post "/telegram/settings", Workshop.Web.PeopleController, :telegram_settings
         post "/telegram/remove", Workshop.Web.PeopleController, :telegram_remove
-        get "/truths", Workshop.Web.TruthsController, :people_list
-        get "/truths/pinned", Workshop.Web.TruthsController, :people_pinned
-        get "/truths/:id", Workshop.Web.TruthsController, :people_get
-        post "/truths/:id/confirm", Workshop.Web.TruthsController, :confirm
-        post "/truths/:id/dispute", Workshop.Web.TruthsController, :people_dispute
-        post "/truths/:id/dismiss", Workshop.Web.TruthsController, :people_dismiss
-        post "/truths/:id/keep", Workshop.Web.TruthsController, :keep
-        post "/truths/:id/pin", Workshop.Web.TruthsController, :pin
-        post "/truths/:id/unpin", Workshop.Web.TruthsController, :unpin
-        post "/truths/:id/retire", Workshop.Web.TruthsController, :people_retire
+        get "/docs", Workshop.Web.DocsController, :list
+        post "/docs", Workshop.Web.DocsController, :create
+        get "/docs/:slug", Workshop.Web.DocsController, :show
+        get "/docs/:slug/history", Workshop.Web.DocsController, :history
+        post "/docs/:slug", Workshop.Web.DocsController, :save
+        post "/docs/:slug/edit", Workshop.Web.DocsController, :edit
+        post "/docs/:slug/restore", Workshop.Web.DocsController, :restore
+        post "/docs/:slug/delete", Workshop.Web.DocsController, :delete
+        post "/docs/:slug/undelete", Workshop.Web.DocsController, :undelete
+        get "/doc-tags", Workshop.Web.DocsController, :tags
+        post "/doc-tags", Workshop.Web.DocsController, :create_tag
+        post "/doc-tags/:slug", Workshop.Web.DocsController, :update_tag
+        post "/doc-tags/:slug/delete", Workshop.Web.DocsController, :delete_tag
         get "/skills", Workshop.Web.SkillsController, :list
         get "/skills/:name", Workshop.Web.SkillsController, :show
       end

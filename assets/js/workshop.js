@@ -297,6 +297,19 @@ export const installWorkshop = (app, csrfToken, opts = {}) => {
     else select();
   });
 
+  // Docs: while a draft has unsaved words the browser warns before the
+  // tab closes; an old knowledge base address is put right in place.
+  const unsaved = (event) => { event.preventDefault(); event.returnValue = ""; };
+  app.ports.workshopGuard?.subscribe((on) => {
+    window.removeEventListener("beforeunload", unsaved);
+    if (on) window.addEventListener("beforeunload", unsaved);
+  });
+  app.ports.workshopReplace?.subscribe((path) => {
+    if (typeof path === "string" && path.startsWith("/") && !path.startsWith("//")) {
+      history.replaceState(history.state, "", path);
+    }
+  });
+
   app.ports.workshopFocus?.subscribe((id) => {
     requestAnimationFrame(() => {
       const el = document.getElementById(id);

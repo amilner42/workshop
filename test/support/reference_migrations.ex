@@ -329,3 +329,17 @@ defmodule Workshop.LibraryMigrationV11DropData do
   def up, do: Workshop.Migration.up(version: 11)
   def down, do: Workshop.Migration.down(version: 11, drop_data: true)
 end
+
+defmodule Workshop.LibraryMigrationV12 do
+  @moduledoc false
+  use Ecto.Migration
+  def up, do: Workshop.Migration.up(version: 12)
+  def down, do: Workshop.Migration.down(version: 12)
+end
+
+defmodule Workshop.LibraryMigrationV12DropData do
+  @moduledoc false
+  use Ecto.Migration
+  def up, do: Workshop.Migration.up(version: 12)
+  def down, do: Workshop.Migration.down(version: 12, drop_data: true)
+end

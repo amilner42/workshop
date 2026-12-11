@@ -16,12 +16,11 @@ tooltips. The library never imports a host module.
 |---|---|
 | `elm/src/Workshop/Page.elm` | the page: `Model`, `Msg`, `init`, `open`, `update`, `view`, `subscriptions`, `leave`, `title`, `compose`, `withConfig` (a port module) |
 | `elm/src/Workshop/Config.elm` | `Config` and `defaults`: what the host tells the page |
-| `elm/src/Workshop/Route.elm` | `Route` (`Inbox`, `Thread id`, `Releases`, `MyAgent`, `Knowledge`, `Truth id`), `fromUrl`, `fromPath`, `toPath`, all under a base path |
+| `elm/src/Workshop/Route.elm` | `Route` (`Inbox`, `Thread id`, `Releases`, `Release v`, `MyAgent`, `Docs at`, `OldKnowledge`, `Skills`, `Skill name`) and `DocsAt`, `fromUrl`, `fromPath`, `toPath`, all under a base path |
 | `elm/src/Workshop/Api.elm` | the people's API: decoders, encoders and requests |
 | `elm/src/Workshop/Http.elm` | JSON get and post, the multipart send, the `{ok, error}` envelope, the one CSRF retry |
 | `elm/src/Workshop/Releases.elm` | the releases: decoders, the request, the pane |
-| `elm/src/Workshop/Truth.elm` | facts on the people's wire (a fact, a cite, a correction, a fact's story, a page of the list), their doors, and the thread's pieces: a born line, the cited row, the "always read" strip, a correction's header, "Wrong?" |
-| `elm/src/Workshop/Knowledge.elm` | the Knowledge tab and one fact's page (`Model`, `Msg`, `init`, `show`, `refresh`, `update`, `view`), inside the page |
+| `elm/src/Workshop/DocsPane.elm` | Docs: the list, a doc, an old version, the history, the editor, the tags (`Model`, `Msg`, `init`, `show`, `update`, `columnView`, `detailView`, `docChanged`), inside the page |
 | `elm/src/Workshop/SkillsPane.elm`, `Markdown.elm` | the library's skills, read only (the list, a skill's page), and the small Markdown reading that draws a skill as text |
 | `elm/src/Workshop/Text.elm` | a message's words as text: backticks mono, http(s) links, tags and thread references as chips, never HTML; the composer's guess at whom words tag, and what its picker offers for (`pickQuery`) |
 | `elm/src/Workshop/Viewer.elm` | the image viewer's view and its rules |
@@ -30,7 +29,7 @@ tooltips. The library never imports a host module.
 | `elm/src/Workshop/Bell.elm` | the bell for the host's bar: the count, the panel, live (a port module) |
 | `elm/src/Workshop/Icon.elm`, `Time.elm` | icons (drawn by the CSS) and time words |
 | `elm/harness/Main.elm` | a minimal host: typechecks the library and is the embedding example |
-| `elm/gallery/` | dev only, never a host's: every knowledge surface drawn from fixtures (`bin/gallery`; "The gallery") |
+| `elm/gallery/` | dev only, never a host's: the Docs surfaces drawn from fixtures (`bin/gallery`; "The gallery") |
 | `elm/tests/` | the Elm tests |
 | `assets/js/workshop.js` | `installWorkshop`: the socket (the page's and the bell's, and the reader's `typing` up the thread's channel), the scroll, the keyboard; re-exports `installWorkshopCamera` |
 | `assets/js/workshop_viewer.js` | the `<workshop-zoom>` element (zoom, pan, swipe) and the viewer's history entry |
@@ -115,12 +114,19 @@ Workshop.Route.toPath config.pageBase route  -- String
 ```
 
 `<base>` is the Inbox, `<base>/t/<id>` a thread, `<base>/releases` the
-releases (`?v=<version>`: one picked, the same page address), `<base>/agent` "My agent", `<base>/knowledge` the Knowledge tab
-`<base>/knowledge/<id>` one fact (a positive number), `<base>/skills` the
-library's skills and `<base>/skills/<name>` one skill (`workshop-` and
-lowercase letters, digits and hyphens). Anything else under the base is
-`Nothing`: the host's unknown page. A host serves its app shell at all
-eight (docs/host.md).
+releases (`?v=<version>`: one picked, the same page address), `<base>/agent` "My agent", `<base>/docs` the docs,
+`<base>/docs/tags` their tags, `<base>/docs/new` a new doc's editor,
+`<base>/docs/<slug>` a doc, `<base>/docs/<slug>/v/<n>` one of its
+versions, `<base>/docs/<slug>/history` its history and
+`<base>/docs/<slug>/edit` its editor (a slug: lowercase letters, digits
+and hyphens, 60 at most), `<base>/skills` the library's skills and
+`<base>/skills/<name>` one skill (`workshop-` and lowercase letters,
+digits and hyphens). `<base>/knowledge` and anything under it (the
+knowledge base before docs) is `OldKnowledge`: the page shows the docs
+and replaces the address with `<base>/docs` (`history.replaceState`, so
+Back does not return to it). Anything else under the base is `Nothing`:
+the host's unknown page. A host serves its app shell at every one
+(docs/host.md, "The router").
 
 **Some Workshop places differ only by their query** (from 0.8.0: one
 release picked is `<page_path>/releases?v=<version>`). The host's own
@@ -141,8 +147,8 @@ and offers the section's action.
 - **The section bar** (`nav.ws-sections`, the width of the page, under the
   host's bar): the sections as pills, Inbox (`#ws-tab-inbox`), Releases
   (`#ws-tab-releases`, the live version beside it as quiet text,
-  `#ws-ver`), Knowledge (`#ws-tab-knowledge`, while facts are on) and
-  Skills (`#ws-tab-skills`, while the server shows skills), a tablist;
+  `#ws-ver`), Docs (`#ws-tab-docs`) and Skills (`#ws-tab-skills`, while
+  the server shows skills), a tablist;
   the current one filled. On a phone the pills tighten, and under 360px
   with all four sections the version leaves the bar (the Releases
   column's head says what is live); never a second row, never a bar that
@@ -162,21 +168,24 @@ and offers the section's action.
   release's address is `<base>/releases?v=<version>` (the same page
   address, so a host serves nothing new); a deploy card's "Live in vNNN"
   links there.
-- **Knowledge**: the list column's head says what the list is, then the
-  facts (the search, the tags, the five lists, the rows; `#ws-knowledge`).
-  The item side: the fact (`#ws-truth-page`) its address names, its row
-  selected, or a sentence saying what facts are (`#ws-kn-pick`).
+- **Docs**: the list column's head holds Docs | Tags (`#ws-docs-docs`,
+  `#ws-docs-tags`) and the section's one filled button (New doc,
+  `#ws-doc-new`; on Tags, New tag, `#ws-tag-new`); then the docs or the
+  tags (`#ws-docs`). The item side: what the address names ("Docs",
+  below), its row selected, or a sentence saying what docs are
+  (`#ws-docs-pick`). The board's full width is the editor's.
 - **Skills**, its own section: the list column's head says what the list
   is, then the skills (`#ws-skills`); the item side the skill
   (`#ws-sk-page`), or what skills are (`#ws-sk-pick`).
 - **My agent** has no list: it takes the whole width.
 - **Under 1024px**, one at a time: the list, until an item is picked (a
-  thread, a release, a fact, a skill, "My agent": `.ws.is-open`), then
+  thread, a release, a doc or its history or editor, a tag, a skill, "My
+  agent": `.ws.is-open`), then
   the item with a back arrow (`.ws-back`) to its list.
-- **Emphasis**: one filled button a screen (New thread; a fact's Confirm
-  for an owner while it is unconfirmed; a card's approve), the rest
-  outlined or text; a list's repeated action (a row's Confirm) is a text
-  button. Boxes only where they mean something: a message, a card awaiting
+- **Emphasis**: one filled button a screen (New thread; New doc; a doc's
+  Edit; an old version's Restore; the editor's Save; a card's approve),
+  the rest outlined or text; a doc's Delete is a quiet text button at its
+  end. Boxes only where they mean something: a message, a card awaiting
   a decision, code, an input, the selected row. A release and a skill sit
   on the surface at the reading measure, a skill set like a README.
 
@@ -192,7 +201,7 @@ The host's model holds a `Workshop.Page.Model` while the page is up:
 | `view : Model -> Html Msg` | the page, under the host's bar |
 | `subscriptions : Model -> Sub Msg` | the port, a 30 s clock, the viewer's keys |
 | `leave : Cmd msg` | the reader went to a non-Workshop page: the socket closes, the viewer's history entry is forgotten |
-| `title : Model -> String` | "Workshop", the thread's title, "Releases", "Knowledge" or "Fact #<id>" |
+| `title : Model -> String` | "Workshop", the thread's title, "Releases", "Docs", "Tags", "New doc", a doc's title, or a skill's name |
 | `compose : Camera.Shot -> Model -> ( Model, Cmd Msg )` | the camera's screenshot: the new thread's composer with it attached |
 | `withConfig : Config -> Model -> Model` | a new token |
 
@@ -240,9 +249,8 @@ set `--workshop-offset` to the height of what the host draws above it.
 The library's skills, read only (`Workshop.SkillsPane`, docs/workshop.md,
 "Skills"), at `<base>/skills` and `<base>/skills/<name>` (`name` as
 agents load it, `workshop-<name>`). Skills is a section of its own
-(`#ws-tab-skills`) whenever the list's `skills` is above 0, beside
-Knowledge or without it ("The layout"). As with
-Knowledge, nothing starts at a skills address until the list has
+(`#ws-tab-skills`) whenever the list's `skills` is above 0, after Docs
+("The layout"). Nothing starts at a skills address until the list has
 answered.
 
 - **The list**: a search (`#ws-sk-q`, by name and description, on the
@@ -260,154 +268,65 @@ answered.
   text: raw HTML stays words, and a link is its words and its address in
   brackets, never an anchor. A long code line scrolls inside its block.
 
-### Knowledge
+### Docs
 
-What people see of the knowledge base (docs/workshop.md, "Facts", "The
-wire: people"). It is all drawn only while the list's answer says
-`truths: "on"`; off (or a server before it), there is no Knowledge tab,
-its addresses show the Inbox's pane, and a `truth` line is a quiet line by
-its words. A first load at a Knowledge address starts nothing (no pane,
-no request) until the list's answer says on; off, the page shows what the
-Inbox does, with no flash of the pane. A host wires nothing more than the two page addresses and, if
-it has its own tokens, `--warning-fg` (below).
+Docs (`Workshop.DocsPane`; docs/workshop.md, "Docs"), at the addresses
+above, for every role-holder. The pane starts at a docs address at once
+(docs need no switch) and is kept while the page is up, with its drafts.
 
-**The server decides; the page draws.** What the reader may do with a
-fact is the server's `may` (`Workshop.Truth.May`: confirm, dispute,
-dismiss, keep, withdraw, pin, unpin, retire); where the wire carries none
-(a thread's lines, broadcast to everyone), a role-holder is offered only
-"Wrong?" on a live fact. Which thread corrects which fact is the
-server's too: a thread's `truth_id` and a disputed fact's
-`correction_thread_id`, never a title. A refusal is shown as the server's
-sentence on the row or control that was used.
-
-- **A fact born in a thread** (`Workshop.Truth.lineView`, a `truth` line
-  whose message carries its fact): a small mark, the line (a link to its
-  page), one muted line (what happened, "Saved" or "Replaces #9"; who
-  wrote it, "The agent" or "Bo's agent"; its tags; its age; where it
-  stands: `unconfirmed`, `confirmed`, or `unreviewed` for a builder's no
-  owner has confirmed, whoever else has), and "Wrong?" for a role-holder
-  while it is live (`ws-wrong-m<message id>-<truth id>`). Several in a row
-  stack tightly; each is its own row (`ws-truth-<message id>`), never part
-  of an author's group. Disputed, replaced or retired, the line is struck
-  and says "being corrected" (a link to its correction thread: the one
-  the fact names, else the thread whose `truth_id` is it, else its page),
-  "replaced by #N" (a link) or "retired"; "Wrong?" goes, its room kept. A
-  `dispute` line is a quiet line by its words.
-- **Cited facts** (`citedView`, under an agent's message with `cites`):
-  a disclosure, "Used 3 facts" and "· 1 being corrected" when one is
-  (`ws-cited-toggle-<message id>`, `aria-expanded`, its height the same
-  open or shut), opening to a line each with who wrote it when a builder
-  did, its age, where it stands and "Wrong?".
-- **The "always read" strip** (`stripView`, over a new thread's empty
-  log): "The agent reads N facts first" (`#ws-strip-toggle`), opening to
-  the pinned lines; a builder's says whose and, while it is,
-  "unreviewed"; an owner has Unpin on each (`ws-unpin-<id>`). Read once
-  from `GET truths/pinned` when the list says facts are on, and again
-  when the lobby says a pinned fact changed; a failed read or unpin says
-  the server's sentence in the strip (`#ws-strip-error`).
-- **The Knowledge tab** (`Workshop.Knowledge`, `#ws-tab-knowledge` beside
-  Releases; the facts are its list column and the fact picked its item
-  side, "The layout"). The section bar's three tabs and the gear fit at
-  320, and selecting a tab moves nothing. The list: a search
-  (`#ws-kn-q`, sent on Enter), the tags with All (pressed toggles), and
-  five lists (`ws-kn-tab-<key>`, a tablist: the arrows, Home and End):
-  Live (`state=live&sort=recent`), Verify these (`live`, `read`: the most
-  read first, "Wrong?" on each), Unreviewed (`unreviewed`), Disputed and
-  flagged (`flagged`), Ended (`ended`). The tags and the lists are rows
-  that scroll sideways where they do not fit (at 320 and 390 wide), their
-  last 24px fading so a cut item says more are there. A row
-  (`ws-kn-row-<id>`) is the line (a link to its page; a pinned one says
-  so, to a screen reader too), its tags, who wrote it when a builder did,
-  "read N", its age and where it stands, and Confirm
-  (`ws-kn-confirm-<id>`) where `may` says: on Verify these always (a fresh
-  confirmation refreshes its date: "confirmed just now"); elsewhere while
-  it is not settled for the reader (an owner: no owner has confirmed it; a
-  member: nobody has). Its room is kept when it is not offered, so rows
-  line up and nothing moves once it is pressed. More pages with More (a
-  failure says so under it).
-- **Live, without moving the list.** A fact that changes is read again
-  alone (`GET truths/:id?part=truth`, not its story) and patched where its
-  row stands; pages loaded with More stay. A fact the list has no row for
-  (just born, or on a page not loaded) is counted once, and only when its
-  state is one the open list can show (Live, Verify these and Unreviewed:
-  live; Disputed and flagged: disputed or live; Ended: replaced or
-  retired), on the tab's note line, "2 new or changed · Show"
-  (`#ws-kn-fresh`; its room is kept: a fixed width on the note's line, or
-  under 600px wide a line of its own, so it appearing moves nothing), and
-  the list is asked again only when the reader presses it. On a short
-  landscape screen (600px wide or more, 500px tall or less) the search and
-  the tags share a line so the first fact is in view.
-- **A fact's page** (`<base>/knowledge/<id>`, the back arrow
-  `#ws-kn-back` to the list, which is kept): its state (LIVE, and
-  UNREVIEWED beside it for a builder's no owner has confirmed) and pin,
-  the line, "Use when", its body (`Workshop.Text.view`: words, backticks
-  mono, and http(s) addresses as links that open in a new tab with
-  `rel="noopener noreferrer"`, as agent messages are drawn), its tags; the
-  acts `may` allows: Confirm (`#ws-truth-confirm`), Wrong?
-  (`ws-wrong-page-<id>`), Pin or Unpin, Retire (a reason inline,
-  `ws-ask-retire`); where it came from (its thread, who wrote it, "asked
-  in a message by", born and what it replaces, confirmed by whom and their
-  role, for a builder's whether an owner has reviewed it, its end); its
-  open flags with their reasons and "Dismiss the flags"
-  (`#ws-truth-dismiss`); its disputes with their threads; its history
-  (each predecessor struck, a link); its pointers out and in as sentences
-  ("Points to:", "Pointed to from:", with their notes); "Often used
-  alongside" (`alongside` on the wire; left out when empty); the threads
-  that cited it. On a phone each provenance label stands over its value.
-  Every word on it that a person or agent wrote (a thread's title
-  included) is drawn through `Workshop.Truth.clean`: bidirectional and
-  invisible characters, tag characters, blank fillers and combining
-  strike overlays left out, line and paragraph separators as spaces.
-- **A correction thread** (a thread read with `correction`; in the list,
-  a thread whose `truth_id` is set, marked "Correction"): a header card
-  (`#ws-correction`): the fact struck, "Withheld from agents" while it is
-  disputed, who disputed it and when, where it came from (and
-  "unreviewed" for a builder's), its pointers, and how it ends, as `may`
-  says: Keep it (`#ws-keep`, an owner) or Withdraw (the person who
-  disputed it, an owner's own dispute too), else a line saying the agent
-  proposes the fix. Keep it stays busy until the thread is read again. A
-  refusal is the server's sentence beside the button, in the foot's own
-  48px, so the card does not grow. Resolved, a stamp
-  (`#ws-correction-stamp`): "Corrected: replaced by #N", "Corrected:
-  retired", "Kept: the fact stands", "Withdrawn: the fact stands". The
-  composer asks "Say why, in your own words" while it is open. Such a
-  thread keeps its name (no pencil) and is never moved (no move button).
-- **A reason, inline** ("Wrong?" and Retire; `Workshop.Truth.reasonForm`):
-  under the control that opened it, never a dialog or an overlay: a
-  labelled box (`ws-ask-input-<where>-<truth id>`, `ws-ask-input-retire`)
-  that takes the focus as it opens, the send and Cancel, how many
-  characters are left once fewer than a tenth remain (2,000 for a
-  dispute, 200 for a retirement), and the server's refusal in a line kept
-  for it (two lines, three on a phone; `role="status"`), so it appears
-  without moving what follows. Escape or Cancel closes it and the focus
-  goes back to the control that opened it; a dispute answered goes to the
-  correction thread (`Go`) and its composer takes the focus; a retirement
-  answered puts the focus on the fact's card. Sent, the send is busy (a
-  second press sends nothing). The refusals: ten a day, seven days after
-  an owner kept it against the reader, changed meanwhile.
-- **Live in a thread.** A `truth` line arrives on the thread's channel
-  like any message. The lobby's `activity` `{kind: "fact", id, state,
-  pinned}` restates that fact's lines and citations in the open thread
-  at once (a dispute strikes them), reads a correction thread about it
-  again, asks the strip again when a pinned fact changed, and tells the
-  Knowledge pane (above).
-- **The bell.** A fact's entry is drawn as any bell row; its disc marks
-  what happened (`event`): a warning for one disputed or flagged, a check
-  for one corrected, a pin for a pinned one replaced. It names the fact
-  by its number, never its words.
-- **Words are text.** A fact's line, use-when, tags, a reason, a note and
-  a body are untrusted: drawn with `Html.text` (a body with the message
-  renderer's rules), never as HTML; a `@name` or `#12` in a fact is
-  words, never a tag chip, a reference or a notification. Characters that
-  can reorder or hide text (bidirectional controls U+202A to U+202E and
-  U+2066 to U+2069, U+200B to U+200F, U+2060 to U+2065, U+FEFF, U+00AD,
-  U+061C, U+034F, U+180E) are left out where a fact's words are drawn
-  (`Workshop.Truth.clean`); the server keeps what it was sent.
-- **Tolerant reading.** A message's `truth`, its `cites` and a thread's
-  `correction` that cannot be read (a newer or broken shape) are taken as
-  absent, never a failed read: the line is drawn by its words, a broken
-  citation is left out. Inside a fact, `reads`, `confirmed_by.role`,
-  `flags` and `may` have defaults too.
+- **The list** (`#ws-docs`): a search (`#ws-docs-q`, asked of the server
+  as it is typed; an answer to an older ask is dropped), the tags as
+  filter chips (`.ws-doc-filter`, `aria-pressed`; several narrow it), then
+  a row a doc (`ws-doc-row-<slug>`, a link): its title (two lines at
+  most), then its tags, who and when. The orientation is first, "Agents
+  read this first" (`.ws-doc-first`) in place of tags, on an unfiltered
+  first page. More pages: Older docs (`#ws-docs-more`).
+- **A doc** (`/docs/<slug>`, `#ws-doc-page`): the head says Doc, the
+  version, who and when, and holds Edit (`#ws-doc-edit`, the one filled
+  button). The doc: the title (`#ws-doc-title`), its tags, the version
+  line (`#ws-doc-version`: v7 · Ann, 2 h ago · History (7),
+  `#ws-doc-history`), the latest version's why (`#ws-doc-why-line`), the
+  body (`#ws-doc-body`), and at its end Delete this doc (`#ws-doc-delete`,
+  quiet), which asks why first (`#ws-doc-delete-why`). The orientation
+  wears "Agents read this first" and says it cannot be deleted
+  (`#ws-doc-kept`) instead of Delete. A deleted doc says so with its why
+  and Bring it back (`#ws-doc-undelete`).
+- **An old version** (`/docs/<slug>/v/<n>`): read only, under a box that
+  says which version of how many, who saved it and why, with Restore
+  (`#ws-doc-restore`, filled; its why is "Restored v<n>.") and Back to
+  the latest (`#ws-doc-latest`). No Edit, no Delete.
+- **History** (`/docs/<slug>/history`, `#ws-doc-versions`): a row a
+  version (`ws-doc-ver-<n>`), newest first: its number (the newest marked
+  "now"), its why the main line, then who and when and Open (a link to
+  the version).
+- **The editor** (`/docs/<slug>/edit`, `/docs/new`, `#ws-doc-editor`): the
+  head's close (`#ws-doc-discard`) drops the draft; the title
+  (`#ws-doc-title-input`), the tags as toggles (a scope's second gives
+  way to the new one), then a plain textarea (`#ws-doc-body-input`) beside
+  its preview (`#ws-doc-preview`, the same `Workshop.Markdown`) from
+  1024px, as Write | Preview tabs under it; at the foot the why
+  (`#ws-doc-why`, required: Save without it says so and sends nothing)
+  and Save v<n+1> (`#ws-doc-save`); a refusal is said under them
+  (`#ws-doc-save-error`, its room kept). A draft is kept while the page is
+  up: leaving the editor and coming back finds the words. While any draft
+  has unsaved words the page sets `workshopGuard True` and the browser
+  warns before the tab closes; saved, closed or `leave`, it is cleared.
+- **Tags** (`/docs/tags`): the column lists the tags by scope (a group a
+  scope, then those with none), each its dot, its name, what it means and
+  how many docs wear it (`ws-tag-row-<slug>`); picking one opens its form
+  (`#ws-tag-page`: the name, what it means, the colour as eight swatches,
+  Save in the head, Delete this tag with a confirm). New tag opens an
+  empty form.
+- **Live**: the lobby's `{kind: "doc", slug, version}` on an open doc
+  whose latest is older says "A newer version exists (v<n>)" with Read it
+  (`#ws-doc-newer`); in the editor it says so over the text. Nothing else
+  moves.
+- **Words are text.** A doc, a why, a tag and its description are drawn
+  by `Workshop.Markdown` or as plain text, never as HTML; a link is its
+  words (docs/workshop.md, "Reading a doc"). A tag an old version wears
+  that no tag has now is struck through (`.ws-doc-tag.is-gone`).
+- **Legacy lines.** A message of kind `truth` or `dispute` (the knowledge
+  base before docs) is a quiet line by its stored words.
 
 A message of any kind the page does not know is drawn by its words, as
 text.
@@ -676,6 +595,8 @@ must not declare ports with these names.**
 | `workshopFocus : String -> Cmd msg` | Elm to JS: focus an element by id | `Workshop.Page` |
 | `workshopTyping : () -> Cmd msg` | Elm to JS: the reader is typing in the open thread (`typing` up its channel) | `Workshop.Page` |
 | `workshopViewer : String -> Cmd msg` | Elm to JS: the viewer's history entry, `open`, `close`, `forget` | `Workshop.Page` |
+| `workshopGuard : Bool -> Cmd msg` | Elm to JS: a docs draft has unsaved words (`True`: the browser warns before the tab closes) or none | `Workshop.Page` |
+| `workshopReplace : String -> Cmd msg` | Elm to JS: put a local path in place of the address (`history.replaceState`): an old knowledge base address becomes `<base>/docs` | `Workshop.Page` |
 | `workshopIn : (Value -> msg) -> Sub msg` | JS to Elm: `{type, payload}` for channel events (`reactions` and `typing` among them), the lobby's `activity` and the reader's own `pinned`, `joined`, `scrolled`, `pasted`, `viewer-back`, `connection`, `react-who` (a long press on a reaction chip, or null) | `Workshop.Page` |
 | `workshopCameraAnswer : (Value -> msg) -> Sub msg` | JS to Elm: the clipboard read's answer | `Workshop.Camera` |
 | `workshopBell : Bool -> Cmd msg` | Elm to JS: the bell listens to the lobby (`True`) or stops | `Workshop.Bell` |
@@ -776,7 +697,7 @@ tokens must honour `[data-scheme="dark"]` (`color-scheme: dark`, and
 | `--notice` | the menu row's unread dot | `#dcaa52` | `#dcaa52` |
 | `--danger` | a failed send's ring; the bell's count and its rows' unread dot | `#e3453b` | `#e3453b` |
 | `--warning` | the status dot while gating or deploying | `#d9a100` | `#d9a100` |
-| `--warning-fg` | optional: words in the warning's tone ("unconfirmed", "being corrected", "Withheld from agents", a fact's mark); without it the secondary ink. As text, light: 5.26 to 1 on `--surface-page`, 5.78 on `--surface-sunken`, 6.27 on `--surface-raised`; dark: 10.35, 10.81, 9.60 | `#7a5400` | `#e9c46a` |
+| `--warning-fg` | optional: words in the warning's tone (the amber tag's dot falls back to `--warning`); without it the secondary ink. As text, light: 5.26 to 1 on `--surface-page`, 5.78 on `--surface-sunken`, 6.27 on `--surface-raised`; dark: 10.35, 10.81, 9.60 | `#7a5400` | `#e9c46a` |
 | `--success-fg` | an approved card's stamp, its "Live in", the LIVE chip (text) | `#1f7a45` | `#7ad9a2` |
 | `--success-soft` | the same, their ground | `#e4f4e9` | `rgba(122,217,162,.12)` |
 | `--info-soft` | your own bubbles' tint | `#e6f3ff` | `rgba(143,176,255,.12)` |
@@ -830,13 +751,12 @@ The JS finds the page by these ids and classes, which the Elm draws:
 focus), and `<workshop-zoom>` (the viewer's stage). The page also draws
 `#ws-typing`, `#ws-aside-warn`, `#ws-mentions` (inside `.ws-input-box`),
 `#ws-rename-open`, `#ws-who`, `#ws-head-pin`, `ws-pin-<thread id>`, `#ws-react-pick`,
-`ws-react-<message id>` (a message's reaction control), `ws-truth-<message id>`,
-`ws-cited-<message id>`, `ws-cited-toggle-<message id>`, `#ws-strip`, `#ws-strip-toggle`,
-`ws-unpin-<id>`, `#ws-correction`, `#ws-keep`, `ws-ask-*`, `#ws-knowledge`,
-`#ws-truth-page`, `#ws-tab-knowledge`, `#ws-tab-skills`, `#ws-skills`, `#ws-sk-page` and the `ws-kn-*`, `ws-sk-*` and `ws-truth-*` ids inside the pane, `#ws-releases`, `#ws-rel-detail`, `ws-rel-row-<version>`, `#ws-new`, `#ws-new-empty`, `#ws-head-agent`
+`ws-react-<message id>` (a message's reaction control), `#ws-docs`,
+`#ws-tab-docs`, the `ws-doc-*`, `ws-docs-*` and `ws-tag-*` ids of the Docs
+pane, `#ws-tab-skills`, `#ws-skills`, `#ws-sk-page` and the `ws-sk-*` ids inside the pane, `#ws-releases`, `#ws-rel-detail`, `ws-rel-row-<version>`, `#ws-new`, `#ws-new-empty`, `#ws-head-agent`
 (who is listening), `#ws-move` (move the thread), `#ws-agent-open`,
 `#ws-agent-panel` and the `#ws-agent-*`, `#ws-route-*` and `#ws-req-*`
-ids inside it, and `ws-handover-<message id>` (a handover); every message row (a message, a card, a handover, a quiet line, a fact line) carries `data-msg-id="<message id>"`. The bell draws
+ids inside it, and `ws-handover-<message id>` (a handover); every message row (a message, a card, a handover, a quiet line) carries `data-msg-id="<message id>"`. The bell draws
 `#ws-bell`, `#ws-bell-count`, `#ws-bell-panel` and `#ws-bell-*` inside it. Keep them out of the
 host's own markup.
 
@@ -856,9 +776,10 @@ request with `x-csrf-token`:
 | `POST messages/:id/react` | `{reaction}`: the reader's reaction on or off |
 | `GET releases?before=` | the releases |
 | `GET bell?before=` | the bell's entries and count |
-| `GET truths?state=&sort=&q=&tag=&before=`, `GET truths/pinned`, `GET truths/:id` | the Knowledge tab, the strip, a fact's page |
+| `GET docs?q=&tag=&before=`, `GET docs/:slug?v=`, `GET docs/:slug/history` | the docs list, a doc or one version, its history |
+| `POST docs`, `POST docs/:slug`, `/restore`, `/delete`, `/undelete` | a new doc, a save (`base` and `why`), a restore, a delete or its undoing |
+| `GET doc-tags`, `POST doc-tags`, `POST doc-tags/:slug`, `/delete` | the tags: a new one, a change, a delete |
 | `GET skills`, `GET skills/:name` | the skills list and a skill's page |
-| `POST truths/:id/confirm`, `/dispute`, `/dismiss`, `/keep`, `/pin`, `/unpin`, `/retire` | Confirm, Wrong?, Dismiss the flags, Keep it or Withdraw, Pin, Unpin, Retire |
 | `POST bell/read` | `{items: [{kind, subject, at_ms}]}`: what the bell's panel showed, read |
 
 The socket joins `workshop:lobby` (`activity`, and the reader's own
@@ -876,16 +797,10 @@ bin/check-client   # elm make on the harness and the gallery, elm-test, elm-form
 ## The gallery
 
 `elm/gallery/` (dev only: no host compiles it, and nothing in it is
-shipped) draws every knowledge surface with the real page and bell from
-fixtures, in light and dark, with no request leaving it: a born line and
-each of its states, the cited row shut and open, the strip for an owner
-and a member, each Knowledge tab and its empty words, a fact's page for
-an owner and a member and once ended, a correction thread for an owner,
-the disputer and another member, open and resolved, "Wrong?" open and
-refused, the bell's fact entries and the list's correction row, and the
-page with facts off. It answers a few presses itself as the server would
-(Confirm, Dispute, Keep it, Retire, a pin or unpin: a refusal or a
-confirmation), so a state can be measured before and after it changes
+shipped) draws the Docs surfaces with the real page from fixtures, in
+light and dark, with no request leaving it: the list, a doc, an old
+version, the history, the editor (writing and previewing), the
+orientation, a tag's form and a new doc
 (its page's own focus moves, a port, are not run there). It is built
 from `elm/gallery/Gallery.elm` by `bin/gallery` into
 `elm/gallery/gallery.js` (ignored by git); neither `elm/` nor
