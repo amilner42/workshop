@@ -3,15 +3,24 @@ defmodule Workshop.Queries.Runner do
   One run of a saved query against the host's database (docs/workshop.md,
   "Queries", How a query runs). On one checked-out connection:
 
-      BEGIN
+      BEGIN                                    -- the prepare, alone
+      SET TRANSACTION READ ONLY; SET LOCAL ... (the settings below)
+      SAVEPOINT; PREPARE s_<tag> AS <the saved SQL>; RELEASE; DEALLOCATE s_<tag>
+      ROLLBACK
+      BEGIN                                    -- the run
       SET TRANSACTION READ ONLY
       SET LOCAL statement_timeout = <the run's timeout>
       SET LOCAL lock_timeout = '1s'
       SET LOCAL idle_in_transaction_session_timeout = <timeout + 5 s>
+      SAVEPOINT
       SELECT <each row's JSON text while the running total is within 1 MB>
-        FROM (<the saved SQL>) AS workshop_query LIMIT 1001           -- one prepared statement
+        FROM (<the saved SQL>) AS workshop_query LIMIT 1001     -- one prepared statement
+      RELEASE, or ROLLBACK TO the savepoint after an error or a timeout
+      SELECT pg_advisory_unlock_all()          -- session locks it took
       ROLLBACK
-      SELECT pg_advisory_unlock_all()                                -- session locks it took
+
+  Every statement of a transaction reaches one server connection, so a
+  transaction pooler (pgbouncer in transaction mode) is supported.
 
   The statement goes through the extended protocol (a single unnamed
   prepared statement), which cannot carry a second statement; wrapped as
@@ -50,6 +59,11 @@ defmodule Workshop.Queries.Runner do
     outcome =
       repo.checkout(
         fn ->
+          # The guard's catalog query is a statement of its own, outside the
+          # run's transactions: behind a transaction pooler it may reach
+          # another server connection, but always as the same login role,
+          # and what it reads (that role's attributes, memberships and
+          # grants) is the role's, not the connection's.
           case Workshop.Queries.Guard.check(repo, fn sql, params -> repo.query(sql, params) end) do
             {:off, sentence} -> {:off, sentence}
             {:ok, _warnings} -> transact(repo, sql, timeout)
@@ -80,7 +94,9 @@ defmodule Workshop.Queries.Runner do
     end
   end
 
-  # The run's settings, first in each transaction.
+  # The run's settings, first in each transaction and only for it (`SET
+  # TRANSACTION`, `SET LOCAL`): nothing is set on the session, so nothing
+  # depends on a later transaction reaching the same server connection.
   defp settings!(repo, timeout) do
     repo.query!("SET TRANSACTION READ ONLY", [])
     repo.query!("SET LOCAL statement_timeout = #{timeout}", [])
@@ -94,6 +110,15 @@ defmodule Workshop.Queries.Runner do
   # ends before the run's opens, so a lock analysis takes is gone in
   # milliseconds: one statement, or refused. Parsing alone, its
   # parentheses are balanced, so it cannot close the wrapper around it.
+  #
+  # A prepared statement is the session's and a ROLLBACK does not undo it,
+  # so PREPARE and DEALLOCATE are in this one transaction (one server
+  # connection, even behind a transaction pooler). A PREPARE that fails
+  # leaves nothing (its savepoint is rolled back). A transaction killed
+  # between the two leaves the name on that server connection until it
+  # closes: the connection is dropped on a kill (and a pooler closes a
+  # server connection whose client left mid-transaction), and the name is
+  # random, so nothing could ever run or collide with it.
   def prepared(repo, sql, tag, timeout) do
     prepare = "PREPARE s_#{tag} AS "
 
@@ -102,7 +127,11 @@ defmodule Workshop.Queries.Runner do
         fn ->
           settings!(repo, timeout)
 
-          case repo.query(prepare <> Queries.body(sql), [], timeout: timeout + 1_000, log: false) do
+          case repo.query(prepare <> Queries.body(sql), [],
+                 timeout: timeout + 1_000,
+                 log: false,
+                 mode: :savepoint
+               ) do
             {:ok, _} ->
               repo.query!("DEALLOCATE s_#{tag}", [], log: false)
               repo.rollback(:ok)
@@ -120,26 +149,35 @@ defmodule Workshop.Queries.Runner do
     end
   end
 
+  # The run: every statement in one transaction, so one server connection
+  # even behind a transaction pooler. The saved query runs under a
+  # savepoint (`mode: :savepoint`): whether it answers, fails or is
+  # cancelled by the statement timeout, the transaction is usable after
+  # it, and `pg_advisory_unlock_all()` then releases any session-level
+  # advisory lock the query took, before the final ROLLBACK (which does
+  # not undo the unlock: advisory session locks are not transactional).
   defp wrapped_run(repo, sql, tag, timeout) do
     answer =
       repo.transaction(
         fn ->
           settings!(repo, timeout)
 
-          case repo.query(Queries.wrapped(sql, tag), [], timeout: timeout + 1_000, log: false) do
-            {:ok, result} ->
-              repo.rollback({:ok, result})
+          outcome =
+            case repo.query(Queries.wrapped(sql, tag), [],
+                   timeout: timeout + 1_000,
+                   log: false,
+                   mode: :savepoint
+                 ) do
+              {:ok, result} -> {:ok, result}
+              {:error, error} -> {:error, error, String.length(Queries.wrapper_prefix(tag))}
+            end
 
-            {:error, error} ->
-              repo.rollback({:error, error, String.length(Queries.wrapper_prefix(tag))})
-          end
+          repo.query!("SELECT pg_advisory_unlock_all()", [])
+          repo.rollback(outcome)
         end,
         timeout: timeout + 2_000
       )
 
-    # A session-level advisory lock outlives the rollback: never
-    # hand the connection back holding one.
-    repo.query("SELECT pg_advisory_unlock_all()", [])
     answer
   end
 

@@ -201,11 +201,30 @@ show ctx at model =
             else
                 ( model, Cmd.none )
 
+        -- What was typed stays when the views (or the tags) arrive after it.
         ViewNew ->
-            ( { model | form = Just (formOf Nothing) }, Cmd.none )
+            case model.form of
+                Just f ->
+                    if f.original == Nothing then
+                        ( model, Cmd.none )
+
+                    else
+                        ( { model | form = Just (formOf Nothing) }, Cmd.none )
+
+                Nothing ->
+                    ( { model | form = Just (formOf Nothing) }, Cmd.none )
 
         ViewEdit slug ->
-            ( { model | form = Maybe.map (Just >> formOf) (current model slug) }, Cmd.none )
+            case model.form of
+                Just f ->
+                    if f.original == Just slug then
+                        ( model, Cmd.none )
+
+                    else
+                        ( { model | form = Maybe.map (Just >> formOf) (current model slug) }, Cmd.none )
+
+                Nothing ->
+                    ( { model | form = Maybe.map (Just >> formOf) (current model slug) }, Cmd.none )
 
         _ ->
             ( model, Cmd.none )

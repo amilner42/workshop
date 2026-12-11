@@ -4,6 +4,26 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.12.2
+
+From the first host's fitting.
+
+- **Connection poolers in transaction mode** (docs/host.md, "Connection
+  poolers"). Every statement of a run but the role check is now inside a
+  transaction: the query runs under a savepoint, and
+  `pg_advisory_unlock_all()` runs in the same transaction after it,
+  whether it answered, failed or timed out (before, the unlock ran after
+  the rollback, which a transaction pooler may send to another server
+  connection, leaving a query's session advisory lock held). PREPARE and
+  DEALLOCATE share one transaction too.
+- **Queries off**: nothing offers Run or Run again; members and builders
+  read "Queries are switched off for this app.", owners and the deployer
+  the reason and the pointer to docs/host.md.
+- A new view's name typed before the views or the tags arrive (a direct
+  load of `/docs/views/new`) is kept.
+- On narrow screens the board's List | Board has ids of its own,
+  `#ws-board-layout-list` and `#ws-board-layout-board` (docs/client.md).
+
 ## 0.12.1
 
 Two small fixes from review.

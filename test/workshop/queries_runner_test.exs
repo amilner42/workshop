@@ -654,4 +654,106 @@ defmodule Workshop.QueriesRunnerTest do
     assert Runner.run(sql) == {:error, Workshop.Queries.not_a_query()}
     assert {:ok, %{rows: [[1]]}} = Runner.run("-- the count\rSELECT 1 AS n")
   end
+
+  # ---------- Connection poolers (0.12.2) ----------
+
+  # Advisory locks held by any backend of the query role, seen from the
+  # administrator's connection.
+  defp role_advisory_locks do
+    R.query!(
+      "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid " <>
+        "WHERE l.locktype = 'advisory' AND a.usename = 'ws_query_test'",
+      []
+    ).rows
+  end
+
+  # Prepared statements on every connection of the query pool, each checked
+  # out at once so each is a different connection.
+  defp pool_prepared do
+    1..6
+    |> Enum.map(fn _ ->
+      Task.async(fn ->
+        Workshop.QueryTestRepo.checkout(fn ->
+          [[n]] =
+            Workshop.QueryTestRepo.query!("SELECT count(*) FROM pg_prepared_statements", []).rows
+
+          Process.sleep(150)
+          n
+        end)
+      end)
+    end)
+    |> Enum.map(&Task.await/1)
+    |> Enum.sum()
+  end
+
+  test "a session advisory lock a query takes is released inside its own transaction: answered, failed or timed out" do
+    assert role_advisory_locks() == [[0]]
+
+    assert {:ok, %{rows: [[1]]}} =
+             Runner.run("SELECT 1 AS n FROM (SELECT pg_advisory_lock(4201)) x")
+
+    assert role_advisory_locks() == [[0]]
+
+    assert {:error, sentence} =
+             Runner.run("SELECT pg_advisory_lock(4202)::text || (1 / 0)::text AS x")
+
+    assert sentence =~ "division by zero"
+    assert role_advisory_locks() == [[0]]
+
+    assert {:error, sentence} =
+             Runner.run("SELECT pg_advisory_lock(4203)::text AS l, pg_sleep(3) AS z")
+
+    assert sentence =~ "ran past"
+    assert role_advisory_locks() == [[0]]
+
+    # A failed prepare and a good one leave no prepared statement anywhere.
+    assert {:error, _} = Runner.run("SELECT nothing_here")
+    assert pool_prepared() == 0
+  end
+
+  test "every statement of a run but the role check is inside a transaction (one server connection behind a pooler)" do
+    me = self()
+    id = "runner-statements-#{System.unique_integer()}"
+
+    :telemetry.attach(
+      id,
+      [:workshop, :query_test_repo, :query],
+      fn _, _, meta, _ ->
+        send(me, {:statement, String.slice(meta.query, 0, 40)})
+      end,
+      nil
+    )
+
+    try do
+      assert {:ok, _} = Runner.run("SELECT 1 AS n FROM (SELECT pg_advisory_lock(4204)) x")
+    after
+      :telemetry.detach(id)
+    end
+
+    # The guard's catalog query first (role facts, any connection of the
+    # role will do); then two transactions and nothing outside them.
+    assert ["WITH r AS" <> _ | statements] = collect([])
+    assert [prepare, run] = transactions(statements, [])
+    assert Enum.any?(prepare, &String.starts_with?(&1, "PREPARE s_"))
+    assert Enum.any?(prepare, &String.starts_with?(&1, "DEALLOCATE s_"))
+    assert List.last(run) == "SELECT pg_advisory_unlock_all()"
+  end
+
+  # Statements grouped by transaction; a statement outside one fails.
+  defp transactions([], acc), do: Enum.reverse(acc)
+
+  defp transactions(["begin" | rest], acc) do
+    {inside, ["rollback" | after_it]} =
+      Enum.split_while(rest, &(&1 not in ["rollback", "commit"]))
+
+    transactions(after_it, [inside | acc])
+  end
+
+  defp collect(acc) do
+    receive do
+      {:statement, q} -> collect([q | acc])
+    after
+      100 -> Enum.reverse(acc)
+    end
+  end
 end

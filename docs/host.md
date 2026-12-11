@@ -992,6 +992,36 @@ Each run holds one connection of that repo's pool for at most the
 timeout plus 2 s; with `query_concurrency` at 2, charts take at most two
 connections of a node's pool.
 
+### Connection poolers
+
+Transaction pooling (pgbouncer in `pool_mode = transaction`, and poolers
+like it) is supported from 0.12.2. The host's repo must already use
+unnamed prepared statements (`prepare: :unnamed`), as Ecto requires
+behind such a pooler. What the library guarantees:
+
+- every statement of a run but the role check is inside one of two
+  transactions (the prepare's, the run's), so each transaction reaches one
+  server connection: the read-only setting and the timeouts (`SET
+  TRANSACTION`, `SET LOCAL`), the PREPARE and its DEALLOCATE, the query,
+  and `pg_advisory_unlock_all()`. Nothing is set on the session;
+- a session advisory lock a saved query takes is released inside the
+  run's transaction, whether the query answered, failed or ran past its
+  timeout (it runs under a savepoint), so no pooled server connection is
+  left holding one (Ecto's migration lock is an advisory lock);
+- the role check (`Workshop.Queries.Guard`) is a statement of its own and
+  may reach another server connection, but always as the same login role;
+  what it reads is the role's (attributes, memberships, grants), not the
+  connection's. A host that runs `SET ROLE` at session level behind a
+  transaction pooler gets no such guarantee for its own queries either;
+- a run that is killed (2 s past its timeout) drops its client
+  connection mid-transaction. With no pooler the backend ends, and with it
+  every lock and prepared statement. Behind a transaction pooler the
+  pooler cannot hand on a server connection in an unknown transaction
+  state: pgbouncer closes it, which ends that backend the same way. A
+  prepared statement left by a kill between PREPARE and DEALLOCATE has a
+  random 64-bit name and dies with its connection. This last case is
+  reasoned, not tested: the suite has no pooler.
+
 ### Fencing queries
 
 **Queries refuse to run** (no override) when the repo's role is:

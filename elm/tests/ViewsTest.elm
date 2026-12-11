@@ -121,6 +121,8 @@ board =
                         , Query.find [ id "ws-board-col-none" ] >> Query.has [ text "none", text "Doc 99" ]
                         , Query.find [ id "ws-views-row" ] >> Query.find [ class "is-on" ] >> Query.has [ text "Work board" ]
                         , Query.find [ id "ws-layout-board" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-current" "page") ]
+                        , Query.find [ id "ws-board-layout-board" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-current" "page") ]
+                        , Query.find [ id "ws-board-layout-list" ] >> Query.has [ attribute (Html.Attributes.href "/workshop/docs?view=work-board&layout=list") ]
                         , Query.find [ id "ws-view-edit" ] >> Query.has [ attribute (Html.Attributes.href "/workshop/docs/views/work-board/edit") ]
                         , Query.has [ text "Grouped by status" ]
                         , Query.hasNot [ id "ws-board-capped" ]
@@ -171,6 +173,19 @@ form =
                         , Query.has [ text "Board", text "Save view" ]
                         , Query.find [ id "ws-view-delete" ] >> Query.has [ text "Delete this view" ]
                         ]
+        , test "on a direct load of a new view, a name typed before the views and the tags arrive stays" <|
+            \_ ->
+                Page.init config (Route.Docs ViewNew)
+                    |> Tuple.first
+                    |> step (Tick (Time.millisToPosix 1795000000000))
+                    |> step (GotListing (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [], skills = 0 }))
+                    |> step (DocsMsg (Docs.ViewsMsg (V.Name "My board")))
+                    |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok [ workBoard ]))))
+                    |> step (DocsMsg (Docs.GotTags (Ok [ { slug = "status:todo", description = "Not started.", color = "grey", position = Just 1, count = 0 } ])))
+                    |> Page.view
+                    |> Query.fromHtml
+                    |> Query.find [ id "ws-view-name" ]
+                    |> Query.has [ attribute (Html.Attributes.value "My board") ]
         , test "grouping by nothing leaves List alone" <|
             \_ ->
                 start (ViewEdit "work-board")

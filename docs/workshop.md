@@ -1060,9 +1060,11 @@ writer's day of query versions is capped as docs' are (500, 300, 100).
 ### How a query runs
 
 First, once a node, the library asks the database what its role may
-do, and **queries are off** (a plain sentence on the Queries page, in each
-chart, at the run door as 409 `queries_off`, and `bin/workshop query run`
-exits 16; no switch overrides it) when that role is a superuser, has
+do, and **queries are off** (on the Queries page, in each chart, at the
+run door as 409 `queries_off`, and `bin/workshop query run` exits 16; no
+switch overrides it, and nothing offers Run or Run again; members and
+builders read "Queries are switched off for this app.", owners and the
+deployer the reason and the pointer to docs/host.md) when that role is a superuser, has
 REPLICATION, is a member of `pg_read_server_files`,
 `pg_write_server_files`, `pg_execute_server_program`,
 `pg_signal_backend`, `pg_monitor`, `pg_read_all_data` or
@@ -1088,15 +1090,22 @@ repo (or `query_repo`), two transactions:
     SET LOCAL statement_timeout = <5 s, or less: query_timeout_ms>
     SET LOCAL lock_timeout = '1s'
     SET LOCAL idle_in_transaction_session_timeout = <timeout + 5 s>
-    PREPARE s_<fresh> AS <the saved SQL>; DEALLOCATE s_<fresh>
+    SAVEPOINT; PREPARE s_<fresh> AS <the saved SQL>; RELEASE
+    DEALLOCATE s_<fresh>
     ROLLBACK
     BEGIN                                     -- the run, the same settings
     ...
+    SAVEPOINT
     SELECT <each row as its JSON text, while the running total of
             bytes is within 1 MB>
       FROM (<the saved SQL>) AS workshop_query LIMIT 1001
-    ROLLBACK
+    RELEASE, or ROLLBACK TO the savepoint after an error or a timeout
     SELECT pg_advisory_unlock_all()
+    ROLLBACK
+
+Every statement but the role check is inside one of the two
+transactions, so a transaction pooler is supported (docs/host.md,
+"Connection poolers").
 
 - **One statement, unable to reach the wrapper.** The saved SQL is first
   prepared on its own and never executed (parsed and analysed: one round
