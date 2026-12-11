@@ -4,6 +4,18 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.12.1
+
+Two small fixes from review.
+
+- The first-word check ends a `--` comment at a carriage return as well
+  as a newline, as Postgres does, and a lone `\r` in saved SQL becomes a
+  newline: `-- x\rDELETE ...` is refused before the database sees it.
+- A board shows at most 50 tag columns (then `none`), saying "Showing
+  the first 50 of N" past that (`tags_in_scope` on the wire), and counts
+  its columns in one grouped query: a board is at most 52 queries, not
+  two a tag.
+
 ## 0.12.0
 
 **Saved views and boards** (docs/workshop.md, "Views"; docs/client.md,

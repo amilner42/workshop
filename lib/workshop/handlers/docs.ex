@@ -133,6 +133,8 @@ defmodule Workshop.Handlers.Docs do
   # ---------- Views ----------
 
   @board_page 20
+  # At most this many tag columns on a board (and then "none").
+  @board_columns 50
 
   # `GET docs?view=&column=&offset=&q=&tag=`: the docs a saved view shows,
   # its order, paged by offset; `column` (a tag of its scope, or `none`)
@@ -225,8 +227,13 @@ defmodule Workshop.Handlers.Docs do
         Store.tags()
         |> Enum.filter(&(Docs.scope(&1.slug) == view.group_by))
 
+      # A board's columns are capped: a list query each, and one grouped
+      # count for them all.
+      shown = Enum.take(scoped, @board_columns)
+      counts = Store.view_counts(base, view.group_by)
+
       columns =
-        Enum.map(scoped, fn t -> {t.slug, t.description, t.color, {:tag, t.slug}} end) ++
+        Enum.map(shown, fn t -> {t.slug, t.description, t.color, {:tag, t.slug}} end) ++
           [{"none", "No #{view.group_by} tag", "grey", {:none, view.group_by}}]
 
       json =
@@ -238,13 +245,17 @@ defmodule Workshop.Handlers.Docs do
             {"tag", slug},
             {"description", description},
             {"color", color},
-            {"count", Store.view_count(o)},
+            {"count", Map.get(counts, slug, 0)},
             {"docs", page |> Enum.take(@board_page) |> Enum.map(&item_json/1)},
             {"more", if(length(page) > @board_page, do: Integer.to_string(@board_page))}
           ])
         end)
 
-      {:ok, ok(note(who) ++ [{"view", view_json(view)}, {"columns", json}])}
+      {:ok,
+       ok(
+         note(who) ++
+           [{"view", view_json(view)}, {"columns", json}, {"tags_in_scope", length(scoped)}]
+       )}
     end
   end
 

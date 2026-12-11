@@ -106,6 +106,7 @@ board =
                                             , { tag = "status:review", count = 0, docs = [], more = Nothing }
                                             , { tag = "none", count = 1, docs = [ card 99 ], more = Nothing }
                                             ]
+                                        , inScope = 2
                                         }
                                     )
                                 )
@@ -122,7 +123,30 @@ board =
                         , Query.find [ id "ws-layout-board" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-current" "page") ]
                         , Query.find [ id "ws-view-edit" ] >> Query.has [ attribute (Html.Attributes.href "/workshop/docs/views/work-board/edit") ]
                         , Query.has [ text "Grouped by status" ]
+                        , Query.hasNot [ id "ws-board-capped" ]
                         ]
+        , test "a scope past the board's 50 columns says so" <|
+            \_ ->
+                start (DocView "work-board" Nothing)
+                    |> step
+                        (DocsMsg
+                            (Docs.ViewsMsg
+                                (V.GotBoard "work-board"
+                                    (Ok
+                                        { slug = "work-board"
+                                        , columns =
+                                            List.map (\i -> { tag = "step:s" ++ String.fromInt i, count = 0, docs = [], more = Nothing }) (List.range 1 50)
+                                                ++ [ { tag = "none", count = 0, docs = [], more = Nothing } ]
+                                        , inScope = 53
+                                        }
+                                    )
+                                )
+                            )
+                        )
+                    |> Page.view
+                    |> Query.fromHtml
+                    |> Query.find [ id "ws-board-capped" ]
+                    |> Query.has [ text "Showing the first 50 of 53" ]
         , test "the list layout of the same view shows no board" <|
             \_ ->
                 start (DocView "work-board" (Just False))

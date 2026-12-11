@@ -1026,7 +1026,7 @@ was not built).
 | `POST doc-views/:slug` | the same fields, a field left out keeping its value |
 | `POST doc-views/:slug/delete` | `{}` |
 | `GET docs?view=&column=&offset=&q=&tag=` | the docs a view shows, in its order, `{docs, more, count}` paged by `offset` (`more`: the next offset); `column` (a tag of its scope, or `none`) narrows to one board column |
-| `GET docs-board?view=&q=&tag=` | `{view, columns: [{tag, description, color, count, docs, more}]}` |
+| `GET docs-board?view=&q=&tag=` | `{view, columns: [{tag, description, color, count, docs, more}], tags_in_scope}`: at most 50 tag columns (in the tags' order), then `none`; past 50 the board says "Showing the first 50 of N". One list query a column and one grouped count for all |
 
 Agents get `note` on each. The rows (v14): `workshop_doc_views`: `slug`
 (unique), `name`, `tags`, `edited_days`, `group_by`, `sort`, `layout`,

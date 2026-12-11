@@ -159,6 +159,23 @@ defmodule Workshop.Docs.Store do
     n
   end
 
+  @doc """
+  How many docs `view_list/1` would show in each column of a board grouped
+  by `scope`, in one grouped query: `%{tag => n}`, `"none"` for docs with
+  no tag of the scope (a doc carries at most one tag of a scope).
+  """
+  def view_counts(%{} = o, scope) do
+    {where, params} = view_where(Map.put(o, :column, nil))
+
+    query!(
+      "SELECT coalesce(s.x, 'none'), count(*) FROM workshop_docs d " <>
+        "LEFT JOIN LATERAL (SELECT x FROM unnest(d.tags) x WHERE x LIKE $5 || ':%' LIMIT 1) s ON true " <>
+        "WHERE #{where} GROUP BY 1",
+      params ++ [scope]
+    ).rows
+    |> Map.new(fn [tag, n] -> {tag, n} end)
+  end
+
   defp view_where(o) do
     {column_sql, column_params} =
       case o[:column] do

@@ -234,4 +234,46 @@ defmodule Workshop.Web.ViewsTest do
 
     assert length(person_get(owner, "/doc-views") |> ok!() |> Map.fetch!("views")) == 50
   end
+
+  test "a board shows at most 50 tag columns, says how many there are, and its counts match the columns" do
+    owner = account("owner")
+    # Made in the store: past the doors' minute of tag writes.
+    for i <- 1..53,
+        do:
+          {:ok, _} =
+            Workshop.Docs.Store.create_tag(
+              "step:s#{String.pad_leading(to_string(i), 2, "0")}",
+              "A step.",
+              "grey",
+              owner.id
+            )
+
+    for i <- 1..3, do: doc!(owner, "In s01 #{i}", ["step:s01"])
+    doc!(owner, "In s52", ["step:s52"])
+    doc!(owner, "No step", [])
+
+    _ =
+      person_post(owner, "/doc-views", %{
+        "name" => "Steps",
+        "group_by" => "step",
+        "layout" => "board"
+      })
+      |> ok!()
+
+    board = person_get(owner, "/docs-board?view=steps") |> ok!()
+    assert board["tags_in_scope"] == 53
+    assert length(board["columns"]) == 51
+    assert List.last(board["columns"])["tag"] == "none"
+    refute Enum.any?(board["columns"], &(&1["tag"] == "step:s52"))
+
+    # Each column's count is what paging that column alone finds.
+    for c <- board["columns"] do
+      page = person_get(owner, "/docs?view=steps&column=#{c["tag"]}") |> ok!()
+      assert c["count"] == page["count"], c["tag"]
+    end
+
+    assert Enum.find(board["columns"], &(&1["tag"] == "step:s01"))["count"] == 3
+    # none: the doc with no step.
+    assert List.last(board["columns"])["count"] == 1
+  end
 end
