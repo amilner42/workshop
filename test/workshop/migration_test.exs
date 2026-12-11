@@ -12,7 +12,7 @@ defmodule Workshop.MigrationTest do
   use ExUnit.Case, async: false
 
   # The newest migration version: the one place this file names it.
-  @newest 12
+  @newest 13
 
   alias Workshop.MigrationRepo, as: Repo
 
@@ -858,5 +858,35 @@ defmodule Workshop.MigrationTest do
     assert version(db) == [["11"]]
     assert shape(db) == v11
     assert q(db, "SELECT count(*) FROM users") == [[1]]
+  end
+
+  test "v13 adds the saved queries' table alone; its checks hold; down refuses a saved query" do
+    db = fresh("workshop_test_migration_v13")
+    run(db, [{0, Workshop.UsersMigration}, {1, Workshop.LibraryMigrationV12DropData}], :up)
+    v12 = shape(db)
+
+    run(db, [{2, Workshop.LibraryMigrationV13}], :up)
+    assert version(db) == [["13"]]
+    assert Enum.reject(shape(db).columns, &(hd(&1) == "workshop_queries")) == v12.columns
+
+    insert = fn name, desc ->
+      q(
+        db,
+        "INSERT INTO workshop_queries (base_id, version, name, description, sql, why, actor_kind, inserted_at) " <>
+          "VALUES (1, 1, '#{name}', '#{desc}', 'SELECT 1', 'w', 'deployer', now())"
+      )
+    end
+
+    assert_raise Postgrex.Error, fn -> insert.("Bad", "d") end
+    assert_raise Postgrex.Error, fn -> insert.("1x", "d") end
+    assert_raise Postgrex.Error, fn -> insert.("ok", "a\tb") end
+    insert.("ok", "d")
+
+    error =
+      assert_raise Workshop.Migration.DataError, fn ->
+        run(db, [{2, Workshop.LibraryMigrationV13}], :down, to: 2)
+      end
+
+    assert error.message =~ "workshop_queries"
   end
 end

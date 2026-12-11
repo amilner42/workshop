@@ -1,12 +1,37 @@
 import Config
 
+# The tests' Postgres user: postgres, or WORKSHOP_TEST_PG_USER (and
+# _PASSWORD). It needs CREATEDB; the query tests that need more (a role of
+# their own, a superuser, extensions) are skipped, and said so, when it
+# lacks it (test/test_helper.exs).
+pg_user = System.get_env("WORKSHOP_TEST_PG_USER", "postgres")
+pg_password = System.get_env("WORKSHOP_TEST_PG_PASSWORD", "postgres")
+
 config :workshop, Workshop.TestRepo,
-  username: "postgres",
-  password: "postgres",
+  username: pg_user,
+  password: pg_password,
   hostname: "localhost",
   database: "workshop_test#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: 20
+
+# Saved queries run as a plain role made for the tests (test_helper.exs),
+# as docs/host.md's fence asks; a superuser is refused outright.
+config :workshop, Workshop.QueryTestRepo,
+  username: "ws_query_test",
+  password: "ws_query_test",
+  hostname: "localhost",
+  database: "workshop_test#{System.get_env("MIX_TEST_PARTITION")}",
+  pool_size: 6
+
+# The tests' own user outside the sandbox, for the query tests' tables and
+# grants, and (when it is a superuser) to show a superuser's queries refused.
+config :workshop, Workshop.QueryAdminRepo,
+  username: pg_user,
+  password: pg_password,
+  hostname: "localhost",
+  database: "workshop_test#{System.get_env("MIX_TEST_PARTITION")}",
+  pool_size: 2
 
 config :workshop, Workshop.TestEndpoint,
   url: [host: "localhost"],
@@ -26,8 +51,11 @@ config :workshop,
   # Its secret and public origin are set only by the tests that use it.
   telegram_http: Workshop.TestTelegram,
   telegram_tuning: [backoff_ms: 5, max_wait_ms: 50, timeout_ms: 1_000],
-  # The knowledge base on (docs/host.md, "Truths (v10)"); a test turns it off.
-  truths: true
+  # Saved queries run on a repo of their own, outside the sandbox (a run
+  # is its own read-only transaction, which a sandbox's savepoint cannot
+  # be), with a short timeout so the slow cases stay quick.
+  query_repo: Workshop.QueryTestRepo,
+  query_timeout_ms: 1_000
 
 config :phoenix, :json_library, Jason
 config :logger, level: :warning

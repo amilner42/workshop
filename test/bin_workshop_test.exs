@@ -770,6 +770,121 @@ defmodule Workshop.BinWorkshopTest do
       end
     end
 
+    @tag :pg_query_role
+    test "queries: new, get, put, history, restore, run (rows as JSON lines, cut said), delete",
+         c do
+      Workshop.Queries.Runs.clear()
+      note = Workshop.Queries.note()
+      sql = Path.join(c.config, "q.sql")
+      File.write!(sql, "SELECT g AS n FROM generate_series(1, 3) g\n")
+
+      {out, 0} =
+        live(c, [
+          "query",
+          "new",
+          "three",
+          "--description",
+          "Three rows.",
+          "--why",
+          "A start.",
+          "--file",
+          sql
+        ])
+
+      assert %{"query" => %{"name" => "three", "version" => 1}, "note" => ^note} =
+               Jason.decode!(out)
+
+      {out, 0} = live(c, ["query", "run", "three"])
+      lines = out |> String.split("\n", trim: true) |> Enum.map(&Jason.decode!/1)
+
+      assert [%{"note" => ^note}, %{"columns" => ["n"]}, [1], [2], [3], %{"truncated" => false}] =
+               lines
+
+      {_, 0} =
+        live(c, [
+          "query",
+          "put",
+          "three",
+          "--base",
+          "1",
+          "--why",
+          "Many.",
+          "--text",
+          "SELECT g FROM generate_series(1, 5000) g"
+        ])
+
+      {out, 0} = live(c, ["query", "run", "three", "--fresh"])
+
+      assert out
+             |> String.split("\n", trim: true)
+             |> List.last()
+             |> Jason.decode!()
+             |> Map.fetch!("truncated")
+
+      {out, 0} = live(c, ["query", "get", "three", "--version", "1", "--raw"])
+      assert out == note <> "\nSELECT g AS n FROM generate_series(1, 3) g\n"
+
+      {out, 0} = live(c, ["query", "history", "three"])
+      assert Enum.map(Jason.decode!(out)["versions"], & &1["why"]) == ["Many.", "A start."]
+
+      {_, 0} = live(c, ["query", "restore", "three", "--version", "1", "--why", "Back."])
+
+      {_, 0} =
+        live(c, [
+          "query",
+          "put",
+          "three",
+          "--base",
+          "3",
+          "--why",
+          "Broken.",
+          "--text",
+          "SELECT * FROM nothing_here"
+        ])
+
+      # The error can carry a row's value: the note comes first there too.
+      assert {out, 5} = live(c, ["query", "run", "three"])
+      assert [note, error] = out |> String.split("\n", trim: true) |> Enum.map(&Jason.decode!/1)
+      assert note["note"] =~ "data"
+      assert error["error"] =~ "nothing_here"
+
+      {out, 0} = live(c, ["queries"])
+      assert [%{"name" => "three"}] = Jason.decode!(out)["queries"]
+      {_, 0} = live(c, ["query", "delete", "three", "--why", "Done."])
+      assert {_, 2} = live(c, ["query", "get", "Not-A-Name"])
+      assert {_, 4} = live(c, ["query", "get", "missing"])
+    end
+
+    @tag :pg_superuser
+    test "queries off on this database role: query run prints why and exits 16", c do
+      sql = Path.join(c.config, "q.sql")
+      File.write!(sql, "SELECT 1 AS n\n")
+
+      {_, 0} =
+        live(c, [
+          "query",
+          "new",
+          "one",
+          "--description",
+          "One.",
+          "--why",
+          "A start.",
+          "--file",
+          sql
+        ])
+
+      Application.put_env(:workshop, :query_repo, Workshop.QueryAdminRepo)
+      Workshop.Queries.Runs.clear()
+
+      try do
+        assert {out, 16} = live(c, ["query", "run", "one"])
+        assert out =~ "Queries are off: this app connects to its database as a superuser."
+      after
+        Application.put_env(:workshop, :query_repo, Workshop.QueryTestRepo)
+        Workshop.Queries.Guard.forget(Workshop.QueryAdminRepo)
+      end
+    end
+
     test "the loop: send, wait, a card, its answer, approved, spend, withdraw, a release", c do
       owner = account("owner")
       member = account("member")

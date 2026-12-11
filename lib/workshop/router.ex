@@ -147,6 +147,37 @@ defmodule Workshop.Router do
 
         post "/doc-tags/:slug/delete", Workshop.Web.DocsController, :delete_tag,
           private: %{workshop_agent_kinds: :both}
+
+        # Saved queries (docs/workshop.md, "Queries"): both kinds.
+        get "/queries", Workshop.Web.QueriesController, :list,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/queries", Workshop.Web.QueriesController, :create,
+          private: %{workshop_agent_kinds: :both}
+
+        get "/queries/:name", Workshop.Web.QueriesController, :show,
+          private: %{workshop_agent_kinds: :both}
+
+        get "/queries/:name/history", Workshop.Web.QueriesController, :history,
+          private: %{workshop_agent_kinds: :both}
+
+        get "/queries/:name/docs", Workshop.Web.QueriesController, :docs,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/queries/:name", Workshop.Web.QueriesController, :save,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/queries/:name/restore", Workshop.Web.QueriesController, :restore,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/queries/:name/delete", Workshop.Web.QueriesController, :delete,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/queries/:name/undelete", Workshop.Web.QueriesController, :undelete,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/queries/:name/run", Workshop.Web.QueriesController, :run,
+          private: %{workshop_agent_kinds: :both}
       end
 
       scope @workshop_path, alias: false do
@@ -203,6 +234,16 @@ defmodule Workshop.Router do
         post "/doc-tags", Workshop.Web.DocsController, :create_tag
         post "/doc-tags/:slug", Workshop.Web.DocsController, :update_tag
         post "/doc-tags/:slug/delete", Workshop.Web.DocsController, :delete_tag
+        get "/queries", Workshop.Web.QueriesController, :list
+        post "/queries", Workshop.Web.QueriesController, :create
+        get "/queries/:name", Workshop.Web.QueriesController, :show
+        get "/queries/:name/history", Workshop.Web.QueriesController, :history
+        get "/queries/:name/docs", Workshop.Web.QueriesController, :docs
+        post "/queries/:name", Workshop.Web.QueriesController, :save
+        post "/queries/:name/restore", Workshop.Web.QueriesController, :restore
+        post "/queries/:name/delete", Workshop.Web.QueriesController, :delete
+        post "/queries/:name/undelete", Workshop.Web.QueriesController, :undelete
+        post "/queries/:name/run", Workshop.Web.QueriesController, :run
         get "/skills", Workshop.Web.SkillsController, :list
         get "/skills/:name", Workshop.Web.SkillsController, :show
       end

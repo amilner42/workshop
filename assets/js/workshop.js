@@ -19,6 +19,7 @@
 // file imports nothing from npm and resolves from any directory.
 import { installWorkshopPaste } from "./workshop_camera.js";
 import { installWorkshopViewer } from "./workshop_viewer.js";
+import { installWorkshopCharts } from "./workshop_chart.js";
 
 // installWorkshop(app, csrfToken, opts)
 //
@@ -28,10 +29,13 @@ import { installWorkshopViewer } from "./workshop_viewer.js";
 //   opts.socketPath    the socket's path ("/socket")
 //   opts.socketParams  () => params for the socket's connect; by default
 //                      { _csrf_token: <the current token> }
+//   opts.echartsUrl    where the host serves priv/static/echarts.esm.min.js
+//                      ("/workshop-assets/echarts.esm.min.js"; docs/host.md)
 //   opts.csrfMeta      where the current token lives
 //                      ("meta[name='csrf-token']")
 export const installWorkshop = (app, csrfToken, opts = {}) => {
   if (!app || !app.ports || !app.ports.workshopOpen) return;
+  installWorkshopCharts({ echartsUrl: opts.echartsUrl });
 
   const {
     Socket,
@@ -350,3 +354,4 @@ export const installWorkshop = (app, csrfToken, opts = {}) => {
 };
 
 export { installWorkshopCamera } from "./workshop_camera.js";
+export { installWorkshopCharts } from "./workshop_chart.js";

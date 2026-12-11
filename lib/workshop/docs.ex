@@ -54,7 +54,7 @@ defmodule Workshop.Docs do
   def colors, do: @colors
 
   @doc "Addresses a doc may not take: the page's own (`<page_path>/docs/tags`) and the orientation's."
-  def reserved_slugs, do: ~w(tags new orientation)
+  def reserved_slugs, do: ~w(tags new orientation queries)
 
   def orientation_slug, do: "orientation"
 

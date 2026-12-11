@@ -41,6 +41,11 @@ type DocsAt
     | DocVersion String Int
     | DocHistory String
     | DocEdit String
+    | QueryList
+    | QueryNew
+    | QueryPage String
+    | QueryEdit String
+    | QueryHistory String
 
 
 {-| The doc an address is about, if any.
@@ -161,6 +166,21 @@ docsAt rest =
         [ "new" ] ->
             Just DocNew
 
+        [ "queries" ] ->
+            Just QueryList
+
+        [ "queries", "new" ] ->
+            Just QueryNew
+
+        [ "queries", name ] ->
+            ifQuery name QueryPage
+
+        [ "queries", name, "edit" ] ->
+            ifQuery name QueryEdit
+
+        [ "queries", name, "history" ] ->
+            ifQuery name QueryHistory
+
         [ slug ] ->
             ifSlug slug DocPage
 
@@ -179,6 +199,30 @@ docsAt rest =
             Nothing
 
 
+{-| A saved query's name: a lowercase letter, then lowercase letters,
+digits and hyphens, 40 at most (`new` is never one).
+-}
+ifQuery : String -> (String -> DocsAt) -> Maybe DocsAt
+ifQuery name make =
+    case String.uncons name of
+        Just ( first, _ ) ->
+            if
+                String.length name
+                    <= 40
+                    && Char.isLower first
+                    && String.all (\c -> Char.isLower c || Char.isDigit c || c == '-') name
+                    && name
+                    /= "new"
+            then
+                Just (make name)
+
+            else
+                Nothing
+
+        Nothing ->
+            Nothing
+
+
 ifSlug : String -> (String -> DocsAt) -> Maybe DocsAt
 ifSlug slug make =
     case String.uncons slug of
@@ -189,7 +233,7 @@ ifSlug slug make =
                     && first
                     /= '-'
                     && String.all (\c -> (Char.isLower c && Char.isAlpha c) || Char.isDigit c || c == '-') slug
-                    && not (List.member slug [ "tags", "new" ])
+                    && not (List.member slug [ "tags", "new", "queries" ])
             then
                 Just (make slug)
 
@@ -290,6 +334,21 @@ toPath base route =
 
                         DocEdit s ->
                             "/" ++ s ++ "/edit"
+
+                        QueryList ->
+                            "/queries"
+
+                        QueryNew ->
+                            "/queries/new"
+
+                        QueryPage n ->
+                            "/queries/" ++ n
+
+                        QueryEdit n ->
+                            "/queries/" ++ n ++ "/edit"
+
+                        QueryHistory n ->
+                            "/queries/" ++ n ++ "/history"
                    )
 
         OldKnowledge ->

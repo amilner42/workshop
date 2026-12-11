@@ -1,4 +1,4 @@
-module Workshop.Markdown exposing (Block(..), Inline(..), blocks, inlines, view)
+module Workshop.Markdown exposing (Block(..), Inline(..), blocks, inlines, view, viewWith)
 
 {-| A small, safe reading of Markdown, for the library's skills
 (docs/client.md, "Skills"): headings, paragraphs, lists, block quotes,
@@ -19,6 +19,7 @@ type Block
     | Items Bool (List ( Int, String ))
     | Quote String
     | Code String
+    | Chart String
     | Table String
 
 
@@ -56,8 +57,19 @@ walk lines acc =
 
                     ( inside, after ) =
                         until (\l -> String.startsWith fence (String.trimLeft l)) rest
+
+                    info =
+                        String.trim (String.dropLeft 3 trimmed)
                 in
-                walk (List.drop 1 after) (Code (String.join "\n" inside) :: acc)
+                walk (List.drop 1 after)
+                    ((if info == "chart" then
+                        Chart (String.join "\n" inside)
+
+                      else
+                        Code (String.join "\n" inside)
+                     )
+                        :: acc
+                    )
 
             else
                 case heading trimmed of
@@ -363,8 +375,25 @@ merge pieces =
 {-| A text drawn: every piece as text, never as HTML or a link.
 -}
 view : String -> List (Html msg)
-view text =
-    List.map block (blocks text)
+view =
+    viewWith (\code -> block (Code code))
+
+
+{-| A text drawn, its `chart` fences drawn by the function given (a doc's
+charts, `Workshop.Chart`); `view` draws them as code.
+-}
+viewWith : (String -> Html msg) -> String -> List (Html msg)
+viewWith chart text =
+    List.map
+        (\b ->
+            case b of
+                Chart body ->
+                    chart body
+
+                _ ->
+                    block b
+        )
+        (blocks text)
 
 
 block : Block -> Html msg
@@ -407,6 +436,9 @@ block b =
             Html.blockquote [ class "ws-md-quote" ] [ Html.p [] (drawn words) ]
 
         Code code ->
+            Html.pre [ class "ws-md-pre" ] [ Html.code [] [ Html.text code ] ]
+
+        Chart code ->
             Html.pre [ class "ws-md-pre" ] [ Html.code [] [ Html.text code ] ]
 
         Table rows ->

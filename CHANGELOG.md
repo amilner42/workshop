@@ -4,6 +4,84 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.11.0
+
+**Saved queries and charts** (docs/workshop.md, "Queries and charts";
+docs/client.md, "Queries and charts"; docs/host.md, "Queries and charts
+(v13)").
+
+- **Saved queries**: named SQL against the app's own database, inside
+  Docs (Docs | Queries | Tags). Versioned as docs are: every save a
+  version with a required why, who (and their role then) and when;
+  history; restore; delete and undelete. Names are immutable
+  (`^[a-z][a-z0-9-]{0,39}$`); SQL is 10,000 characters at most. Anyone
+  with a role and both kinds of agent may write and run them, as the
+  owners decided.
+- **Whether queries run at all**: once a node the library asks the
+  database what its role may do, and queries are off (a plain sentence
+  on the Queries page, in each chart, 409 `queries_off` at the run door,
+  `query run` exit 16; no override) for a superuser, REPLICATION, a
+  member of `pg_read_server_files`, `pg_write_server_files`,
+  `pg_execute_server_program`, `pg_signal_backend`, `pg_monitor`,
+  `pg_read_all_data` or `pg_checkpoint`, or a role that may use dblink
+  or a foreign server, checked for every role the session can become
+  (a member of, inheriting or not; the session user after a `SET
+  ROLE`), and kept until the node restarts. A role that may call
+  `pg_logical_emit_message` runs, with a warning to the owners.
+- **Running one**: on one connection, a read-only transaction with a
+  statement timeout (5 s, lower by `query_timeout_ms`), a lock timeout
+  and an idle timeout, always rolled back, then the connection's
+  advisory locks released. One prepared statement, the SQL wrapped as a
+  subquery under `LIMIT 1001`, so writes, DDL, `COPY` and second
+  statements are syntax errors before they run; before it, the saved SQL
+  must start as a query (SELECT, WITH, VALUES, TABLE or a parenthesis,
+  checked before the database sees it), and is prepared on its own
+  (never executed) in a short transaction of its own, so it cannot close
+  the wrapper, whose names are fresh each run, and holds no lock past
+  the prepare. The database turns each
+  row into its JSON text and sends rows only while their running total
+  is within 1 MB, so a run brings the app about 1 MB at most whatever the
+  query builds. At most 1,000 rows (`truncated` past them or past the
+  bytes), 2,000 characters a cell. At
+  most 2 runs at once a node (`query_concurrency`), busy at once past it;
+  a run that does not answer 2 s past its timeout is killed. Results
+  kept 60 s a query version (errors 10 s), single flight; a caller's
+  minute is 60 runs and 20 s of running time that really ran (cached
+  answers are free); Run again is 10 a minute a caller. Errors are the database's own words, never a
+  stack or the connection's.
+- **Charts**: a fenced `chart` block naming a saved query: `draw:`
+  table (default), line, bar or combo (one to four series, a right
+  axis), `x:`, `y:`, `series:`, `title:`. Rows are asked when a chart
+  comes into view, one request a query; the head says when it ran, with
+  Run again. Tables are Elm's; lines, bars and combos are Apache ECharts
+  5.6.0, shipped as `priv/static/echarts.esm.min.js` and imported only
+  when one is on screen (its tooltip is canvas text: no value is HTML).
+- **The wire**: `GET/POST queries`, `GET queries/:name`, `/history`,
+  `/docs`, `POST queries/:name`, `/restore`, `/delete`, `/undelete`,
+  `/run`, for people and both kinds of agent; the note on every agent
+  answer carrying SQL or rows.
+- **The CLI**: `queries`, `query get|new|put|history|restore|delete`,
+  `query run NAME [--fresh]` (rows as JSON lines; a failed query prints
+  the note and its error and exits 5; queries off exits 16).
+- **Migration v13** (expand-only): `workshop_queries`; two foreign keys
+  to `users(id)`; nothing in `users` changes.
+- `queries` is now a reserved doc slug.
+
+**A host changes**: a v13 migration; three page routes
+(`/docs/queries/:name`, `/edit`, `/history`); one `Plug.Static` line
+serving the library's `priv/static/echarts.esm.min.js` at
+`/workshop-assets` (or `echartsUrl` to `installWorkshop`); optionally
+`query_timeout_ms`, `query_concurrency` and `query_repo` (docs/host.md,
+"Fencing queries": what the default exposes, and the fence, a login role
+of the host's own with a connection limit, its own timeouts and
+`pg_logical_emit_message` revoked; a `SET LOCAL ROLE` is not a fence, and
+is not offered). A host whose app connects as a superuser has queries
+off until it fences them.
+
+From the author's earlier project: the ECharts build and its option
+building (a time axis for dates, a combo with a right axis, area under a
+single line), with its fault fixed: values never reach tooltip HTML.
+
 ## 0.10.0
 
 **Docs replace the knowledge base.** The app's own notes, written by

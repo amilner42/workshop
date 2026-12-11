@@ -19,6 +19,8 @@ defmodule Workshop.Application do
         Workshop.UploadSlots,
         Workshop.Presence,
         {Task.Supervisor, name: Workshop.Telegram.Tasks},
+        {Task.Supervisor, name: Workshop.Queries.Tasks},
+        Workshop.Queries.Runs,
         Workshop.Telegram.Outbox
       ],
       strategy: :one_for_one,

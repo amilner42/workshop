@@ -28,6 +28,11 @@ their development agent.
   Restore, tags with scopes, and one orientation doc the agents read
   first (`bin/workshop orientation`). Docs inform; they are never
   approvals (`docs/workshop.md`, "Docs").
+- **Queries and charts.** Named SQL against the app's own database, run
+  read-only and bounded (one statement, 5 s, 1,000 rows, two at once),
+  versioned with a why; a doc draws one as a table, line, bar or combo
+  chart, ECharts loaded only when a chart is on screen
+  (`docs/workshop.md`, "Queries and charts").
 - Threads, images (sniffed by their bytes, never trusted by name), quick
   replies, the agent's live status, unread counts, archiving, a bell.
 - **Skills.** Checked procedures and stack know-how (migrations, queries,
