@@ -308,6 +308,25 @@ export const installWorkshop = (app, csrfToken, opts = {}) => {
     window.removeEventListener("beforeunload", unsaved);
     if (on) window.addEventListener("beforeunload", unsaved);
   });
+  // A half-answered form, kept in this browser: written as it changes,
+  // forgotten once sent, asked back when its thread opens. A browser that
+  // keeps nothing (private mode, storage off) just answers nothing.
+  // The key names the account and the form: `workshop-form-<account>-<form>`.
+  const stashOk = (key) => typeof key === "string" && /^workshop-form-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key);
+  app.ports.workshopStash?.subscribe(({ key, value }) => {
+    if (!stashOk(key)) return;
+    try {
+      if (value) localStorage.setItem(key, String(value).slice(0, 20000));
+      else localStorage.removeItem(key);
+    } catch (_) {}
+  });
+  app.ports.workshopUnstash?.subscribe((key) => {
+    if (!stashOk(key)) return;
+    let value = null;
+    try { value = localStorage.getItem(key); } catch (_) {}
+    send({ type: "stash", payload: { key, value } });
+  });
+
   app.ports.workshopReplace?.subscribe((path) => {
     if (typeof path === "string" && path.startsWith("/") && !path.startsWith("//")) {
       history.replaceState(history.state, "", path);
@@ -319,6 +338,9 @@ export const installWorkshop = (app, csrfToken, opts = {}) => {
       const el = document.getElementById(id);
       if (!el) return;
       el.focus({ preventScroll: true });
+      // A form's step: its chip all the way into the chips row's view.
+      const chip = el.closest(".ws-form")?.querySelector(".ws-form-chip.is-on");
+      if (chip) chip.scrollIntoView({ block: "nearest", inline: "nearest" });
       // The viewer closed on an image whose thumbnail is out of the
       // thread's view (it moved on past the screen): brought into it. One
       // in view, even in part, is left where it is: the thread never moves.

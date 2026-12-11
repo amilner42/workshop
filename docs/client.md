@@ -244,6 +244,26 @@ into `NotFound`. A 404 from the releases is not one: it is drawn as
 **Height.** The page fills the visual viewport under the host's chrome:
 set `--workshop-offset` to the height of what the host draws above it.
 
+### Questions in the chat
+
+An agent's form draws in its message (`Workshop.Form`, `.ws-form`, the
+bubble widened by `.has-form`): the eyebrow says how many questions (never
+SHIP: a form is not a card), the headers as chips (`.ws-form-chip`,
+one row that scrolls, done ones ticked; tap to go there; Review last),
+one question at a time (`.ws-form-step`, every step in one grid cell, so
+the form keeps its tallest step's height and nothing moves on a step or
+a pick), its options as tap rows (`role="radio"` or `"checkbox"`, label,
+description, "(Recommended)") and an own-words row (`.ws-form-other`),
+Skip, Back, Next, then a review (tap a row to go back) and Send answers.
+One question is its options and Send. Keys outside the text box: a digit
+picks, Enter goes on (sends at the review), the arrows step; focus moves
+to the new question. A half-answered form is kept in the browser
+(`localStorage`, `workshop-form-<id>`, ports `workshopStash` and
+`workshopUnstash`) and comes back after a reload or leaving the thread;
+it is forgotten once sent. Answered, it folds to each header and the
+answer and "Answered by <name> · <time>"; withdrawn, to a quiet line. The
+answering message reads "Answered the questions above."
+
 ### Docs in the chat
 
 A message's and a release's `#doc:`, `#view:` and `#query:` references are

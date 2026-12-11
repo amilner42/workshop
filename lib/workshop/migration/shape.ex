@@ -38,7 +38,7 @@ defmodule Workshop.Migration.Shape do
                    workshop_truth_cites workshop_truth_disputes workshop_truth_events
                    workshop_truth_event_reads workshop_docs workshop_doc_tags
                    workshop_queries workshop_doc_views
-                   workshop_doc_mentions workshop_doc_events)
+                   workshop_doc_mentions workshop_doc_events workshop_forms)
 
   @role_column {"workshop_role", "text", "YES", nil}
   @role_check {"users_workshop_role_known",

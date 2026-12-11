@@ -133,6 +133,12 @@ defmodule Workshop.Docs do
   def check_question(raw) when is_binary(raw), do: one_line(raw, max_question(), "A question")
   def check_question(_), do: {:error, "A question is words."}
 
+  @doc "A one-line field of plain text, 1 to `max` characters (`what` names it in the refusal)."
+  def check_line(raw, max, what) when is_binary(raw), do: one_line(raw, max, what)
+
+  @doc "Whether words hold a control character, a separator or a bidirectional mark."
+  def controls?(words), do: Regex.match?(@controls, words)
+
   defp one_line(raw, max, what) do
     words = raw |> Rules.newlines() |> Text.trim()
 

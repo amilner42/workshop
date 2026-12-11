@@ -4,6 +4,31 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.14.0
+
+**Questions in the chat** (docs/workshop.md, "Questions in the chat";
+docs/client.md; docs/agent.md).
+
+- An agent asks one to ten questions as one form (`bin/workshop ask
+  --thread T --file form.json` or `--q "Header|Question?|A|B|C"
+  [--multi]`): each a short header, the question, two to four options
+  (the first maybe recommended) and always the person's own words.
+- A person answers in place: one question at a time, the headers as a
+  progress row, Back and Next, a review and Send (one question: its
+  options and Send); nothing moves as they step or pick; a half-answered
+  form survives a reload. Answered, it folds to a summary with who
+  answered; the agent may withdraw an unanswered form.
+- The answer reaches the agent's `wait` as a line of kind `form_answers`
+  (the agent's own form reads as kind `form`) with the person's role and
+  id: their authority, never an approval. Own words are one line; an `@`
+  in them tags nobody.
+- Forms ride ordinary agent messages (they ring, count unread and reach
+  Telegram as any agent message); an old client shows their words.
+- Agents alone ask (a builder in its own threads); no option may be a
+  card's button; three open forms a thread, twenty an hour an agent.
+- **Migration v16** (expand-only, the library's table only):
+  `workshop_forms`.
+
 ## 0.13.0
 
 **Docs in the chat** (docs/workshop.md, "Docs in the chat"; docs/client.md).

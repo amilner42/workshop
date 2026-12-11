@@ -6,7 +6,7 @@ defmodule Workshop.Migration do
       defmodule MyApp.Repo.Migrations.AddWorkshop do
         use Ecto.Migration
 
-        def up, do: Workshop.Migration.up(version: 15)
+        def up, do: Workshop.Migration.up(version: 16)
 
         # Never reverse the Workshop over data people wrote.
         def down, do: :ok
@@ -18,7 +18,7 @@ defmodule Workshop.Migration do
 
       def up do
         Workshop.Migration.adopt()
-        Workshop.Migration.up(version: 15)
+        Workshop.Migration.up(version: 16)
       end
 
       def down, do: :ok
@@ -66,6 +66,8 @@ defmodule Workshop.Migration do
     * **v15**: docs in the chat (`Workshop.Migrations.V15`): a doc's
       questions (`workshop_docs.questions`), `workshop_doc_mentions` and
       `workshop_doc_events`.
+    * **v16**: questions in the chat (`Workshop.Migrations.V16`):
+      `workshop_forms`.
 
   The version reached is recorded as the comment on `workshop_threads`, so
   `up/1` runs only the versions not yet there and `down/1` only those that
@@ -93,7 +95,7 @@ defmodule Workshop.Migration do
 
   # The newest version: the one place this release names it (the
   # registry `module/1` below lists every version's module).
-  @current 15
+  @current 16
 
   defmodule DataError do
     @moduledoc "`down/1` refused: it would delete data. Nothing was changed."
@@ -497,6 +499,9 @@ defmodule Workshop.Migration do
       {:rows, "workshop_docs", "questions", "cardinality(questions) > 0"}
     ]
 
+  # v16's down drops the forms.
+  defp losses(16), do: [{:table, "workshop_forms"}]
+
   defp refuse_if_data!(from, to) do
     losses = from..to//-1 |> Enum.flat_map(&losses/1) |> Enum.uniq()
     lock_for_count(losses)
@@ -654,4 +659,5 @@ defmodule Workshop.Migration do
   defp module(13), do: Workshop.Migrations.V13
   defp module(14), do: Workshop.Migrations.V14
   defp module(15), do: Workshop.Migrations.V15
+  defp module(16), do: Workshop.Migrations.V16
 end

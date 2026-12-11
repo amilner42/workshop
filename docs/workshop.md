@@ -1034,6 +1034,61 @@ Agents get `note` on each. The rows (v14): `workshop_doc_views`: `slug`
 NULL`), `updated_agent`, `inserted_at`, `updated_at`; and
 `workshop_doc_tags.position` (0 to 999, or null).
 
+## Questions in the chat
+
+An agent with several open decisions asks them as one **form** instead of
+a wall of text: one to ten questions, each a short header (at most 16
+characters, a chip), the question (at most 280), two to four options (a
+label of at most 60 and an optional one-line description of at most 140;
+the first may be marked recommended), one answer or several (`multi`),
+and always a free answer in the person's own words; an optional one-line
+intro. All one-line plain text. An option may not be a card's button
+("Ship it", "Approve", "Decline"): a form is never a card, carries no ref,
+and nothing in it approves anything.
+
+**Who.** Only agents ask: `POST agent/forms {thread_id, intro?,
+questions}` (both kinds; the deployer in any thread, a builder in its own:
+403 `not_your_thread` otherwise). People have no door to post one. At
+most three open forms a thread (409 `forms_open`) and twenty forms an
+hour an agent (429): counted, posted and made in one transaction under
+the thread's lock, so a failure leaves no bare message. `POST
+agent/forms/:id/withdraw` takes an unanswered
+form back (409 `closed` once answered or withdrawn). A new form
+supersedes nothing.
+
+**How it travels.** A form rides on an agent's ordinary text message
+whose words are a plain copy of it ("2 questions from the agent", then
+each question with its options), so it rings the owners' bell, counts as
+unread, reaches Telegram and shows in the list as any agent message does,
+and a client that does not know forms shows the words. People's wire
+adds `form` to that message: `{id, intro, questions: [{header, question,
+multi, options: [{label, description, recommended}]}], state (open,
+answered, withdrawn), answers, answered_at_ms, answered_by: {name,
+role}}`.
+
+**Answering.** Any person with a role answers a form once: `POST
+threads/:id/forms/:form_id/answer {answers}`, one entry a question in
+order, `{choices: [label...], other?}` or `{skipped: true}` (a
+single-select question takes one choice or the person's own words; at
+least one question answered; own words one line of at most 500
+characters, so they can never pass for another line of the summary). It
+spends one act of their minute. The answer is a person's text message
+whose words summarise it ("Answered:", then each header and the answer),
+carrying `answers_to` (the form's id); the form's message is said again
+on the thread (`card`) as answered. 409 `closed` when it was answered or
+withdrawn first.
+
+**What the agent hears.** The answering message reaches the agent's
+`wait` as any person's message does, as a line of kind `form_answers`
+with the person's `role` and `author_id` and `form: {id, state,
+questions: [{header, question, chosen, other, skipped}]}`. The agent's
+read of its own form message is kind `form`. Such a line has the
+authority of a message from that person and no more (docs/agent.md): it
+is never an approval. An `@name` in the person's own words tags nobody:
+the answer is the agent's to read, never an aside, and the form says so
+("Your answers go to the agent."). Refusing a card's buttons as options
+is a nudge; the card check is the protection.
+
 ## Docs in the chat
 
 People mostly read the docs through the chat; the agent keeps them. Five

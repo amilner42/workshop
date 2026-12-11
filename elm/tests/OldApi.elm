@@ -3,7 +3,9 @@ module OldApi exposing
     , AgentRef
     , Author(..)
     , Card
+    , DocEvent
     , Image
+    , Link
     , Listing
     , Message
     , Named
@@ -24,9 +26,11 @@ module OldApi exposing
     , answer
     , archive
     , deployer
+    , docEventDecoder
     , fetchAll
     , fetchThread
     , fetchThreads
+    , linkDecoder
     , listingDecoder
     , markRead
     , messageDecoder
@@ -192,7 +196,62 @@ type alias Message =
     , reactions : List Reaction
     , refs : List ThreadRef
     , handoverRef : Maybe String
+    , links : List Link
     }
+
+
+{-| A doc, a view or a saved query a message's words reference
+(`#doc:<slug>`, `#view:<slug>`, `#query:<name>`), as the server resolved
+it: its kind, its key and its title now. One that is gone is not here
+(its words stay words).
+-}
+type alias Link =
+    { kind : String, key : String, title : String }
+
+
+linkDecoder : Decoder Link
+linkDecoder =
+    D.map3 Link
+        (D.field "kind" D.string)
+        (D.field "key" D.string)
+        (D.field "title" D.string)
+
+
+{-| A doc's change recorded against a thread: a quiet line standing just
+after message `afterId` (0: before the first), for `changes` changes, the
+latest's why. `title` is Nothing when the doc is gone.
+-}
+type alias DocEvent =
+    { id : Int
+    , threadId : Int
+    , afterId : Int
+    , slug : String
+    , title : Maybe String
+    , change : String
+    , why : String
+    , by : String
+    , changes : Int
+    , at : Int
+    }
+
+
+docEventDecoder : Decoder DocEvent
+docEventDecoder =
+    D.map8 DocEvent
+        (D.field "id" D.int)
+        (D.field "thread_id" D.int)
+        (D.oneOf [ D.field "after_id" D.int, D.succeed 0 ])
+        (D.at [ "doc", "slug" ] D.string)
+        (D.oneOf [ D.at [ "doc", "title" ] (D.nullable D.string), D.succeed Nothing ])
+        (D.field "change" D.string)
+        (D.field "why" D.string)
+        (D.at [ "by", "name" ] D.string)
+        |> D.andThen
+            (\e ->
+                D.map2 e
+                    (D.oneOf [ D.field "changes" D.int, D.succeed 1 ])
+                    (D.oneOf [ D.field "updated_ms" D.int, D.field "at_ms" D.int ])
+            )
 
 
 {-| A thread a message's words reference (`#<id>`), as the server
@@ -273,6 +332,7 @@ type alias ThreadPage =
     , more : Bool
     , people : List Named
     , reactionKinds : List ReactionKind
+    , docEvents : List DocEvent
     }
 
 
@@ -399,9 +459,10 @@ messageDecoder =
                     (D.oneOf [ D.field "reactions" (D.list reactionDecoder), D.succeed [] ])
                     |> D.andThen
                         (\withReactions ->
-                            D.map2 withReactions
+                            D.map3 withReactions
                                 (D.oneOf [ D.field "refs" (D.list threadRefDecoder), D.succeed [] ])
                                 (D.oneOf [ D.field "handover_ref" (D.nullable D.string), D.succeed Nothing ])
+                                (D.oneOf [ D.field "links" (D.list linkDecoder), D.succeed [] ])
                         )
             )
 
@@ -550,9 +611,10 @@ fetchThread config id before toMsg =
             (D.oneOf [ D.field "more" D.bool, D.succeed False ])
             |> D.andThen
                 (\page ->
-                    D.map2 page
+                    D.map3 page
                         peopleDecoder
                         (D.oneOf [ D.field "reactions" (D.list reactionKindDecoder), D.succeed [] ])
+                        (D.oneOf [ D.field "doc_events" (D.list docEventDecoder), D.succeed [] ])
                 )
         )
         toMsg
@@ -796,8 +858,8 @@ statusEventDecoder =
         (D.field "status" (D.nullable statusDecoder))
 
 
-{-| 0.12.2's thread page decoder, as `fetchThread` had it (copied for the
-rolling-deploy test).
+{-| 0.13.0's thread page decoder, as `fetchThread` had it (copied for the
+rolling-deploy tests).
 -}
 oldThreadPageDecoder : Decoder ThreadPage
 oldThreadPageDecoder =
@@ -814,7 +876,8 @@ oldThreadPageDecoder =
         (D.oneOf [ D.field "more" D.bool, D.succeed False ])
         |> D.andThen
             (\page ->
-                D.map2 page
+                D.map3 page
                     peopleDecoder
                     (D.oneOf [ D.field "reactions" (D.list reactionKindDecoder), D.succeed [] ])
+                    (D.oneOf [ D.field "doc_events" (D.list docEventDecoder), D.succeed [] ])
             )

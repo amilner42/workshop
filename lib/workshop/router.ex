@@ -100,6 +100,11 @@ defmodule Workshop.Router do
         post "/approvals/:id/withdraw", Workshop.Web.AgentController, :withdraw,
           private: %{workshop_agent_kinds: :deployer}
 
+        post "/forms", Workshop.Web.AgentController, :ask, private: %{workshop_agent_kinds: :both}
+
+        post "/forms/:id/withdraw", Workshop.Web.AgentController, :withdraw_form,
+          private: %{workshop_agent_kinds: :both}
+
         get "/releases", Workshop.Web.AgentController, :releases,
           private: %{workshop_agent_kinds: :both}
 
@@ -218,6 +223,7 @@ defmodule Workshop.Router do
         post "/threads/:id/archive", Workshop.Web.PeopleController, :archive
         post "/threads/:id/unarchive", Workshop.Web.PeopleController, :unarchive
         post "/threads/:id/read", Workshop.Web.PeopleController, :read
+        post "/threads/:id/forms/:form_id/answer", Workshop.Web.PeopleController, :answer_form
         post "/threads/:id/pin", Workshop.Web.PeopleController, :pin
         post "/threads/:id/unpin", Workshop.Web.PeopleController, :unpin
         post "/messages/:id/answer", Workshop.Web.PeopleController, :answer

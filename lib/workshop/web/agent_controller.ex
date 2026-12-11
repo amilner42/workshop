@@ -98,6 +98,11 @@ defmodule Workshop.Web.AgentController do
   @doc "A card's facts by its id: the only approval there is."
   def card(conn, %{"id" => id}), do: reply(conn, Agent.card_json(agent(conn), id))
 
+  def ask(conn, _params), do: reply(conn, Agent.ask_json(agent(conn), conn.body_params))
+
+  def withdraw_form(conn, %{"id" => id}),
+    do: reply(conn, Agent.withdraw_form_json(agent(conn), id))
+
   def spend(conn, %{"id" => id}), do: reply(conn, Agent.spend_json(agent(conn), id))
 
   def withdraw(conn, %{"id" => id}), do: reply(conn, Agent.withdraw_json(agent(conn), id))

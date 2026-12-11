@@ -4,7 +4,7 @@ module DocsChatTest exposing (suite)
 or query's reference is a quiet chip with its title now; a doc's change is
 a quiet line in the flow, folded as "3 changes"; a chart block in a
 message draws in a box of fixed height, three at most; the picker offers
-docs; and a tab still running 0.12.2's decoders reads the new server's
+docs; and a tab still running the last release's decoders reads the new server's
 answers (unknown fields are skipped).
 -}
 
@@ -32,7 +32,7 @@ agent =
 
 message : Int -> String -> List W.Link -> Message
 message n body links =
-    { id = n, threadId = 7, kind = "text", author = agent, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = links }
+    { id = n, threadId = 7, kind = "text", author = agent, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = links, form = Nothing, answersTo = Nothing }
 
 
 thread : W.Thread
@@ -146,7 +146,7 @@ suite =
                             ]
             ]
         , describe "a rolling deploy"
-            [ test "0.12.2's decoders read the new server's message and thread page: the new fields are skipped" <|
+            [ test "the last release's decoders read the new server's message and thread page: the new fields are skipped" <|
                 \_ ->
                     Expect.all
                         [ \_ -> D.decodeString OldApi.messageDecoder newMessage |> Result.map .body |> Expect.equal (Ok "See #doc:pricing")

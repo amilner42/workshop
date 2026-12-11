@@ -447,6 +447,67 @@ defmodule Workshop.Handlers.People do
   # ---------- Posting ----------
 
   @doc """
+  `POST /threads/:id/forms/:form_id/answer {answers}`: a person's answers
+  to an agent's open form (docs/workshop.md, "Questions in the chat"), once
+  a form: any role-holder, one act of their minute; a person's text message
+  carries them (its words a summary), so the agent's `wait` hears them
+  with this person's role and id. 409 `closed` once answered or
+  withdrawn. `{message, answer}`: the form's message as it now reads, and
+  the answering message.
+  """
+  def answer_form_json(reader, raw_thread, raw_form, body) do
+    with {:ok, {user_id, _role}} <- Rules.enter(reader),
+         {:ok, thread} <- find_thread(raw_thread),
+         {:ok, form_id} <- parse_id(raw_form),
+         %{} = form <- Workshop.Forms.get(form_id) || {:error, Rules.not_found()},
+         true <- form.thread_id == thread.id || {:error, Rules.not_found()},
+         :ok <- acting(user_id),
+         {:ok, answers} <- validated(Workshop.Forms.check_answers(form, (body || %{})["answers"])) do
+      draft = %{
+        thread_id: thread.id,
+        user_id: user_id,
+        kind: "text",
+        body: Workshop.Forms.answer_words(form, answers),
+        replies: [],
+        card: nil,
+        answer_of: nil,
+        uploads: [],
+        tags: []
+      }
+
+      post = fn -> @store.post_budgeted(draft, &Rules.budget(&1, 0)) end
+
+      case Workshop.Forms.record_answer(form.id, answers, post) do
+        {:ok, _form, said} ->
+          said = @store.message(said.id) || said
+          asked = @store.message(form.message_id)
+          @store.mark_read(user_id, thread.id, said.id)
+          announce_message(thread, said, nil)
+
+          if asked,
+            do: @store.announce({:thread, thread.id, "card", Wire.message_json(asked, nil)})
+
+          @store.announce(:inbox)
+
+          {:ok,
+           ok([
+             {"message", asked && Wire.message_json(asked, nil)},
+             {"answer", Wire.message_json(said, nil)}
+           ])}
+
+        {:error, :closed} ->
+          {:error, {:conflict, "closed", "These questions are answered or withdrawn already."}}
+
+        {:error, :not_found} ->
+          {:error, Rules.not_found()}
+
+        {:error, sentence} when is_binary(sentence) ->
+          {:error, over_budget(sentence)}
+      end
+    end
+  end
+
+  @doc """
   `POST /threads` (`thread` nil: a new thread, titled `title` or from the
   words) and `POST /threads/:id/messages`: `{message, thread}`. The words
   (may be empty with an image), up to four images (`files`: their bytes),

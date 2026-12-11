@@ -1013,6 +1013,59 @@ defmodule Workshop.BinWorkshopTest do
       assert {_, 2} = live(c, ["send", "--thread", "#{t}", "--chart", "Bad Name"])
     end
 
+    test "ask: a form from flags or a file; withdraw", c do
+      {out, 0} = live(c, ["send", "--new", "Looks", "--text", "Two questions."])
+      t = Jason.decode!(out)["thread"]["id"]
+
+      {out, 0} =
+        live(c, [
+          "ask",
+          "--thread",
+          "#{t}",
+          "--intro",
+          "Before I start.",
+          "--q",
+          "Look|Which look?|Calm modern|Arcade",
+          "--q",
+          "Sounds|Which sounds?|Pops|Clicks|None",
+          "--multi"
+        ])
+
+      %{"form_id" => id, "message" => %{"kind" => "form"}} = Jason.decode!(out)
+      form = Workshop.Forms.get(id)
+      assert form.intro == "Before I start."
+
+      assert Enum.map(form.questions, &{&1.header, &1.multi, length(&1.options)}) == [
+               {"Look", false, 2},
+               {"Sounds", true, 3}
+             ]
+
+      file = Path.join(c.config, "form.json")
+
+      File.write!(
+        file,
+        Jason.encode!(%{
+          questions: [
+            %{
+              header: "Size",
+              question: "How big?",
+              options: [%{label: "Small", recommended: true}, %{label: "Large"}]
+            }
+          ]
+        })
+      )
+
+      {out, 0} = live(c, ["ask", "--thread", "#{t}", "--file", file])
+      %{"form_id" => id2} = Jason.decode!(out)
+      assert hd(Workshop.Forms.get(id2).questions).options |> hd() |> Map.fetch!(:recommended)
+
+      {out, 0} = live(c, ["ask", "withdraw", "#{id2}"])
+      assert Jason.decode!(out)["state"] == "withdrawn"
+      assert {_, 5} = live(c, ["ask", "withdraw", "#{id2}"])
+      assert {_, 2} = live(c, ["ask", "--thread", "#{t}", "--q", "Too|short"])
+      assert {_, 2} = live(c, ["ask", "--thread", "#{t}"])
+    end
+
     test "the loop: send, wait, a card, its answer, approved, spend, withdraw, a release", c do
       owner = account("owner")
       member = account("member")
