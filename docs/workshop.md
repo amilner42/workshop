@@ -939,7 +939,7 @@ or `http://` only to `localhost` or `127.0.0.1`.
     bin/workshop doc delete SLUG --why "..."
     bin/workshop tags
     bin/workshop tag add SLUG --description "..." [--color C]
-    bin/workshop tag edit SLUG [--slug NEW] [--description "..."] [--color C]
+    bin/workshop tag edit SLUG [--slug NEW] [--description "..."] [--color C] [--position N|none]
     bin/workshop tag delete SLUG
 
 An `--image` is read once into a fresh private directory under a name of
@@ -985,6 +985,54 @@ before docs (a library before 0.10.0) every docs command is a 404 (exit
 `bin/workshop --verdict ID REF` is a test hook, never an approval: it
 prints the word for whatever card answer is on its stdin, and runs only with
 `WORKSHOP_TEST_VERDICT=1`; otherwise it is a usage error.
+
+## Views
+
+A **saved view** is a named way to see the docs: the tags a doc must
+carry (all of them; none: every doc), an optional "edited within"
+window (1 to 365 days), a tag scope to group by (or none), an order
+(newest or title) and a layout (list, or board when it groups). Anyone
+with a Workshop role and both kinds of agent make, change and delete
+views (no gating, as the owners decided). A view is not versioned: it
+keeps who last changed it and when; deleting one is plain (the docs
+stay). At most 50 views; view writes share the tag writes' minute (20 a
+writer).
+
+The Docs list gains the views row (All docs first, then each saved view,
+then + view), and for a view that groups, List | Board and Edit view.
+The address names the view and its layout:
+`<page_path>/docs?view=<slug>&layout=board` (`layout=list`; without it,
+the view's own), so a link or a reload lands on the same view; the
+host's router must treat a changed query as navigation (since 0.9.1).
+
+A **board** groups by the view's scope: a column per tag of that scope,
+in the tags' order (by position, then by name: a tag's **position**,
+0 to 999 or none, is its place within its scope, set on its form, so a
+status board reads todo, doing, review, done), then a trailing `none` (docs carrying no
+tag of the scope), each with its count and its first 20 docs, paging on
+its own. From 1024px the board takes the whole width under its own bar
+(Docs | Queries | Tags, List | Board, New doc); on a phone the columns
+are stacked sections, each showing three cards until Show all; an empty
+column still shows ("Nothing here."). There is no drag and drop: moving
+a card is editing its tag, a new version with a why (a "Move to" menu
+was not built).
+
+### The wire: views
+
+| door | what |
+|---|---|
+| `GET doc-views` | `{views: [{slug, name, tags, edited_days, group_by, sort, layout, by, at_ms}]}`, in the order made |
+| `POST doc-views` | `{name, tags?, edited_days?, group_by?, sort?, layout?}`: a new view, its slug from its name. 409 `views_full` |
+| `POST doc-views/:slug` | the same fields, a field left out keeping its value |
+| `POST doc-views/:slug/delete` | `{}` |
+| `GET docs?view=&column=&offset=&q=&tag=` | the docs a view shows, in its order, `{docs, more, count}` paged by `offset` (`more`: the next offset); `column` (a tag of its scope, or `none`) narrows to one board column |
+| `GET docs-board?view=&q=&tag=` | `{view, columns: [{tag, description, color, count, docs, more}]}` |
+
+Agents get `note` on each. The rows (v14): `workshop_doc_views`: `slug`
+(unique), `name`, `tags`, `edited_days`, `group_by`, `sort`, `layout`,
+`updated_kind`, `updated_by` (references `users(id)`, `ON DELETE SET
+NULL`), `updated_agent`, `inserted_at`, `updated_at`; and
+`workshop_doc_tags.position` (0 to 999, or null).
 
 ## Queries and charts
 
@@ -1354,9 +1402,9 @@ same doors, the same answers, an agent's with `note`:
 | `POST docs/:slug/edit` | `{base, why, edits: [{replace, with}]}`: exact-text edits in order, each matching once (422 with the count) |
 | `POST docs/:slug/restore` | `{version, why}`: the next version with that version's words |
 | `POST docs/:slug/delete`, `/undelete` | `{why}`: a version, deleted or back; the orientation's delete is 409 `orientation`; twice is 409 `unchanged` |
-| `GET doc-tags` | `{tags: [{slug, description, color, count}]}` |
-| `POST doc-tags` | `{slug, description, color?}` (grey by default). 409 `taken` |
-| `POST doc-tags/:slug` | `{slug?, description?, color?}`: a rename writes the new name on current versions only. 409 `taken`, 409 `scope` |
+| `GET doc-tags` | `{tags: [{slug, description, color, position, count}]}`, by scope, then position (none last), then name |
+| `POST doc-tags` | `{slug, description, color?, position?}` (grey by default). 409 `taken` |
+| `POST doc-tags/:slug` | `{slug?, description?, color?, position?}` (`position` null: by name again; left out: kept): a rename writes the new name on current versions only. 409 `taken`, 409 `scope` |
 | `POST doc-tags/:slug/delete` | taken off every current version. `{}` |
 | `GET orientation` | agents only: `{note, doc}` |
 

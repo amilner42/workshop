@@ -204,7 +204,7 @@ more for it.
 ```elixir
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
-  def up, do: Workshop.Migration.up(version: 13)
+  def up, do: Workshop.Migration.up(version: 14)
   # Never reverse the Workshop over what people wrote in it.
   def down, do: :ok
 end
@@ -906,6 +906,27 @@ A host whose `users` is busy keeps the two-migration pattern above
 
 `down(version: 10)` counts and refuses over facts, their rows, and any
 `truth` or `dispute` line, unless `drop_data: true`.
+
+## Saved views (v14)
+
+Adopt v14 with a migration of its own (`Workshop.Migration.up(version:
+14)`; `def down, do: :ok`). **What v14 touches outside `workshop_*`**:
+one `CREATE TABLE` naming `users`, `workshop_doc_views` (`updated_by`:
+one foreign key to `users(id)`, `ON DELETE SET NULL`): SHARE ROW
+EXCLUSIVE on `users`, no scan, to the commit; nothing in `users`
+changes. It also adds a nullable column, `position`, to
+`workshop_doc_tags` (the library's own table: a catalog change and a
+check that reads its few hundred rows at most). Add the views' page
+routes:
+
+```elixir
+get "/workshop/docs/views/new", PageController, :workshop
+get "/workshop/docs/views/:slug/edit", PageController, :workshop
+```
+
+(A view's own address is `/workshop/docs?view=<slug>`: the docs' route,
+with a query. A doc slugged `views`, made before 0.12.0, is hidden
+behind the views' pages: rename it.)
 
 ## Queries and charts (v13)
 

@@ -244,6 +244,22 @@ into `NotFound`. A 404 from the releases is not one: it is drawn as
 **Height.** The page fills the visual viewport under the host's chrome:
 set `--workshop-offset` to the height of what the host draws above it.
 
+### Views
+
+`Workshop.Views` (docs/workshop.md, "Views"): the views row in the Docs
+column (`#ws-views-row`: All docs, each view, + view), the view's line
+(List | Board `#ws-layout-list`/`#ws-layout-board`; on a phone the
+board's line repeats it and the bar's New is its plus alone, Edit view
+`#ws-view-edit`), the board (`#ws-board`, a `ws-board-col-<tag>` a
+column: its tag, its count, its cards, "Nothing here." when empty, Show
+all on a phone, More on a wide screen), and a view's settings
+(`/docs/views/new`, `/docs/views/<slug>/edit`: name, the tags, edited
+within, group by, show as, order, Save view, Delete this view). The
+board takes the whole width (`.ws.is-wide`, as the editor does) with
+its own bar; under 1024px its columns stack. A tag's form has "Place in its scope" (`#ws-tag-position`, a
+number 0 to 999, empty: by name). A query's page has Delete
+this query too (a quiet action asking why).
+
 ### Queries and charts
 
 Saved queries are a third column of Docs (Docs | Queries | Tags; the

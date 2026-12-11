@@ -129,6 +129,56 @@ defmodule Workshop.Docs.Store do
     )
   end
 
+  @doc """
+  Current, undeleted docs (the orientation included) as a view shows them:
+  carrying every tag of `tags`; edited within `edited_days` (nil: any
+  time); in one column of a board (`{:tag, slug}`: carrying it; `{:none,
+  scope}`: carrying no tag of that scope; nil: every doc); matching `q`;
+  `sort` `"recent"` or `"title"`; `limit` from `offset`.
+  """
+  def view_list(%{} = o) do
+    {where, params} = view_where(o)
+
+    order =
+      if o.sort == "title",
+        do: "lower(d.title), d.id",
+        else: "d.inserted_at DESC, d.id DESC"
+
+    n = length(params)
+
+    rows(
+      "SELECT #{@cols} FROM workshop_docs d WHERE #{where} ORDER BY #{order} LIMIT $#{n + 1} OFFSET $#{n + 2}",
+      params ++ [o.limit, o.offset]
+    )
+  end
+
+  @doc "How many docs `view_list/1` would show in all (its `limit` and `offset` aside)."
+  def view_count(%{} = o) do
+    {where, params} = view_where(o)
+    [[n]] = query!("SELECT count(*) FROM workshop_docs d WHERE #{where}", params).rows
+    n
+  end
+
+  defp view_where(o) do
+    {column_sql, column_params} =
+      case o[:column] do
+        {:tag, slug} ->
+          {"d.tags @> ARRAY[$4::text]", [slug]}
+
+        {:none, scope} ->
+          {"NOT EXISTS (SELECT 1 FROM unnest(d.tags) x WHERE x LIKE $4 || ':%')", [scope]}
+
+        nil ->
+          {"$4::text IS NULL", [nil]}
+      end
+
+    {"NOT d.superseded AND d.deleted_at IS NULL " <>
+       "AND ($1::text IS NULL OR d.search @@ websearch_to_tsquery('english', $1)) " <>
+       "AND d.tags @> $2::text[] " <>
+       "AND ($3::int IS NULL OR d.inserted_at > #{@now} - make_interval(days => $3::int)) " <>
+       "AND " <> column_sql, [o[:q], o.tags, o[:edited_days]] ++ column_params}
+  end
+
   @doc "The orientation's current row (it is made first if need be)."
   def orientation do
     ensure_orientation()
@@ -370,14 +420,18 @@ defmodule Workshop.Docs.Store do
   @counts "SELECT x AS slug, count(*) AS n FROM workshop_docs d, unnest(d.tags) x " <>
             "WHERE NOT d.superseded AND d.deleted_at IS NULL GROUP BY x"
 
-  defp tag_row([slug, description, color, count]),
-    do: %{slug: slug, description: description, color: color, count: count}
+  defp tag_row([slug, description, color, position, count]),
+    do: %{slug: slug, description: description, color: color, position: position, count: count}
 
-  @doc "Every tag, by slug, with how many current docs carry it."
+  # Tags in order: by scope, then within it by position (none last), then
+  # by name.
+  @tag_order "split_part(t.slug, ':', 1), t.position NULLS LAST, t.slug"
+
+  @doc "Every tag, in order (by scope, position, name), with how many current docs carry it."
   def tags do
     query!(
-      "SELECT t.slug, t.description, t.color, coalesce(c.n, 0) FROM workshop_doc_tags t " <>
-        "LEFT JOIN (#{@counts}) c ON c.slug = t.slug ORDER BY t.slug",
+      "SELECT t.slug, t.description, t.color, t.position, coalesce(c.n, 0) FROM workshop_doc_tags t " <>
+        "LEFT JOIN (#{@counts}) c ON c.slug = t.slug ORDER BY #{@tag_order}",
       []
     ).rows
     |> Enum.map(&tag_row/1)
@@ -385,7 +439,7 @@ defmodule Workshop.Docs.Store do
 
   def tag(slug) do
     query!(
-      "SELECT t.slug, t.description, t.color, (SELECT count(*) FROM workshop_docs d WHERE NOT d.superseded " <>
+      "SELECT t.slug, t.description, t.color, t.position, (SELECT count(*) FROM workshop_docs d WHERE NOT d.superseded " <>
         "AND d.deleted_at IS NULL AND d.tags @> ARRAY[t.slug]) FROM workshop_doc_tags t WHERE t.slug = $1",
       [slug]
     ).rows
@@ -399,16 +453,16 @@ defmodule Workshop.Docs.Store do
   end
 
   @doc "A new tag. `{:ok, tag}` or `{:error, :taken}`."
-  def create_tag(slug, description, color, user_id) do
+  def create_tag(slug, description, color, user_id, position \\ nil) do
     repo().transaction(fn ->
       tags_exclusive!()
       [[n]] = query!("SELECT count(*) FROM workshop_doc_tags", []).rows
       if n >= Docs.max_tag_count(), do: repo().rollback(:full)
 
       case query!(
-             "INSERT INTO workshop_doc_tags (slug, description, color, created_by, inserted_at, updated_at) " <>
-               "VALUES ($1, $2, $3, $4::text::uuid, #{@now}, #{@now}) ON CONFLICT (slug) DO NOTHING RETURNING slug",
-             [slug, description, color, user_id]
+             "INSERT INTO workshop_doc_tags (slug, description, color, created_by, position, inserted_at, updated_at) " <>
+               "VALUES ($1, $2, $3, $4::text::uuid, $5, #{@now}, #{@now}) ON CONFLICT (slug) DO NOTHING RETURNING slug",
+             [slug, description, color, user_id, position]
            ).rows do
         [[_]] -> tag(slug)
         [] -> repo().rollback(:taken)
@@ -417,12 +471,12 @@ defmodule Workshop.Docs.Store do
   end
 
   @doc """
-  A tag changed: its description and colour, and maybe its slug. A new
+  A tag changed: its description, colour and position, and maybe its slug. A new
   slug is written on every current doc that carries the old one (past
   versions keep the old); refused when the new slug is taken, or when a
   doc would then carry two tags of one scope. `{:ok, tag}` or `{:error, e}`.
   """
-  def update_tag(slug, new_slug, description, color) do
+  def update_tag(slug, new_slug, description, color, position) do
     repo().transaction(fn ->
       tags_exclusive!()
       tag(slug) || repo().rollback(:not_found)
@@ -439,8 +493,8 @@ defmodule Workshop.Docs.Store do
       end
 
       query!(
-        "UPDATE workshop_doc_tags SET slug = $2, description = $3, color = $4, updated_at = #{@now} WHERE slug = $1",
-        [slug, new_slug, description, color]
+        "UPDATE workshop_doc_tags SET slug = $2, description = $3, color = $4, position = $5, updated_at = #{@now} WHERE slug = $1",
+        [slug, new_slug, description, color, position]
       )
 
       tag(new_slug) || repo().rollback(:not_found)

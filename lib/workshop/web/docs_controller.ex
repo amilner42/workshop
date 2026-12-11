@@ -52,4 +52,16 @@ defmodule Workshop.Web.DocsController do
     do: reply(conn, Docs.update_tag_json(who(conn), slug, conn.body_params))
 
   def delete_tag(conn, %{"slug" => slug}), do: reply(conn, Docs.delete_tag_json(who(conn), slug))
+
+  def board(conn, params), do: reply(conn, Docs.board_json(who(conn), params))
+  def views(conn, _params), do: reply(conn, Docs.views_json(who(conn)))
+
+  def create_view(conn, _params),
+    do: reply(conn, Docs.create_view_json(who(conn), conn.body_params))
+
+  def update_view(conn, %{"slug" => slug}),
+    do: reply(conn, Docs.update_view_json(who(conn), slug, conn.body_params))
+
+  def delete_view(conn, %{"slug" => slug}),
+    do: reply(conn, Docs.delete_view_json(who(conn), slug))
 end

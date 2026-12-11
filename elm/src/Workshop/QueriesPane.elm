@@ -100,6 +100,7 @@ type alias Model =
     , drafts : Dict String Draft
     , runs : Dict String RunState
     , acting : Maybe String
+    , deleting : Maybe { why : String, busy : Bool, error : Maybe String }
     }
 
 
@@ -121,6 +122,10 @@ type Msg
     | Discard
     | Restore String Int
     | Restored (Result Api.Error Query)
+    | AskDelete Bool
+    | DeleteWhy String
+    | Delete String
+    | Deleted (Result Api.Error Query)
 
 
 init : Model
@@ -136,6 +141,7 @@ init =
     , drafts = Dict.empty
     , runs = Dict.empty
     , acting = Nothing
+    , deleting = Nothing
     }
 
 
@@ -167,7 +173,7 @@ show : Context -> DocsAt -> Model -> ( Model, Cmd Msg )
 show ctx at model0 =
     let
         model =
-            { model0 | at = at, acting = Nothing }
+            { model0 | at = at, acting = Nothing, deleting = Nothing }
 
         withList ( m, cmd ) =
             if m.list == Waiting || at == QueryList then
@@ -510,6 +516,48 @@ update ctx msg model =
                 , Nothing
                 )
 
+        AskDelete on ->
+            ( { model
+                | deleting =
+                    if on then
+                        Just { why = "", busy = False, error = Nothing }
+
+                    else
+                        Nothing
+              }
+            , Cmd.none
+            , Nothing
+            )
+
+        DeleteWhy w ->
+            ( { model | deleting = Maybe.map (\d -> { d | why = w, error = Nothing }) model.deleting }, Cmd.none, Nothing )
+
+        Delete name ->
+            case model.deleting of
+                Just d ->
+                    if String.trim d.why == "" then
+                        ( { model | deleting = Just { d | error = Just "Say why, in a line: it is kept in the query's history." } }, Cmd.none, Nothing )
+
+                    else if d.busy then
+                        ( model, Cmd.none, Nothing )
+
+                    else
+                        ( { model | deleting = Just { d | busy = True } }
+                        , Api.post ctx.config (apiOf ctx ++ "/" ++ name ++ "/delete") (Enc.object [ ( "why", Enc.string d.why ) ]) (D.field "query" queryDecoder) Deleted
+                        , Nothing
+                        )
+
+                Nothing ->
+                    ( model, Cmd.none, Nothing )
+
+        Deleted result ->
+            case result of
+                Ok q ->
+                    ( { model | deleting = Nothing, query = Got q, runs = Dict.remove q.name model.runs }, fetchList ctx, Nothing )
+
+                Err e ->
+                    ( { model | deleting = Maybe.map (\d -> { d | busy = False, error = Just (Api.errorMessage e) }) model.deleting }, Cmd.none, Nothing )
+
         Restored result ->
             case result of
                 Ok q ->
@@ -704,6 +752,7 @@ detailView ctx model =
                                 ]
                             , resultView ctx model name
                             , usedIn ctx model
+                            , deleteView model q
                             ]
                         ]
                     ]
@@ -825,6 +874,33 @@ resultView ctx model name =
 
             _ ->
                 Html.div [ class "ws-skel ws-chart-skel" ] []
+        ]
+
+
+{-| The quiet end of a query's page: Delete, which asks why first (a
+deleted query says so; Restore in its history brings it back).
+-}
+deleteView : Model -> Query -> Html Msg
+deleteView model q =
+    Html.footer [ class "ws-doc-foot" ]
+        [ if q.deleted then
+            Html.p [ class "ws-doc-meta", id "ws-query-deleted" ] [ Html.text ("Deleted: " ++ q.why ++ " Restore an earlier version from its history to bring it back.") ]
+
+          else
+            case model.deleting of
+                Nothing ->
+                    Html.button [ A.type_ "button", class "ws-link-btn ws-doc-delete", id "ws-query-delete", E.onClick (AskDelete True) ] [ Html.text "Delete this query" ]
+
+                Just d ->
+                    Html.div [ class "ws-doc-delete-ask" ]
+                        [ Html.label [ class "ws-doc-label", A.for "ws-query-delete-why" ] [ Html.text "Why delete it? (kept in its history; charts naming it will say it is deleted)" ]
+                        , Html.div [ class "ws-doc-delete-row" ]
+                            [ Html.input [ id "ws-query-delete-why", class "ws-input ws-doc-field", A.value d.why, A.maxlength 500, E.onInput DeleteWhy ] []
+                            , Html.button [ A.type_ "button", class "ws-btn-secondary", id "ws-query-delete-go", A.disabled d.busy, E.onClick (Delete q.name) ] [ Html.text "Delete" ]
+                            , Html.button [ A.type_ "button", class "ws-link-btn", E.onClick (AskDelete False) ] [ Html.text "Cancel" ]
+                            ]
+                        , Html.p [ class "ws-doc-error-line" ] [ Html.text (Maybe.withDefault "" d.error) ]
+                        ]
         ]
 
 

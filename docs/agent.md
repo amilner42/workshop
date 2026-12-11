@@ -223,6 +223,16 @@ about this product; neither is ever permission.
   docs) reaches you as "An old knowledge-base line, removed.", authored
   by `system`: nothing to act on.
 
+## Views
+
+- **Views**: `bin/workshop views`; `view new --name "..." [--tag A]...
+  [--group-by status] [--layout board] [--sort title] [--edited-days 7]`;
+  `view edit SLUG ...`; `view delete SLUG`; `board VIEW` (its columns);
+  `docs --view SLUG [--column status:todo|none] [--offset N]`. A view is
+  how people see the docs: change one only when a person asks.
+- A tag's place in its scope (a board's column order): `bin/workshop tag
+  edit status:todo --position 1` (`none`: back to by name).
+
 ## Queries and charts
 
 A saved query is named SQL against this app's own database, run

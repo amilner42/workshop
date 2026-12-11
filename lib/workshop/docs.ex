@@ -54,7 +54,7 @@ defmodule Workshop.Docs do
   def colors, do: @colors
 
   @doc "Addresses a doc may not take: the page's own (`<page_path>/docs/tags`) and the orientation's."
-  def reserved_slugs, do: ~w(tags new orientation queries)
+  def reserved_slugs, do: ~w(tags new orientation queries views)
 
   def orientation_slug, do: "orientation"
 
@@ -223,6 +223,11 @@ defmodule Workshop.Docs do
     do: one_line(raw, max_tag_description(), "A description")
 
   def check_tag_description(_), do: {:error, "A tag needs a description: what it means."}
+
+  @doc "A tag's position within its scope: a whole number 0 to 999, or none (by name)."
+  def check_position(nil), do: {:ok, nil}
+  def check_position(n) when is_integer(n) and n >= 0 and n <= 999, do: {:ok, n}
+  def check_position(_), do: {:error, "A position is a whole number from 0 to 999, or none."}
 
   def check_color(color) when color in @colors, do: {:ok, color}
   def check_color(_), do: {:error, "A colour is one of " <> Enum.join(@colors, ", ") <> "."}

@@ -110,9 +110,9 @@ doc v latest =
 
 theTags : List Docs.Tag
 theTags =
-    [ { slug = "area:ci", description = "The build.", color = "blue", count = 1 }
-    , { slug = "area:db", description = "The database.", color = "green", count = 0 }
-    , { slug = "runbook", description = "How to do a thing.", color = "grey", count = 0 }
+    [ { slug = "area:ci", description = "The build.", color = "blue", position = Nothing, count = 1 }
+    , { slug = "area:db", description = "The database.", color = "green", position = Nothing, count = 0 }
+    , { slug = "runbook", description = "How to do a thing.", color = "grey", position = Nothing, count = 0 }
     ]
 
 
@@ -406,10 +406,23 @@ tags =
                     , \_ -> m |> html |> Query.find [ id "ws-tag-row-area:ci" ] |> Query.has [ text "The build.", text "1 doc" ]
                     , \_ ->
                         m
-                            |> step (DocsMsg (Docs.PickTag { slug = "area:ci", description = "The build.", color = "blue", count = 1 }))
+                            |> step (DocsMsg (Docs.PickTag { slug = "area:ci", description = "The build.", color = "blue", position = Nothing, count = 1 }))
                             |> html
                             |> Query.find [ id "ws-tag-slug" ]
                             |> Query.has [ attribute (Html.Attributes.value "area:ci") ]
+                    , \_ ->
+                        m
+                            |> step (DocsMsg (Docs.PickTag { slug = "area:ci", description = "The build.", color = "blue", position = Just 2, count = 1 }))
+                            |> html
+                            |> Query.find [ id "ws-tag-position" ]
+                            |> Query.has [ attribute (Html.Attributes.value "2"), attribute (Html.Attributes.attribute "inputmode" "numeric") ]
+                    , \_ ->
+                        m
+                            |> step (DocsMsg Docs.NewTag)
+                            |> step (DocsMsg (Docs.TagPosition "1x2"))
+                            |> html
+                            |> Query.find [ id "ws-tag-position" ]
+                            |> Query.has [ attribute (Html.Attributes.value "12") ]
                     ]
                     ()
         ]

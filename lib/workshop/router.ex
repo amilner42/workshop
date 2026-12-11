@@ -148,6 +148,22 @@ defmodule Workshop.Router do
         post "/doc-tags/:slug/delete", Workshop.Web.DocsController, :delete_tag,
           private: %{workshop_agent_kinds: :both}
 
+        # Saved views and the board (docs/workshop.md, "Views"): both kinds.
+        get "/docs-board", Workshop.Web.DocsController, :board,
+          private: %{workshop_agent_kinds: :both}
+
+        get "/doc-views", Workshop.Web.DocsController, :views,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/doc-views", Workshop.Web.DocsController, :create_view,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/doc-views/:slug", Workshop.Web.DocsController, :update_view,
+          private: %{workshop_agent_kinds: :both}
+
+        post "/doc-views/:slug/delete", Workshop.Web.DocsController, :delete_view,
+          private: %{workshop_agent_kinds: :both}
+
         # Saved queries (docs/workshop.md, "Queries"): both kinds.
         get "/queries", Workshop.Web.QueriesController, :list,
           private: %{workshop_agent_kinds: :both}
@@ -234,6 +250,11 @@ defmodule Workshop.Router do
         post "/doc-tags", Workshop.Web.DocsController, :create_tag
         post "/doc-tags/:slug", Workshop.Web.DocsController, :update_tag
         post "/doc-tags/:slug/delete", Workshop.Web.DocsController, :delete_tag
+        get "/docs-board", Workshop.Web.DocsController, :board
+        get "/doc-views", Workshop.Web.DocsController, :views
+        post "/doc-views", Workshop.Web.DocsController, :create_view
+        post "/doc-views/:slug", Workshop.Web.DocsController, :update_view
+        post "/doc-views/:slug/delete", Workshop.Web.DocsController, :delete_view
         get "/queries", Workshop.Web.QueriesController, :list
         post "/queries", Workshop.Web.QueriesController, :create
         get "/queries/:name", Workshop.Web.QueriesController, :show

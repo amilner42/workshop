@@ -885,6 +885,66 @@ defmodule Workshop.BinWorkshopTest do
       end
     end
 
+    test "views: new, edit, the board, docs through a view, delete", c do
+      {_, 0} = live(c, ["tag", "add", "status:todo", "--description", "Not started."])
+      {_, 0} = live(c, ["tag", "add", "status:doing", "--description", "On it."])
+      {out, 0} = live(c, ["tag", "edit", "status:todo", "--position", "1"])
+      assert Jason.decode!(out)["tag"]["position"] == 1
+      {out, 0} = live(c, ["tag", "edit", "status:doing", "--position", "02"])
+      assert Jason.decode!(out)["tag"]["position"] == 2
+      assert {_, 2} = live(c, ["tag", "edit", "status:doing", "--position", "two"])
+
+      {_, 0} =
+        live(c, [
+          "doc",
+          "new",
+          "--title",
+          "One",
+          "--why",
+          "w",
+          "--tag",
+          "status:todo",
+          "--text",
+          "b"
+        ])
+
+      {out, 0} =
+        live(c, [
+          "view",
+          "new",
+          "--name",
+          "Work board",
+          "--group-by",
+          "status",
+          "--layout",
+          "board"
+        ])
+
+      assert %{"view" => %{"slug" => "work-board"}} = Jason.decode!(out)
+
+      {out, 0} =
+        live(c, ["view", "edit", "work-board", "--sort", "title", "--tag", "status:todo"])
+
+      assert Jason.decode!(out)["view"]["tags"] == ["status:todo"]
+      {out, 0} = live(c, ["views"])
+      assert [%{"slug" => "work-board"}] = Jason.decode!(out)["views"]
+      {out, 0} = live(c, ["board", "work-board"])
+
+      assert Enum.map(Jason.decode!(out)["columns"], & &1["tag"]) == [
+               "status:todo",
+               "status:doing",
+               "none"
+             ]
+
+      {out, 0} = live(c, ["tag", "edit", "status:todo", "--position", "none"])
+      assert Jason.decode!(out)["tag"]["position"] == nil
+      {out, 0} = live(c, ["docs", "--view", "work-board", "--column", "status:todo"])
+      assert [%{"title" => "One"}] = Jason.decode!(out)["docs"]
+      {_, 0} = live(c, ["view", "delete", "work-board"])
+      assert {_, 4} = live(c, ["board", "work-board"])
+      assert {_, 2} = live(c, ["view", "new"])
+    end
+
     test "the loop: send, wait, a card, its answer, approved, spend, withdraw, a release", c do
       owner = account("owner")
       member = account("member")
