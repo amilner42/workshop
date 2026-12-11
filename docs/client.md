@@ -255,8 +255,9 @@ the form keeps its tallest step's height and nothing moves on a step or
 a pick), its options as tap rows (`role="radio"` or `"checkbox"`, label,
 description, "(Recommended)") and an own-words row (`.ws-form-other`),
 Skip, Back, Next, then a review (tap a row to go back) and Send answers.
-One question is its options and Send. Keys outside the text box: a digit
-picks, Enter goes on (sends at the review), the arrows step; focus moves
+One question is its options and Send. Keys, when no button or text box has
+the focus: a digit picks, Enter goes on (sends at the review), the arrows
+step (a focused button keeps its own Enter and digits); focus moves
 to the new question. A half-answered form is kept in the browser
 (`localStorage`, `workshop-form-<id>`, ports `workshopStash` and
 `workshopUnstash`) and comes back after a reload or leaving the thread;
