@@ -24,7 +24,7 @@ defmodule Workshop.MigrationSafetyTest do
   alias Workshop.Migration.{DataError, ShapeError}
 
   # The newest migration version: the one place this file names it.
-  @newest 16
+  @newest 17
   alias Workshop.MigrationRepo, as: Repo
 
   # A host migration whose up and down are whatever the test puts here.
@@ -500,6 +500,9 @@ defmodule Workshop.MigrationSafetyTest do
     """,
     ~S"""
     DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_forms_shape' AND conrelid = to_regclass('workshop_forms')) THEN ALTER TABLE workshop_forms ADD CONSTRAINT workshop_forms_shape CHECK (state IN ('open', 'answered', 'withdrawn') AND jsonb_typeof(questions) = 'array' AND jsonb_array_length(questions) BETWEEN 1 AND 10 AND (intro IS NULL OR (char_length(intro) BETWEEN 1 AND 280 AND intro !~ '[\x01-\x1f\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]')) AND ((state = 'answered') = (answers IS NOT NULL AND answered_at IS NOT NULL)) AND ((state = 'withdrawn') = (withdrawn_at IS NOT NULL))); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_grids_shape' AND conrelid = to_regclass('workshop_grids')) THEN ALTER TABLE workshop_grids ADD CONSTRAINT workshop_grids_shape CHECK (cardinality(variants) BETWEEN 1 AND 6 AND cardinality(pages) BETWEEN 1 AND 12 AND jsonb_typeof(cells) = 'array'); END IF; END $$
     """
   ]
 
@@ -764,7 +767,7 @@ defmodule Workshop.MigrationSafetyTest do
       for {s, i} <- Enum.with_index(statements), String.starts_with?(s, "LOCK TABLE"), do: i
 
     first_count = Enum.find_index(statements, &String.starts_with?(&1, "SELECT count(*)"))
-    assert length(locks) == 30
+    assert length(locks) == 31
     assert Enum.max(locks) < first_count
     assert sums(db, "t.id, t.name") == before
 

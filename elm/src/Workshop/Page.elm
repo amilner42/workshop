@@ -835,6 +835,8 @@ type Msg
     | OpenImage Int
     | CloseImage
     | ViewerStep Int (Maybe String)
+    | ViewerMove Int Int (Maybe String)
+    | ViewerJump Int
     | ViewerLoaded Int
     | ViewerFailed Int
     | ViewerFocus String
@@ -1499,6 +1501,60 @@ updatePage msg model =
                 Nothing ->
                     ( model, Cmd.none, NoOut )
 
+        -- A grid's move (across variants, across pages); off a grid, a
+        -- move across is a step and a move down is nothing.
+        ViewerMove dx dy source ->
+            case model.viewer of
+                Just imageId ->
+                    let
+                        shown =
+                            shownImages model
+
+                        current =
+                            Viewer.indexOf imageId shown |> Maybe.andThen (\at -> List.drop at shown |> List.head)
+                    in
+                    case current |> Maybe.andThen .grid of
+                        Just g ->
+                            case Viewer.gridTarget g dx dy of
+                                Just next ->
+                                    let
+                                        landed =
+                                            shown |> List.filter (\s -> s.image.id == next) |> List.head |> Maybe.andThen .grid
+
+                                        -- The control pressed is spent at the edge: the focus to the dialog.
+                                        spent =
+                                            case ( source, landed ) of
+                                                ( Just _, Just lg ) ->
+                                                    Viewer.gridTarget lg dx dy == Nothing
+
+                                                _ ->
+                                                    False
+                                    in
+                                    ( { model | viewer = Just next }
+                                    , if spent then
+                                        workshopFocus Viewer.dialogId
+
+                                      else
+                                        Cmd.none
+                                    , NoOut
+                                    )
+
+                                Nothing ->
+                                    ( model, Cmd.none, NoOut )
+
+                        Nothing ->
+                            if dy == 0 then
+                                update (ViewerStep dx source) model
+
+                            else
+                                ( model, Cmd.none, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        ViewerJump imageId ->
+            ( { model | viewer = Just imageId }, Cmd.none, NoOut )
+
         ViewerLoaded imageId ->
             ( { model | viewerLoaded = Set.insert imageId model.viewerLoaded }, Cmd.none, NoOut )
 
@@ -1813,7 +1869,32 @@ shownImages model =
                                     Nothing ->
                                         m.body |> String.lines |> List.head |> Maybe.withDefault "" |> String.left 120
                         in
-                        List.map (\img -> { image = img, who = who ++ " · " ++ ago model.zone model.now m.at, words = words }) m.images
+                        let
+                            caption =
+                                who ++ " · " ++ ago model.zone model.now m.at
+
+                            gridAt img =
+                                m.grid
+                                    |> Maybe.andThen
+                                        (\g ->
+                                            g.cells
+                                                |> List.filter (\c -> c.imageId == img.id)
+                                                |> List.head
+                                                |> Maybe.map (\c -> { variants = g.variants, pages = g.pages, cells = g.cells, variant = c.variant, page = c.page })
+                                        )
+
+                            -- A grid's images in reading order: page by page, each page's variants.
+                            inOrder =
+                                case m.grid of
+                                    Just g ->
+                                        g.cells
+                                            |> List.sortBy (\c -> ( c.page, c.variant ))
+                                            |> List.filterMap (\c -> List.filter (\i -> i.id == c.imageId) m.images |> List.head)
+
+                                    Nothing ->
+                                        m.images
+                        in
+                        List.map (\img -> { image = img, who = caption, words = words, grid = gridAt img }) inOrder
                     )
 
         Nothing ->
@@ -3187,10 +3268,16 @@ subscriptions model =
                                     D.succeed Escape
 
                                 "ArrowLeft" ->
-                                    D.succeed (ViewerStep -1 (Just target))
+                                    D.succeed (ViewerMove -1 0 (Just target))
 
                                 "ArrowRight" ->
-                                    D.succeed (ViewerStep 1 (Just target))
+                                    D.succeed (ViewerMove 1 0 (Just target))
+
+                                "ArrowUp" ->
+                                    D.succeed (ViewerMove 0 -1 (Just target))
+
+                                "ArrowDown" ->
+                                    D.succeed (ViewerMove 0 1 (Just target))
 
                                 _ ->
                                     D.fail "other"
@@ -4583,7 +4670,13 @@ messageView model m =
                             else
                                 bodyView model m
                    )
-                ++ imagesView 240 m.images
+                ++ (case m.grid of
+                        Just g ->
+                            gridView g m.images
+
+                        Nothing ->
+                            imagesView 240 m.images
+                   )
                 ++ reactionsView model m
             )
         , reactButton model m
@@ -4929,6 +5022,63 @@ reactButton model m =
             , E.onClick (OpenReactions m.id)
             ]
             [ Icon.icon "face-smile" Icon.S16 ]
+
+
+{-| A message's images as a table (docs/client.md, "Mock grids"): the
+variants across, the pages down, each name on its axis (the variants row
+and the pages column stay in view as the table scrolls), each cell a
+thumbnail of fixed size (kept before it loads: nothing moves), a missing
+cell drawn empty. A thumbnail opens the viewer on its cell.
+-}
+gridView : W.Grid -> List Image -> List (Html Msg)
+gridView g images =
+    let
+        cellAt v p =
+            g.cells
+                |> List.filter (\c -> c.variant == v && c.page == p)
+                |> List.head
+                |> Maybe.andThen (\c -> List.filter (\i -> i.id == c.imageId) images |> List.head)
+    in
+    [ Html.div [ class "ws-grid-wrap" ]
+        [ Html.table [ class "ws-grid" ]
+            [ Html.thead []
+                [ Html.tr []
+                    (Html.th [ class "ws-grid-corner", A.scope "col" ] []
+                        :: List.map (\v -> Html.th [ class "ws-grid-variant", A.scope "col" ] [ Html.text v ]) g.variants
+                    )
+                ]
+            , Html.tbody []
+                (List.indexedMap
+                    (\p page ->
+                        Html.tr []
+                            (Html.th [ class "ws-grid-page", A.scope "row" ] [ Html.text page ]
+                                :: List.indexedMap
+                                    (\v variant ->
+                                        Html.td [ class "ws-grid-cell" ]
+                                            [ case cellAt v p of
+                                                Just img ->
+                                                    Html.button
+                                                        [ A.type_ "button"
+                                                        , class "ws-grid-thumb"
+                                                        , id ("ws-thumb-" ++ String.fromInt img.id)
+                                                        , A.attribute "aria-label" ("View " ++ variant ++ ", " ++ page)
+                                                        , A.attribute "data-tip" (variant ++ " · " ++ page)
+                                                        , E.onClick (OpenImage img.id)
+                                                        ]
+                                                        [ Html.img [ A.src img.url, A.alt "", A.attribute "loading" "lazy", A.attribute "decoding" "async" ] [] ]
+
+                                                Nothing ->
+                                                    Html.span [ class "ws-grid-empty", A.attribute "aria-label" ("No " ++ variant ++ " for " ++ page) ] []
+                                            ]
+                                    )
+                                    g.variants
+                            )
+                    )
+                    g.pages
+                )
+            ]
+        ]
+    ]
 
 
 {-| A message's (or a card's) images. One is a box of its own shape
@@ -5660,6 +5810,8 @@ viewerView model =
                         , loadedMsg = ViewerLoaded
                         , failedMsg = ViewerFailed
                         , tab = ViewerFocus
+                        , move = ViewerMove
+                        , jump = ViewerJump
                         }
 
                 Nothing ->

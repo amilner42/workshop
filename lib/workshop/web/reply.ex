@@ -34,12 +34,16 @@ defmodule Workshop.Web.Reply do
   end
 
   @doc """
-  An image as the Workshop serves it: its sniffed type only, inline, never
-  cached by anyone, never sniffed by the browser into something else.
+  An image as the Workshop serves it: its sniffed type only, inline, kept
+  by the reader's own browser alone (`private`: never a shared cache) for
+  good, since a file never changes under its id; never sniffed by the
+  browser into something else.
   """
   def send_image(conn, {:ok, %{id: id, content_type: type, bytes: bytes}}) do
     conn
-    |> put_resp_header("cache-control", "private, no-store")
+    # A file never changes under its id: a reader's own browser keeps it
+    # (never a shared cache: private), so a reload costs no reads.
+    |> put_resp_header("cache-control", "private, max-age=31536000, immutable")
     |> put_resp_header("x-content-type-options", "nosniff")
     |> put_resp_header("content-disposition", "inline; filename=\"image-#{id}\"")
     |> put_resp_header("content-security-policy", "default-src 'none'; sandbox")

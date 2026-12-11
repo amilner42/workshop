@@ -349,10 +349,13 @@ defmodule Workshop.Handlers.Agent do
   before 0.10.0, is ignored.)
   """
   def post_json(agent, body, files, now_ms) do
+    grid? = is_map(body) and Map.get(body, "grid") not in [nil, ""]
+
     with {:ok, {thread_id, title, text, replies, kind}} <- decode_post(body),
          {:ok, existing} <- existing_target(agent, thread_id),
          {:ok, kind} <- post_kind(kind),
-         {:ok, uploads} <- checked_images(files),
+         {:ok, uploads} <- checked_images(files, grid?),
+         {:ok, grid} <- grid_of(body, length(files), grid?),
          {:ok, text} <- validated(Rules.check_text(text, uploads != [])),
          {:ok, replies} <- validated(Rules.check_replies(replies)),
          # A first look, so a refused post makes no empty thread; the real
@@ -360,17 +363,20 @@ defmodule Workshop.Handlers.Agent do
          :ok <- store_room(uploads),
          %{} = thread <- target(agent, existing, title, text) || {:error, Rules.not_found()},
          {:ok, message} <-
-           post_in_store(%{
-             thread_id: thread.id,
-             user_id: nil,
-             kind: kind,
-             body: text,
-             replies: replies,
-             card: nil,
-             answer_of: nil,
-             uploads: uploads,
-             agent_id: store_id(agent)
-           }) do
+           posted(grid, fn ->
+             post_in_store(%{
+               thread_id: thread.id,
+               user_id: nil,
+               kind: kind,
+               body: text,
+               replies: replies,
+               card: nil,
+               answer_of: nil,
+               uploads: uploads,
+               agent_id: store_id(agent)
+             })
+           end) do
+      message = if grid, do: @store.message(message.id) || message, else: message
       People.announce_message(thread, message, nil)
       thread = @store.agent_thread(thread.id) || thread
       line = message
@@ -481,6 +487,20 @@ defmodule Workshop.Handlers.Agent do
     end
   end
 
+  # A grid's layout beside its images (docs/workshop.md, "Mock grids"),
+  # checked before anything is written; nil for a message without one.
+  defp grid_of(_body, _count, false), do: {:ok, nil}
+
+  defp grid_of(body, count, true) do
+    case Workshop.Grids.check(body["grid"], count) do
+      {:ok, grid} -> {:ok, grid}
+      {:error, sentence} -> {:error, invalid(sentence)}
+    end
+  end
+
+  defp posted(nil, post), do: post.()
+  defp posted(grid, post), do: Workshop.Grids.post(grid, post)
+
   defp post_kind("text"), do: {:ok, "text"}
   defp post_kind("status"), do: {:ok, "status"}
   defp post_kind(_), do: {:error, invalid("A kind is text or status.")}
@@ -536,26 +556,33 @@ defmodule Workshop.Handlers.Agent do
 
   # The agent's files under a person's checks, in a person's functions,
   # with one difference: up to ten.
-  defp checked_images(files) do
-    with :ok <- sizes_json(Enum.map(files, &byte_size/1)) do
+  defp checked_images(files, grid? \\ false) do
+    with :ok <- sizes_json(Enum.map(files, &byte_size/1), grid?) do
       People.check_images_up_to(
         files,
-        Rules.max_agent_images(),
-        People.too_many_agent_images_message()
+        image_cap(grid?),
+        image_cap_message(grid?)
       )
       |> validated()
     end
   end
 
+  # A grid's message carries up to 24 images; any other, ten. The bytes
+  # are the same either way: 6 MB each, 24 MB together.
+  defp image_cap(true), do: Workshop.Grids.max_images()
+  defp image_cap(false), do: Rules.max_agent_images()
+  defp image_cap_message(true), do: "Up to #{Workshop.Grids.max_images()} images in a grid."
+  defp image_cap_message(false), do: People.too_many_agent_images_message()
+
   @doc """
   The agent's files' sizes on disk, before a byte is read (the controller
   asks it): up to ten, each at most 6 MB, 24 MB together.
   """
-  def sizes_json(sizes) do
+  def sizes_json(sizes, grid? \\ false) do
     case People.check_sizes_up_to(
            sizes,
-           Rules.max_agent_images(),
-           People.too_many_agent_images_message()
+           image_cap(grid?),
+           image_cap_message(grid?)
          ) do
       :ok -> :ok
       {:error, sentence} -> {:error, invalid(sentence)}

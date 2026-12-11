@@ -286,6 +286,21 @@ defmodule Workshop.Wire do
   def link_json(%{kind: kind, key: key, title: title}),
     do: object([{"kind", kind}, {"key", key}, {"title", title}])
 
+  @doc "`{variants, pages, cells: [{variant, page, image_id}]}`, or null."
+  def grid_json(nil), do: nil
+
+  def grid_json(g) do
+    object([
+      {"variants", g.variants},
+      {"pages", g.pages},
+      {"cells",
+       Enum.map(
+         g.cells,
+         &object([{"variant", &1.variant}, {"page", &1.page}, {"image_id", &1.file_id}])
+       )}
+    ])
+  end
+
   @doc """
   A form as people's client draws it: `{id, intro, questions: [{header,
   question, multi, options: [{label, description, recommended}]}], state,
@@ -383,6 +398,9 @@ defmodule Workshop.Wire do
       # person's message answers (docs/workshop.md, "Questions in the chat").
       {"form", form_json(Map.get(message, :form), message)},
       {"answers_to", Map.get(message, :answers_form) && message.answers_form.id},
+      # Its images as a grid (docs/workshop.md, "Mock grids"): the
+      # variants, the pages and which image stands in each cell.
+      {"grid", grid_json(Map.get(message, :grid))},
       {"handover_ref", Map.get(message, :handover_ref)}
     ])
   end

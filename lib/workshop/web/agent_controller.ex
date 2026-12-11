@@ -36,9 +36,13 @@ defmodule Workshop.Web.AgentController do
     files = upload_list(params["images"]) ++ upload_list(params["image"])
     fields = Map.drop(conn.body_params, ["images", "image"])
 
-    with_files(conn, files, fields, fn bytes ->
-      Agent.post_json(agent(conn), fields, bytes, now())
-    end)
+    with_files(
+      conn,
+      files,
+      fields,
+      fn bytes -> Agent.post_json(agent(conn), fields, bytes, now()) end,
+      fields["grid"] not in [nil, ""]
+    )
   end
 
   @doc "A card, with up to ten `images[]` (or the older single `image`)."
@@ -63,8 +67,8 @@ defmodule Workshop.Web.AgentController do
   # byte is read into memory; only then are the files read and handed
   # over. The slot and the temp files go with the answer
   # (`Workshop.Web.Uploads`), whichever it is.
-  defp with_files(conn, files, fields, answer) do
-    sizes = Agent.sizes_json(Enum.map(files, &File.stat!(&1.path).size))
+  defp with_files(conn, files, fields, answer, grid? \\ false) do
+    sizes = Agent.sizes_json(Enum.map(files, &File.stat!(&1.path).size), grid?)
 
     cond do
       holds_upload?(fields) -> reply(conn, {:error, Agent.stray_file()})

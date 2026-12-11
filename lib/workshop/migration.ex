@@ -6,7 +6,7 @@ defmodule Workshop.Migration do
       defmodule MyApp.Repo.Migrations.AddWorkshop do
         use Ecto.Migration
 
-        def up, do: Workshop.Migration.up(version: 16)
+        def up, do: Workshop.Migration.up(version: 17)
 
         # Never reverse the Workshop over data people wrote.
         def down, do: :ok
@@ -18,7 +18,7 @@ defmodule Workshop.Migration do
 
       def up do
         Workshop.Migration.adopt()
-        Workshop.Migration.up(version: 16)
+        Workshop.Migration.up(version: 17)
       end
 
       def down, do: :ok
@@ -68,6 +68,7 @@ defmodule Workshop.Migration do
       `workshop_doc_events`.
     * **v16**: questions in the chat (`Workshop.Migrations.V16`):
       `workshop_forms`.
+    * **v17**: mock grids (`Workshop.Migrations.V17`): `workshop_grids`.
 
   The version reached is recorded as the comment on `workshop_threads`, so
   `up/1` runs only the versions not yet there and `down/1` only those that
@@ -95,7 +96,7 @@ defmodule Workshop.Migration do
 
   # The newest version: the one place this release names it (the
   # registry `module/1` below lists every version's module).
-  @current 16
+  @current 17
 
   defmodule DataError do
     @moduledoc "`down/1` refused: it would delete data. Nothing was changed."
@@ -502,6 +503,9 @@ defmodule Workshop.Migration do
   # v16's down drops the forms.
   defp losses(16), do: [{:table, "workshop_forms"}]
 
+  # v17's down drops the grids' layouts (their images stay).
+  defp losses(17), do: [{:table, "workshop_grids"}]
+
   defp refuse_if_data!(from, to) do
     losses = from..to//-1 |> Enum.flat_map(&losses/1) |> Enum.uniq()
     lock_for_count(losses)
@@ -660,4 +664,5 @@ defmodule Workshop.Migration do
   defp module(14), do: Workshop.Migrations.V14
   defp module(15), do: Workshop.Migrations.V15
   defp module(16), do: Workshop.Migrations.V16
+  defp module(17), do: Workshop.Migrations.V17
 end

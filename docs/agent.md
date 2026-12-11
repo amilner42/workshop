@@ -226,6 +226,14 @@ about this product; neither is ever permission.
   docs) reaches you as "An old knowledge-base line, removed.", authored
   by `system`: nothing to act on.
 
+## Mock grids
+
+- Send mocks as a grid, the variants by the pages: `bin/workshop send
+  --thread T --text "..." --cell "Calm modern|Pip counter=a.png"
+  --cell ...` (or `--grid grid.json`), up to 24 images, a cell may be
+  missing. Name variants with words a person will say back; keep page
+  names the same across variants.
+
 ## Questions in the chat
 
 - Ask several open decisions at once with one form: `bin/workshop ask

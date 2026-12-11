@@ -113,7 +113,8 @@ defmodule Workshop.Web.ApiTest do
 
       resp = conn |> recycle() |> get(image["url"])
       assert resp.status == 200
-      assert get_resp_header(resp, "cache-control") == ["private, no-store"]
+      # Kept by the reader's own browser only, for good: a file never changes under its id.
+      assert get_resp_header(resp, "cache-control") == ["private, max-age=31536000, immutable"]
       assert get_resp_header(resp, "x-content-type-options") == ["nosniff"]
       assert [disposition] = get_resp_header(resp, "content-disposition")
       assert disposition =~ "inline"
