@@ -244,6 +244,22 @@ into `NotFound`. A 404 from the releases is not one: it is drawn as
 **Height.** The page fills the visual viewport under the host's chrome:
 set `--workshop-offset` to the height of what the host draws above it.
 
+### Mock grids
+
+A message's images as a grid (`gridView`, `.ws-grid`): a table, the
+variants across and the pages down, both named; it scrolls sideways
+inside the message with the pages' column held in view; each cell a
+thumbnail of fixed size (120 by 80, 84 by 58 on a phone; reserved before
+it loads, so the thread never moves), a missing cell an empty frame. A
+thumbnail opens the viewer on its cell. In the viewer a grid's image
+says where it is ("Calm modern · Pip counter", "variant 2 of 3 · page 4
+of 6"); left and right move across the variants on the same page, up and
+down across the pages in the same variant (the arrow keys; a swipe either
+way, `viewerswipe` and `viewerswipev`; four buttons, each disabled where
+it leads nowhere), a missing cell stepped over; a mini-map of every cell
+(`#ws-viewer-map`) marks the current one, and a tap jumps. Zoom, pan and
+everything else the viewer does are unchanged.
+
 ### Questions in the chat
 
 An agent's form draws in its message (`Workshop.Form`, `.ws-form`, the

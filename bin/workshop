@@ -12,6 +12,11 @@
 #                                         builder.
 #   bin/workshop send (--thread ID | --new "Title") [--text "..."] [--image path]... [--reply "..."]... [--status]
 #                     [--chart QUERY [--chart-type line|bar|table] [--x COL] [--y COL]]
+#                     [--grid grid.json | --cell "Variant|Page=path"...]
+#                                         --grid/--cell: mocks as a table, variants by pages
+#                                         (up to 24 images; a cell may be missing);
+#                                         grid.json: {variants, pages, cells: [{variant,
+#                                         page, image: path}]}
 #                                         --chart: a saved query's chart under the words (a
 #                                         chart block; at most 3 a message, in the words or so)
 #                                         up to 10 images (PNG, JPEG, WebP, GIF; 6 MB each,
@@ -584,8 +589,10 @@ case "$cmd" in
     ;;
 
   send)
-    thread="" new="" text="" replies="" kind="text" images=() chart="" ctype="" cx="" cy=""
+    thread="" new="" text="" replies="" kind="text" images=() chart="" ctype="" cx="" cy="" gridfile="" cells=()
     while (($#)); do case "$1" in
+      --grid) [[ -f "${2-}" && -r "$2" ]] || die 2 "cannot read $(printf '%q' "${2-}")"; gridfile="$2"; shift 2 ;;
+      --cell) [[ "${2-}" == *"|"*"="* ]] || usage; cells+=("$2"); shift 2 ;;
       --chart) [[ "${2-}" =~ ^[a-z][a-z0-9-]{0,39}$ ]] || usage; chart="$2"; shift 2 ;;
       --chart-type) [[ "${2-}" =~ ^(line|bar|table)$ ]] || usage; ctype="$2"; shift 2 ;;
       --x) [[ "${2-}" =~ ^[A-Za-z_][A-Za-z0-9_]{0,62}$ ]] || usage; cx="$2"; shift 2 ;;
@@ -606,12 +613,52 @@ case "$cmd" in
       block+=$'\n```'
       if [[ -n "$text" ]]; then text+=$'\n\n'"$block"; else text="$block"; fi
     elif [[ -n "$ctype$cx$cy" ]]; then usage; fi
+    grid=""
+    if [[ -n "$gridfile" || ${#cells[@]} -gt 0 ]]; then
+      [[ -z "$gridfile" || ${#cells[@]} -eq 0 ]] || usage
+      ((${#images[@]} == 0)) || usage
+      # The layout with image indexes, and the images in that order, one a line.
+      if [[ $JSON == jq ]]; then
+        if [[ -n "$gridfile" ]]; then
+          layout="$(jq -r '({variants, pages, cells: [.cells | to_entries[] | {variant: .value.variant, page: .value.page, image: .key}]} | tojson), (.cells[].image)' "$gridfile" 2>/dev/null)" || usage
+        else
+          layout="$(jq -rn '[$ARGS.positional[] | (split("=") | {names: (.[0:-1] | join("=")), image: .[-1]}) | {variant: (.names | split("|")[0]), page: (.names | split("|")[1:] | join("|")), image}] as $c
+            | ({variants: ($c | map(.variant) | reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end)),
+                pages: ($c | map(.page) | reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end)),
+                cells: [$c | to_entries[] | {variant: .value.variant, page: .value.page, image: .key}]} | tojson),
+              ($c[].image)' --args "${cells[@]}" 2>/dev/null)" || usage
+        fi
+      else
+      layout="$(python3 -I -c '
+import json, sys
+path, cells = sys.argv[1], sys.argv[2:]
+if path:
+    g = json.load(open(path, encoding="utf-8"))
+    raw = [(c["variant"], c["page"], c["image"]) for c in g["cells"]]
+    variants, pages = g["variants"], g["pages"]
+else:
+    raw, variants, pages = [], [], []
+    for c in cells:
+        names, image = c.rsplit("=", 1)
+        v, p = names.split("|", 1)
+        raw.append((v, p, image))
+        if v not in variants: variants.append(v)
+        if p not in pages: pages.append(p)
+out = {"variants": variants, "pages": pages, "cells": [{"variant": v, "page": p, "image": i} for i, (v, p, _) in enumerate(raw)]}
+print(json.dumps(out))
+for _, _, image in raw: print(image)' "$gridfile" "${cells[@]+"${cells[@]}"}")" || usage
+      fi
+      grid="$(head -n1 <<<"$layout")"
+      while IFS= read -r line; do images+=("$line"); done < <(tail -n +2 <<<"$layout")
+      MAX_IMAGES=24
+    fi
     [[ ( -n "$text" || ${#images[@]} -gt 0 ) && ( -n "$thread" || -n "$new" ) ]] || usage
     [[ -z "$thread" || "$thread" =~ ^[0-9]+$ ]] || usage
     if ((${#images[@]})); then
       # Multipart: --form-string sends each value as it is (a leading @ or <
       # is no file); the images are staged under names of our own.
       form=(--form-string "text=$text" --form-string "kind=$kind")
+      [[ -z "$grid" ]] || form+=(--form-string "grid=$grid")
       if [[ -n "$thread" ]]; then form+=(--form-string "thread_id=$thread"); else form+=(--form-string "title=$new"); fi
       while IFS= read -r r; do [[ -z "$r" ]] || form+=(--form-string "replies[]=$r"); done <<<"$replies"
       stage_images "${images[@]}"

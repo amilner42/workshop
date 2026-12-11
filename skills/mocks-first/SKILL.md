@@ -38,10 +38,16 @@ first, let them pick, then build to the picked image.
 - Say what the mock gets wrong or fakes: data that is invented, a state not
   drawn, an animation that is not shown, a piece that does not exist yet.
 
-Post them in the thread: `bin/workshop send --thread T --text "..." --image
-a.png --image b.png` (up to ten; the Workshop's docs give the limits). Use
-`--reply` choices (up to four, each at most 40 characters) for the options so a
-pick is one tap. A pick is a choice of design, not an approval to ship.
+Post them in the thread as a grid, the variants by the pages: `bin/workshop
+send --thread T --text "..." --cell "Calm modern|Pip counter=a.png" --cell
+...` (or `--grid grid.json`; up to 24 images, a cell may be missing). The
+person flips through one page across the variants, or one variant across
+the pages, and always sees where they are. Name variants with words a
+person will say back ("Calm modern", not "A"); keep the page names
+identical across variants. A single image or two still go as `--image`.
+Use `--reply` choices (up to four, each at most 40 characters) for the
+options so a pick is one tap. A pick is a choice of design, not an
+approval to ship.
 
 ## 3. Iterate in small rounds
 

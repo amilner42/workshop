@@ -850,6 +850,7 @@ defmodule Workshop.Store do
     referenced = Map.new(raw, fn m -> {m.id, refs_in(m)} end)
     titles = referenced |> Map.values() |> List.flatten() |> Enum.uniq() |> thread_titles()
     forms = Workshop.Forms.of_messages(ids)
+    grids = Workshop.Grids.of_messages(ids)
     asked = Map.new(forms, &{&1.message_id, &1})
     answered = for f <- forms, f.answer_message_id, into: %{}, do: {f.answer_message_id, f}
     linked = Map.new(raw, fn m -> {m.id, links_in(m)} end)
@@ -867,6 +868,7 @@ defmodule Workshop.Store do
       |> Map.put(:refs, refs_of(Map.fetch!(referenced, m.id), titles))
       |> Map.put(:links, Workshop.Docs.Links.of(Map.fetch!(linked, m.id), linked_titles))
       |> Map.put(:form, Map.get(asked, m.id))
+      |> Map.put(:grid, Map.get(grids, m.id))
       |> Map.put(:answers_form, Map.get(answered, m.id))
     end)
   end
@@ -995,82 +997,87 @@ defmodule Workshop.Store do
   truth a `truth` or `dispute` line names).
   """
   def post(draft) do
-    {:ok, id} =
-      repo().transaction(fn ->
-        {title, ref, state} =
-          case draft.card do
-            {title, ref} -> {title, ref, "pending"}
-            nil -> {nil, nil, nil}
-          end
-
-        tags = Map.get(draft, :tags, [])
-
-        [[id]] =
-          query!(
-            # A person's message is for the thread's owner as it is now.
-            "INSERT INTO workshop_messages (thread_id, author_kind, user_id, author_role, kind, body, replies, " <>
-              "approval_title, approval_ref, approval_state, answer_of, aside, agent_id, handover_ref, " <>
-              "routed, routed_agent_id, move_agent_id, truth_id, inserted_at) " <>
-              "VALUES ($1, $2, $3::text::uuid, (SELECT workshop_role FROM users WHERE id = $3::text::uuid), " <>
-              "$4, $5, $6, $7, $8, $9, $10, $11, $12, $13, " <>
-              "$3::text IS NOT NULL, CASE WHEN $3::text IS NOT NULL THEN " <>
-              "(SELECT a.id FROM workshop_threads t JOIN workshop_agents a ON a.id = t.agent_id " <>
-              "WHERE t.id = $1 AND #{@active_agent}) END, $14, $15, (now() AT TIME ZONE 'UTC')) RETURNING id",
-            [
-              draft.thread_id,
-              if(draft.user_id, do: "user", else: "agent"),
-              draft.user_id,
-              draft.kind,
-              draft.body,
-              draft.replies,
-              title,
-              ref,
-              state,
-              draft.answer_of,
-              tags != [],
-              Map.get(draft, :agent_id),
-              Map.get(draft, :handover_ref),
-              Map.get(draft, :move_agent_id),
-              Map.get(draft, :truth_id)
-            ]
-          ).rows
-
-        for {user_id, written} <- tags do
-          query!(
-            "INSERT INTO workshop_tags (message_id, user_id, written) VALUES ($1, $2::text::uuid, $3) " <>
-              "ON CONFLICT DO NOTHING",
-            [id, user_id, written]
-          )
+    repo().transaction(fn ->
+      {title, ref, state} =
+        case draft.card do
+          {title, ref} -> {title, ref, "pending"}
+          nil -> {nil, nil, nil}
         end
 
-        for upload <- draft.uploads do
-          query!(
-            "INSERT INTO workshop_files (message_id, content_type, size, width, height, bytes, inserted_at) " <>
-              "VALUES ($1, $2, $3, $4, $5, $6, (now() AT TIME ZONE 'UTC'))",
-            [
-              id,
-              upload.content_type,
-              byte_size(upload.bytes),
-              upload.width,
-              upload.height,
-              upload.bytes
-            ]
-          )
-        end
+      tags = Map.get(draft, :tags, [])
 
+      [[id]] =
         query!(
-          "UPDATE workshop_threads SET last_message_at = (now() AT TIME ZONE 'UTC') WHERE id = $1",
-          [draft.thread_id]
+          # A person's message is for the thread's owner as it is now.
+          "INSERT INTO workshop_messages (thread_id, author_kind, user_id, author_role, kind, body, replies, " <>
+            "approval_title, approval_ref, approval_state, answer_of, aside, agent_id, handover_ref, " <>
+            "routed, routed_agent_id, move_agent_id, truth_id, inserted_at) " <>
+            "VALUES ($1, $2, $3::text::uuid, (SELECT workshop_role FROM users WHERE id = $3::text::uuid), " <>
+            "$4, $5, $6, $7, $8, $9, $10, $11, $12, $13, " <>
+            "$3::text IS NOT NULL, CASE WHEN $3::text IS NOT NULL THEN " <>
+            "(SELECT a.id FROM workshop_threads t JOIN workshop_agents a ON a.id = t.agent_id " <>
+            "WHERE t.id = $1 AND #{@active_agent}) END, $14, $15, (now() AT TIME ZONE 'UTC')) RETURNING id",
+          [
+            draft.thread_id,
+            if(draft.user_id, do: "user", else: "agent"),
+            draft.user_id,
+            draft.kind,
+            draft.body,
+            draft.replies,
+            title,
+            ref,
+            state,
+            draft.answer_of,
+            tags != [],
+            Map.get(draft, :agent_id),
+            Map.get(draft, :handover_ref),
+            Map.get(draft, :move_agent_id),
+            Map.get(draft, :truth_id)
+          ]
+        ).rows
+
+      for {user_id, written} <- tags do
+        query!(
+          "INSERT INTO workshop_tags (message_id, user_id, written) VALUES ($1, $2::text::uuid, $3) " <>
+            "ON CONFLICT DO NOTHING",
+          [id, user_id, written]
         )
+      end
 
-        # The docs its words mention, for each doc's "Mentioned in".
-        if draft.kind == "text" and is_binary(draft.body),
-          do: Workshop.Docs.Links.mentioned_in_message(id, draft.thread_id, draft.body)
+      # Each file's id, in the order the uploads were sent (a grid's
+      # cells name them by that position).
+      file_ids =
+        for upload <- draft.uploads do
+          [[file_id]] =
+            query!(
+              "INSERT INTO workshop_files (message_id, content_type, size, width, height, bytes, inserted_at) " <>
+                "VALUES ($1, $2, $3, $4, $5, $6, (now() AT TIME ZONE 'UTC')) RETURNING id",
+              [
+                id,
+                upload.content_type,
+                byte_size(upload.bytes),
+                upload.width,
+                upload.height,
+                upload.bytes
+              ]
+            ).rows
 
-        id
-      end)
+          file_id
+        end
 
-    message(id)
+      query!(
+        "UPDATE workshop_threads SET last_message_at = (now() AT TIME ZONE 'UTC') WHERE id = $1",
+        [draft.thread_id]
+      )
+
+      # The docs its words mention, for each doc's "Mentioned in".
+      if draft.kind == "text" and is_binary(draft.body),
+        do: Workshop.Docs.Links.mentioned_in_message(id, draft.thread_id, draft.body)
+
+      {id, file_ids}
+    end)
+    |> then(fn {:ok, {id, file_ids}} -> {:ok, id, file_ids} end)
+    |> then(fn {:ok, id, file_ids} -> message(id) |> Map.put(:sent_file_ids, file_ids) end)
   end
 
   # The advisory lock every post with images takes for the store's total.

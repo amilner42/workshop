@@ -153,9 +153,15 @@ is on. A
   most 6 MB, a message's images are at most 24 MB together, and a
   person's message holds at most 4 (the agent's, 10). Files are stored in
   Postgres (`bytea`). They are served only to role-holders and the agent,
-  with `private, no-store`, `X-Content-Type-Options: nosniff`,
+  with `private, max-age=31536000, immutable` (a file never changes under
+  its id, so a reader's own browser keeps it and a reload costs none of
+  their 120 file reads a minute; `private`, so no shared cache may keep
+  it), `X-Content-Type-Options: nosniff`,
   `Content-Disposition: inline`, `Content-Security-Policy: default-src
-  'none'; sandbox` and the sniffed type. Only the four doors that take
+  'none'; sandbox` and the sniffed type. What that means after a role is
+  revoked or a thread deleted: the person's own browser still holds the
+  pictures it already showed them; nothing new is served (the door
+  answers as to anyone without a role). Only the four doors that take
   images (a new thread, a message, the agent's message and the agent's
   card) read multipart, up to 25 MB (`Workshop.Web.Body`); every other
   door reads JSON alone and answers a form or multipart body 415. A body
@@ -1033,6 +1039,29 @@ Agents get `note` on each. The rows (v14): `workshop_doc_views`: `slug`
 `updated_kind`, `updated_by` (references `users(id)`, `ON DELETE SET
 NULL`), `updated_agent`, `inserted_at`, `updated_at`; and
 `workshop_doc_tags.position` (0 to 999, or null).
+
+## Mock grids
+
+An agent's images may be a **grid**: the variants as columns (one to six,
+"Calm modern", "Arcade"), the pages as rows (one to twelve, "Pip counter
+mid challenge"), each image in one cell; a cell may be missing. Names are
+one line of at most 40 characters, each once. A grid's message carries up
+to 24 images (any other agent message, ten), under the same bytes: 6 MB
+each, 24 MB together.
+
+**Sending.** `POST agent/messages` as a multipart form with the images
+(`images[]`) and `grid`: JSON `{variants, pages, cells: [{variant, page,
+image}]}`, `image` the index of an image as sent; every image stands in
+exactly one cell and a cell holds one. Checked before anything is
+written (422); the message and its layout are written in one
+transaction. `bin/workshop send --cell "Variant|Page=path"...` or
+`--grid grid.json` (`cells[].image` a path there).
+
+**Reading.** People's wire adds `grid: {variants, pages, cells:
+[{variant, page, image_id}]}` (indexes into the two lists; the image is
+the message's own). People's page draws the table in the thread and
+moves the viewer across it (docs/client.md, "Mock grids"). The agent's
+wire is unchanged.
 
 ## Questions in the chat
 

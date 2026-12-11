@@ -7,6 +7,7 @@ module Workshop.Api exposing
     , Form
     , FormAnswer
     , FormQuestion
+    , Grid
     , Image
     , Link
     , Listing
@@ -205,7 +206,37 @@ type alias Message =
     -- person's message answers (docs/client.md, "Questions in the chat").
     , form : Maybe Form
     , answersTo : Maybe Int
+
+    -- Its images as a table of variants by pages (docs/client.md, "Mock grids").
+    , grid : Maybe Grid
     }
+
+
+{-| A message's images as a grid: the variants (columns), the pages
+(rows) and the image in each cell (by index into the two; a cell may be
+missing).
+-}
+type alias Grid =
+    { variants : List String
+    , pages : List String
+    , cells : List { variant : Int, page : Int, imageId : Int }
+    }
+
+
+gridDecoder : Decoder Grid
+gridDecoder =
+    D.map3 Grid
+        (D.field "variants" (D.list D.string))
+        (D.field "pages" (D.list D.string))
+        (D.field "cells"
+            (D.list
+                (D.map3 (\v p i -> { variant = v, page = p, imageId = i })
+                    (D.field "variant" D.int)
+                    (D.field "page" D.int)
+                    (D.field "image_id" D.int)
+                )
+            )
+        )
 
 
 {-| An agent's questions: each a short header, the question, 2 to 4
@@ -538,12 +569,13 @@ messageDecoder =
                     (D.oneOf [ D.field "reactions" (D.list reactionDecoder), D.succeed [] ])
                     |> D.andThen
                         (\withReactions ->
-                            D.map5 withReactions
+                            D.map6 withReactions
                                 (D.oneOf [ D.field "refs" (D.list threadRefDecoder), D.succeed [] ])
                                 (D.oneOf [ D.field "handover_ref" (D.nullable D.string), D.succeed Nothing ])
                                 (D.oneOf [ D.field "links" (D.list linkDecoder), D.succeed [] ])
                                 (D.oneOf [ D.field "form" (D.nullable formDecoder), D.succeed Nothing ])
                                 (D.oneOf [ D.field "answers_to" (D.nullable D.int), D.succeed Nothing ])
+                                (D.oneOf [ D.field "grid" (D.nullable gridDecoder), D.succeed Nothing ])
                         )
             )
 

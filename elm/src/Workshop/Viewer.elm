@@ -1,8 +1,10 @@
 module Workshop.Viewer exposing
     ( Config
+    , GridAt
     , Shown
     , controls
     , dialogId
+    , gridTarget
     , indexOf
     , neighbour
     , tabTarget
@@ -41,7 +43,55 @@ type alias Shown =
     { image : Image
     , who : String
     , words : String
+    , grid : Maybe GridAt
     }
+
+
+{-| Where an image stands in its message's grid (docs/client.md, "Mock
+grids"): the grid's names and cells, and this image's variant and page.
+-}
+type alias GridAt =
+    { variants : List String
+    , pages : List String
+    , cells : List { variant : Int, page : Int, imageId : Int }
+    , variant : Int
+    , page : Int
+    }
+
+
+{-| The image a grid move lands on: `dx` across the variants on the same
+page, `dy` across the pages in the same variant, stepping over a missing
+cell; Nothing at an edge.
+-}
+gridTarget : GridAt -> Int -> Int -> Maybe Int
+gridTarget g dx dy =
+    let
+        nv =
+            List.length g.variants
+
+        np =
+            List.length g.pages
+
+        at v p =
+            g.cells |> List.filter (\c -> c.variant == v && c.page == p) |> List.head |> Maybe.map .imageId
+
+        go v p =
+            if v < 0 || p < 0 || v >= nv || p >= np then
+                Nothing
+
+            else
+                case at v p of
+                    Just id ->
+                        Just id
+
+                    Nothing ->
+                        go (v + dx) (p + dy)
+    in
+    if dx == 0 && dy == 0 then
+        Nothing
+
+    else
+        go (g.variant + dx) (g.page + dy)
 
 
 type alias Config msg =
@@ -54,6 +104,10 @@ type alias Config msg =
     , loadedMsg : Int -> msg
     , failedMsg : Int -> msg
     , tab : String -> msg
+
+    -- A grid's moves (across variants, across pages) and a jump to a cell.
+    , move : Int -> Int -> Maybe String -> msg
+    , jump : Int -> msg
     }
 
 
@@ -217,8 +271,27 @@ view config =
                 , trap
                 ]
                 [ Html.div [ class "ws-viewer-bar" ]
-                    [ Html.p [ class "ws-viewer-count", id "ws-viewer-count", A.attribute "aria-live" "polite" ]
-                        [ Html.text (String.fromInt (config.at + 1) ++ " / " ++ String.fromInt count) ]
+                    [ case current.grid of
+                        Just g ->
+                            Html.p [ class "ws-viewer-count ws-viewer-where", id "ws-viewer-count", A.attribute "aria-live" "polite" ]
+                                [ Html.span [ class "ws-viewer-where-names" ] [ Html.text (nameAt g.variants g.variant ++ " · " ++ nameAt g.pages g.page) ]
+                                , Html.span [ class "ws-viewer-where-count" ]
+                                    [ Html.text
+                                        ("variant "
+                                            ++ String.fromInt (g.variant + 1)
+                                            ++ " of "
+                                            ++ String.fromInt (List.length g.variants)
+                                            ++ " · page "
+                                            ++ String.fromInt (g.page + 1)
+                                            ++ " of "
+                                            ++ String.fromInt (List.length g.pages)
+                                        )
+                                    ]
+                                ]
+
+                        Nothing ->
+                            Html.p [ class "ws-viewer-count", id "ws-viewer-count", A.attribute "aria-live" "polite" ]
+                                [ Html.text (String.fromInt (config.at + 1) ++ " / " ++ String.fromInt count) ]
                     , Html.p [ class "ws-viewer-caption" ]
                         [ Html.span [ class "ws-viewer-who" ] [ Html.text current.who ]
                         , if current.words == "" then
@@ -256,7 +329,18 @@ view config =
                             , A.attribute "data-close" "1"
                             , A.attribute "data-w" (String.fromInt img.width)
                             , A.attribute "data-h" (String.fromInt img.height)
-                            , E.on "viewerswipe" (D.at [ "detail" ] D.int |> D.map (\by -> config.step by Nothing))
+                            , E.on "viewerswipe"
+                                (D.at [ "detail" ] D.int
+                                    |> D.map
+                                        (\by ->
+                                            if current.grid /= Nothing then
+                                                config.move by 0 Nothing
+
+                                            else
+                                                config.step by Nothing
+                                        )
+                                )
+                            , E.on "viewerswipev" (D.at [ "detail" ] D.int |> D.map (\by -> config.move 0 by Nothing))
                             ]
                             (if failed then
                                 [ Html.p [ class "ws-viewer-failed" ] [ Html.text "This image didn't load." ] ]
@@ -276,7 +360,79 @@ view config =
                             )
                       )
                     ]
-                , arrow -1 "prev" "Previous image" "chevron-left" (config.at > 0)
-                , arrow 1 "next" "Next image" "chevron-right" (config.at < count - 1)
+                , case current.grid of
+                    Just g ->
+                        gridControls config g
+
+                    Nothing ->
+                        Html.div [ class "ws-viewer-arrows" ]
+                            [ arrow -1 "prev" "Previous image" "chevron-left" (config.at > 0)
+                            , arrow 1 "next" "Next image" "chevron-right" (config.at < count - 1)
+                            ]
                 , Keyed.node "div" [ class "ws-viewer-preload", A.attribute "aria-hidden" "true" ] (preload -1 ++ preload 1)
                 ]
+
+
+nameAt : List String -> Int -> String
+nameAt names i =
+    List.drop i names |> List.head |> Maybe.withDefault ""
+
+
+{-| A grid's controls: across the variants (left, right), across the
+pages (up, down), each only while it leads somewhere, and the mini-map:
+every cell, the current one marked, a missing one empty; a tap jumps.
+-}
+gridControls : Config msg -> GridAt -> Html msg
+gridControls config g =
+    let
+        nav dx dy key label icon =
+            Html.button
+                [ A.type_ "button"
+                , class ("ws-viewer-nav is-" ++ key)
+                , id ("ws-viewer-" ++ key)
+                , A.disabled (gridTarget g dx dy == Nothing)
+                , A.attribute "aria-label" label
+                , A.attribute "data-tip" label
+                , E.onClick (config.move dx dy (Just ("ws-viewer-" ++ key)))
+                ]
+                [ Icon.icon icon Icon.S24 ]
+
+        cellAt v p =
+            g.cells |> List.filter (\c -> c.variant == v && c.page == p) |> List.head
+    in
+    Html.div [ class "ws-viewer-arrows is-grid" ]
+        [ nav -1 0 "prev" "Previous variant" "chevron-left"
+        , nav 1 0 "next" "Next variant" "chevron-right"
+        , nav 0 -1 "up" "Previous page" "arrow-up"
+        , nav 0 1 "down" "Next page" "arrow-down"
+        , Html.div
+            [ class "ws-viewer-map"
+            , id "ws-viewer-map"
+            , A.attribute "role" "grid"
+            , A.attribute "aria-label" "The grid"
+            , A.style "grid-template-columns" ("repeat(" ++ String.fromInt (List.length g.variants) ++ ", 1fr)")
+            ]
+            (List.concatMap
+                (\p ->
+                    List.indexedMap
+                        (\v _ ->
+                            case cellAt v p of
+                                Just c ->
+                                    Html.button
+                                        [ A.type_ "button"
+                                        , class "ws-viewer-map-cell"
+                                        , classList [ ( "is-on", v == g.variant && p == g.page ) ]
+                                        , A.attribute "aria-label" (nameAt g.variants v ++ ", " ++ nameAt g.pages p)
+                                        , A.attribute "data-tip" (nameAt g.variants v ++ " · " ++ nameAt g.pages p)
+                                        , E.onClick (config.jump c.imageId)
+                                        ]
+                                        []
+
+                                Nothing ->
+                                    Html.span [ class "ws-viewer-map-cell is-missing", A.attribute "aria-hidden" "true" ] []
+                        )
+                        g.variants
+                )
+                (List.range 0 (List.length g.pages - 1))
+            )
+        ]

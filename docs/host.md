@@ -918,6 +918,22 @@ A host whose `users` is busy keeps the two-migration pattern above
 `down(version: 10)` counts and refuses over facts, their rows, and any
 `truth` or `dispute` line, unless `drop_data: true`.
 
+## Mock grids (v17)
+
+Adopt v17 with a migration of its own (`Workshop.Migration.up(version:
+17)`; `def down, do: :ok`). **What v17 touches outside `workshop_*`:
+nothing.** One new table, `workshop_grids`, whose one foreign key names
+`workshop_messages`. The viewer's new swipe event (`viewerswipev`) comes
+with the library's JS. A grid's message may carry 24 images: the
+multipart body stays within the 25 MB `Workshop.Web.Body` already allows.
+
+Images (`GET <path>/files/:id`) are now answered `cache-control: private,
+max-age=31536000, immutable`: a file never changes under its id, so a
+reader's browser keeps it and a reload reads nothing. `private` forbids a
+shared cache; a host with a CDN or proxy in front must pass that header
+through unchanged and never cache the Workshop's paths itself (they need
+the reader's session). Every JSON answer stays `private, no-store`.
+
 ## Questions in the chat (v16)
 
 Adopt v16 with a migration of its own (`Workshop.Migration.up(version:

@@ -111,6 +111,7 @@ suite =
                             , links = []
                             , form = Nothing
                             , answersTo = Nothing
+                            , grid = Nothing
                             }
 
                         thread =

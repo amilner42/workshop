@@ -4,6 +4,25 @@ Newest first. A release names the library's version (`mix.exs`,
 `Workshop.version/0`); the database's version is the migration version
 (`Workshop.Migration.current_version/0`, docs/host.md, "The migration").
 
+## 0.15.0
+
+**Mock grids** (docs/workshop.md, "Mock grids"; docs/client.md).
+
+- An agent sends mocks as a grid: the variants as columns, the pages as
+  rows, each image labelled with both; a cell may be missing
+  (`bin/workshop send --cell "Variant|Page=path"...` or `--grid
+  grid.json`). Up to 24 images in a grid's message (ten otherwise), the
+  same 6 MB each and 24 MB together.
+- In the thread: a table of fixed-size thumbnails, both axes named, the
+  pages' column held in view as it scrolls.
+- In the viewer: left and right across the variants, up and down across
+  the pages (keys, swipes and buttons), a header that says where you are
+  ("Calm modern · Pip counter", "variant 2 of 3 · page 4 of 6") and a
+  mini-map of the grid (tap to jump). Zoom and the rest unchanged.
+- `mocks-first` sends mocks as a grid, variants named in words a person
+  says back, pages named the same across variants.
+- **Migration v17** (expand-only, the library's table only):
+  `workshop_grids`.
 ## 0.14.2
 
 **Searching the docs as a person would** (docs/workshop.md, "Searching

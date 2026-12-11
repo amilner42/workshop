@@ -1696,3 +1696,51 @@ workshop-chart, .ws-chart-canvas { display: block; width: 100%; height: 280px; }
 .ws-form-summary dd.is-skipped { color: var(--ws-muted); }
 .ws-form-quiet { margin: 0; font-size: var(--fs-xs); color: var(--ws-muted); }
 .ws-form-answer-note { color: var(--ws-muted); font-size: var(--fs-sm); }
+
+/* ---- Mock grids (docs/client.md, "Mock grids"). In the thread: a table
+   of fixed-size thumbnails, the variants across and the pages down, the
+   pages' column held in view while it scrolls sideways; a missing cell is
+   an empty frame. In the viewer: where you are (variant and page, and
+   their counts), left and right across the variants, up and down across
+   the pages, and a mini-map of every cell. */
+.ws-msg:has(.ws-grid-wrap) { max-width: 100%; }
+.ws-grid-wrap { max-width: 100%; overflow-x: auto; margin-top: 8px; overscroll-behavior-x: contain; }
+.ws-grid { border-collapse: separate; border-spacing: 6px; margin: -6px; }
+.ws-grid th { font-size: var(--fs-xs); font-weight: 700; color: var(--fg-secondary); text-align: left; white-space: nowrap; }
+.ws-grid-variant { padding: 0 2px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.ws-grid-page {
+  position: sticky; left: 0; z-index: 1; padding-right: 6px; min-width: 64px; max-width: 96px; white-space: normal !important;
+  overflow-wrap: break-word; hyphens: auto; background: var(--ws-theirs);
+}
+.ws-grid-corner { position: sticky; left: 0; z-index: 1; background: var(--ws-theirs); }
+.ws-grid-cell { padding: 0; }
+.ws-grid-thumb, .ws-grid-empty {
+  display: block; width: 120px; height: 80px; box-sizing: border-box; border-radius: var(--round-sm, 6px); overflow: hidden;
+}
+.ws-grid-thumb { padding: 0; border: 1px solid var(--ws-line); background: var(--ws-field); cursor: zoom-in; }
+.ws-grid-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.ws-grid-thumb:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.ws-grid-empty { border: 1px dashed var(--border-strong); opacity: .5; }
+@media (max-width: 480px) {
+  .ws-grid-thumb, .ws-grid-empty { width: 84px; height: 58px; }
+  .ws-grid-page { min-width: 56px; max-width: 72px; }
+}
+.ws-viewer-arrows { display: contents; }
+.ws-viewer-where { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; font-size: var(--fs-sm); }
+.ws-viewer-where-names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-viewer-where-count { font-weight: 500; font-size: var(--fs-xs); color: var(--fg-muted); }
+.ws-viewer-nav.is-up, .ws-viewer-nav.is-down { left: 50%; margin-left: -22px; margin-top: 0; }
+.ws-viewer-nav.is-up { top: calc(72px + env(safe-area-inset-top)); }
+.ws-viewer-nav.is-down { top: auto; bottom: calc(14px + env(safe-area-inset-bottom)); }
+@media (min-width: 640px) { .ws-viewer-nav.is-up, .ws-viewer-nav.is-down { margin-left: -24px; margin-top: 0; } }
+.ws-viewer-map {
+  position: absolute; z-index: 2; right: calc(12px + env(safe-area-inset-right)); bottom: calc(14px + env(safe-area-inset-bottom));
+  display: grid; gap: 3px; padding: 6px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-raised);
+  box-shadow: var(--elev-pop);
+}
+.ws-viewer-map-cell { width: 16px; height: 11px; padding: 0; border: 0; border-radius: 2px; background: var(--border-strong); cursor: pointer; }
+.ws-viewer-map-cell.is-on { background: var(--fg); box-shadow: 0 0 0 2px var(--focus-ring); }
+.ws-viewer-map-cell.is-missing { background: transparent; outline: 1px dashed var(--border); outline-offset: -1px; cursor: default; }
+@media (orientation: landscape) and (max-height: 500px) {
+  .ws-viewer-nav.is-up { top: calc(56px + env(safe-area-inset-top)); }
+}

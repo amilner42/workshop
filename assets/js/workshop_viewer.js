@@ -236,9 +236,12 @@ class WorkshopZoom extends Element_ {
       const dx = p.x - this.start.px;
       const dy = p.y - this.start.py;
       const go = Math.abs(dx) > SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.2;
+      // Up or down: a grid's pages (`viewerswipev`; nothing listens off a grid).
+      const goV = !go && Math.abs(dy) > SWIPE_PX && Math.abs(dy) > Math.abs(dx) * 1.2;
       this.dx = 0;
       this.apply(!go);
       if (go) this.dispatchEvent(new CustomEvent("viewerswipe", { detail: dx < 0 ? 1 : -1 }));
+      if (goV) this.dispatchEvent(new CustomEvent("viewerswipev", { detail: dy < 0 ? 1 : -1 }));
       return;
     }
     if (gesture === "pan") {

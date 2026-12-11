@@ -1122,6 +1122,52 @@ defmodule Workshop.BinWorkshopTest do
       assert {_, 2} = live(c, ["ask", "--thread", "#{t}"])
     end
 
+    test "send --cell and --grid: mocks as a table of variants by pages", c do
+      {out, 0} = live(c, ["send", "--new", "Mocks", "--text", "Coming."])
+      t = Jason.decode!(out)["thread"]["id"]
+      paths = for i <- 1..3, do: Path.join(c.config, "m#{i}.png")
+      for p <- paths, do: File.write!(p, Workshop.Fixtures.png())
+      [a, b, d] = paths
+
+      {out, 0} =
+        live(c, [
+          "send",
+          "--thread",
+          "#{t}",
+          "--text",
+          "Two looks.",
+          "--cell",
+          "Calm modern|Start=#{a}",
+          "--cell",
+          "Arcade|Start=#{b}",
+          "--cell",
+          "Calm modern|Win=#{d}"
+        ])
+
+      id = Jason.decode!(out)["message"]["id"]
+      grid = Workshop.Grids.of_messages([id])[id]
+      assert grid.variants == ["Calm modern", "Arcade"]
+      assert grid.pages == ["Start", "Win"]
+      assert Enum.map(grid.cells, &{&1.variant, &1.page}) == [{0, 0}, {1, 0}, {0, 1}]
+
+      file = Path.join(c.config, "grid.json")
+
+      File.write!(
+        file,
+        Jason.encode!(%{
+          variants: ["A", "B"],
+          pages: ["P"],
+          cells: [%{variant: "B", page: "P", image: a}, %{variant: "A", page: "P", image: b}]
+        })
+      )
+
+      {out, 0} = live(c, ["send", "--thread", "#{t}", "--text", "Again.", "--grid", file])
+      id = Jason.decode!(out)["message"]["id"]
+      assert Enum.map(Workshop.Grids.of_messages([id])[id].cells, & &1.variant) == [1, 0]
+
+      assert {_, 2} = live(c, ["send", "--thread", "#{t}", "--text", "x", "--cell", "no-equals"])
+    end
+
     test "the loop: send, wait, a card, its answer, approved, spend, withdraw, a release", c do
       owner = account("owner")
       member = account("member")
