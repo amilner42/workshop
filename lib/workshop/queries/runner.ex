@@ -1,0 +1,353 @@
+defmodule Workshop.Queries.Runner do
+  @moduledoc """
+  One run of a saved query against the host's database (docs/workshop.md,
+  "Queries", How a query runs). On one checked-out connection:
+
+      BEGIN
+      SET TRANSACTION READ ONLY
+      SET LOCAL statement_timeout = <the run's timeout>
+      SET LOCAL lock_timeout = '1s'
+      SET LOCAL idle_in_transaction_session_timeout = <timeout + 5 s>
+      SELECT <each row's JSON text while the running total is within 1 MB>
+        FROM (<the saved SQL>) AS workshop_query LIMIT 1001           -- one prepared statement
+      ROLLBACK
+      SELECT pg_advisory_unlock_all()                                -- session locks it took
+
+  The statement goes through the extended protocol (a single unnamed
+  prepared statement), which cannot carry a second statement; wrapped as
+  a subquery, anything that is not a query is a syntax error before it
+  runs. A read-only transaction refuses writes, `SELECT ... FOR UPDATE`
+  and `nextval`; the rollback undoes any `set_config` and `pg_notify`;
+  session advisory locks are released before the connection goes back.
+  What the database's role may still do in a read-only `SELECT` (read
+  every table it can, call a function such as `pg_terminate_backend` on its
+  own role's sessions) is the host's to fence with `query_repo`
+  (docs/host.md, "Fencing queries").
+
+  Before it, `Workshop.Queries.Guard` (on the same connection, its answer
+  kept a node): a role that could do more than read is refused with
+  `{:off, sentence}` and nothing runs. The database bounds the bytes it
+  sends (`Workshop.Queries.wrapped/1`), so a run brings about 1 MB into
+  the app at most, whatever the query builds.
+
+  Answers `{:ok, result}` (columns, rows as JSON-safe cells, `truncated`,
+  `ms`) or `{:error, sentence}`: the database's own message for an error
+  in the query (its position too), never a stack trace or anything about
+  the connection.
+  """
+
+  alias Workshop.Queries
+
+  def run(sql) do
+    if Queries.query_start?(sql), do: run_query(sql), else: {:error, Queries.not_a_query()}
+  end
+
+  defp run_query(sql) do
+    repo = Queries.repo()
+    timeout = Queries.timeout_ms()
+    started = System.monotonic_time(:millisecond)
+
+    outcome =
+      repo.checkout(
+        fn ->
+          case Workshop.Queries.Guard.check(repo, fn sql, params -> repo.query(sql, params) end) do
+            {:off, sentence} -> {:off, sentence}
+            {:ok, _warnings} -> transact(repo, sql, timeout)
+          end
+        end,
+        timeout: timeout + 3_000
+      )
+
+    ms = System.monotonic_time(:millisecond) - started
+
+    case outcome do
+      {:off, sentence} -> {:off, sentence}
+      {:error, {:ok, %{rows: rows}}} -> result(rows || [], ms)
+      {:error, {:error, error, offset}} -> {:error, sentence(error, timeout, offset)}
+      {:prepare_failed, error, offset} -> {:error, sentence(error, timeout, offset)}
+      _ -> {:error, "The query could not be run."}
+    end
+  rescue
+    error -> {:error, sentence(error, Queries.timeout_ms(), 0)}
+  end
+
+  defp transact(repo, sql, timeout) do
+    tag = Queries.fresh_tag()
+
+    case prepared(repo, sql, tag, timeout) do
+      :ok -> wrapped_run(repo, sql, tag, timeout)
+      {:error, error, offset} -> {:prepare_failed, error, offset}
+    end
+  end
+
+  # The run's settings, first in each transaction.
+  defp settings!(repo, timeout) do
+    repo.query!("SET TRANSACTION READ ONLY", [])
+    repo.query!("SET LOCAL statement_timeout = #{timeout}", [])
+    repo.query!("SET LOCAL lock_timeout = '1s'", [])
+    repo.query!("SET LOCAL idle_in_transaction_session_timeout = #{timeout + 5_000}", [])
+  end
+
+  @doc false
+  # First the saved SQL alone, prepared and never executed (parsed and
+  # analysed, not planned or run), in a short transaction of its own that
+  # ends before the run's opens, so a lock analysis takes is gone in
+  # milliseconds: one statement, or refused. Parsing alone, its
+  # parentheses are balanced, so it cannot close the wrapper around it.
+  def prepared(repo, sql, tag, timeout) do
+    prepare = "PREPARE s_#{tag} AS "
+
+    answer =
+      repo.transaction(
+        fn ->
+          settings!(repo, timeout)
+
+          case repo.query(prepare <> Queries.body(sql), [], timeout: timeout + 1_000, log: false) do
+            {:ok, _} ->
+              repo.query!("DEALLOCATE s_#{tag}", [], log: false)
+              repo.rollback(:ok)
+
+            {:error, error} ->
+              repo.rollback({:error, error, String.length(prepare)})
+          end
+        end,
+        timeout: timeout + 2_000
+      )
+
+    case answer do
+      {:error, :ok} -> :ok
+      {:error, {:error, error, offset}} -> {:error, error, offset}
+    end
+  end
+
+  defp wrapped_run(repo, sql, tag, timeout) do
+    answer =
+      repo.transaction(
+        fn ->
+          settings!(repo, timeout)
+
+          case repo.query(Queries.wrapped(sql, tag), [], timeout: timeout + 1_000, log: false) do
+            {:ok, result} ->
+              repo.rollback({:ok, result})
+
+            {:error, error} ->
+              repo.rollback({:error, error, String.length(Queries.wrapper_prefix(tag))})
+          end
+        end,
+        timeout: timeout + 2_000
+      )
+
+    # A session-level advisory lock outlives the rollback: never
+    # hand the connection back holding one.
+    repo.query("SELECT pg_advisory_unlock_all()", [])
+    answer
+  end
+
+  # A number in the row's JSON longer than 30 characters, or written with
+  # an exponent, is kept as its text: no decoder ever meets 5,000 digits
+  # or 1e6000. It becomes a string carrying a marker with 64 random bits,
+  # fresh each run, and after decoding every string carrying that marker
+  # becomes `{:number_text, text}` (a cell shows it as text; JSON inside a
+  # cell writes it back as the number it was). A value in the data cannot
+  # know the marker, so it cannot pass for one.
+  @json_token ~r/"(?:[^"\\]++|\\.)*+"|-?[0-9][0-9.eE+\-]*+/
+
+  defp as_text_numbers(text, marker) do
+    Regex.replace(@json_token, text, fn
+      "\"" <> _ = string ->
+        string
+
+      number ->
+        if byte_size(number) > 30 or String.contains?(number, ["e", "E"]),
+          do: Jason.encode!(marker <> number),
+          else: number
+    end)
+  end
+
+  defp numbers_back(s, marker) when is_binary(s) do
+    case String.split(s, marker, parts: 2) do
+      ["", number] -> {:number_text, number}
+      _ -> s
+    end
+  end
+
+  defp numbers_back(%Jason.OrderedObject{values: pairs} = o, marker),
+    do: %{o | values: Enum.map(pairs, fn {k, v} -> {k, numbers_back(v, marker)} end)}
+
+  defp numbers_back(l, marker) when is_list(l), do: Enum.map(l, &numbers_back(&1, marker))
+  defp numbers_back(v, _), do: v
+
+  # Each row came as its JSON text (the database counted the bytes; a
+  # row past the cap came as null, `cut`). Names and order are the first
+  # row's (a query of no rows shows no columns); values are decoded with
+  # exact decimals.
+  defp result(rows, ms) do
+    marker = "\u0000" <> Queries.fresh_tag() <> ":"
+
+    cut = Enum.any?(rows, fn [_, cut?] -> cut? end)
+    texts = for [text, false] <- rows, is_binary(text), do: text
+    truncated = cut or length(texts) > Queries.max_rows()
+
+    decoded =
+      texts
+      |> Enum.take(Queries.max_rows())
+      |> Enum.map(
+        &(&1
+          |> as_text_numbers(marker)
+          |> Jason.decode!(objects: :ordered_objects, floats: :decimals)
+          |> numbers_back(marker))
+      )
+
+    columns =
+      case decoded do
+        [%Jason.OrderedObject{values: pairs} | _] -> Enum.map(pairs, fn {k, _} -> k end)
+        _ -> []
+      end
+
+    rows =
+      Enum.map(decoded, fn %Jason.OrderedObject{values: pairs} ->
+        Enum.map(pairs, fn {_, v} -> cell(v) end)
+      end)
+
+    answer = %{columns: columns, rows: rows, truncated: truncated, ms: ms}
+
+    # A second line behind the database's bound: re-encoded (JSON text
+    # quoted again), what arrived can grow, never past twice the cap.
+    if byte_size(Jason.encode!(answer)) > 2 * Queries.max_result_bytes(),
+      do: {:error, "The result is too large to show: choose fewer columns or rows."},
+      else: {:ok, answer}
+  end
+
+  @doc """
+  A value as JSON can carry it: a number stays a number (an integer past
+  2^53, a decimal, NaN and the infinities go as text, so nothing loses
+  precision silently); a date or time as ISO 8601; text as it is; bytes
+  that are not text as `\\x` and hex; JSON and arrays as their JSON text;
+  anything else as its printed form. Every text is cut at 2,000
+  characters.
+  """
+  def cell(nil), do: nil
+  def cell(true), do: true
+  def cell(false), do: false
+
+  def cell(n) when is_integer(n),
+    do: if(abs(n) <= 9_007_199_254_740_991, do: n, else: Integer.to_string(n))
+
+  def cell(n) when is_float(n), do: n
+  # A number from the row's JSON: a number when a float carries it
+  # exactly (1.5), else its text (12.340, 1e400).
+  def cell(%Decimal{} = d) do
+    text = Decimal.to_string(d, :normal)
+
+    try do
+      case Float.parse(text) do
+        {f, ""} -> if Float.to_string(f) == text, do: f, else: cut(text)
+        _ -> cut(text)
+      end
+    rescue
+      _ -> cut(text)
+    end
+  end
+
+  def cell(%Date{} = d), do: Date.to_iso8601(d)
+  def cell(%Time{} = t), do: Time.to_iso8601(t)
+  def cell(%NaiveDateTime{} = t), do: NaiveDateTime.to_iso8601(t)
+  def cell(%DateTime{} = t), do: DateTime.to_iso8601(t)
+
+  def cell({:number_text, number}), do: cut(number)
+
+  def cell(b) when is_binary(b) do
+    cond do
+      String.valid?(b) ->
+        cut(b)
+
+      byte_size(b) == 16 ->
+        uuid(b)
+
+      # Cut before encoding: never hex a large binary whole.
+      true ->
+        cut(
+          "\\x" <>
+            Base.encode16(binary_part(b, 0, min(byte_size(b), Queries.max_cell())), case: :lower)
+        )
+    end
+  end
+
+  def cell(%Jason.OrderedObject{} = v), do: v |> json() |> cut()
+  def cell(v) when is_map(v) and not is_struct(v), do: v |> json() |> cut()
+  def cell(v) when is_list(v), do: v |> json() |> cut()
+  def cell(v) when is_atom(v), do: Atom.to_string(v)
+  def cell(v), do: v |> printed() |> cut()
+
+  defp json(v) do
+    case Jason.encode(exact(v)) do
+      {:ok, text} -> text
+      _ -> printed(v)
+    end
+  end
+
+  # JSON inside a row (a json column, an array, a composite) goes back
+  # out as it came: its numbers as written, never as quoted text.
+  defp exact(%Decimal{} = d), do: Jason.Fragment.new(Decimal.to_string(d))
+  defp exact({:number_text, number}), do: Jason.Fragment.new(number)
+
+  defp exact(%Jason.OrderedObject{values: pairs} = o),
+    do: %{o | values: Enum.map(pairs, fn {k, v} -> {k, exact(v)} end)}
+
+  defp exact(l) when is_list(l), do: Enum.map(l, &exact/1)
+  defp exact(v), do: v
+
+  defp printed(v) do
+    if String.Chars.impl_for(v), do: to_string(v), else: inspect(v, limit: 50)
+  end
+
+  # A cut that landed inside a character: back to the last whole one.
+  defp valid_prefix(bytes) do
+    if String.valid?(bytes),
+      do: bytes,
+      else: valid_prefix(binary_part(bytes, 0, byte_size(bytes) - 1))
+  end
+
+  defp uuid(<<a::binary-4, b::binary-2, c::binary-2, d::binary-2, e::binary-6>>),
+    do: Enum.map_join([a, b, c, d, e], "-", &Base.encode16(&1, case: :lower))
+
+  defp cut(text) when byte_size(text) > 4 * 2_000 + 4,
+    do: text |> binary_part(0, 4 * Queries.max_cell()) |> valid_prefix() |> cut()
+
+  defp cut(text) do
+    if String.length(text) > Queries.max_cell(),
+      do: String.slice(text, 0, Queries.max_cell()) <> "…",
+      else: text
+  end
+
+  # What a reader is told. The database's own words for a mistake in the
+  # query (and where, by position) help its author; nothing else is said:
+  # no stack, no host, no credentials, no internal state.
+  defp sentence(%Postgrex.Error{postgres: %{code: :query_canceled}}, timeout, _),
+    do: "The query ran past #{timeout} ms and was stopped."
+
+  defp sentence(%Postgrex.Error{postgres: %{code: :lock_not_available}}, _, _),
+    do: "The query waited too long for a lock and was stopped."
+
+  defp sentence(%Postgrex.Error{postgres: %{message: message} = pg}, _, offset) do
+    at = if pg[:position], do: " (at character #{position(pg[:position], offset)})", else: ""
+    String.slice(message, 0, 500) <> at
+  end
+
+  defp sentence(%DBConnection.ConnectionError{}, _, _),
+    do: "The database did not answer in time. Try again."
+
+  defp sentence(_, _, _), do: "The query could not be run."
+
+  # The wrapper's first line comes before the saved SQL: positions count
+  # from the saved SQL's own first character.
+  defp position(p, offset) when is_binary(p) do
+    case Integer.parse(p) do
+      {n, _} -> max(n - offset, 1)
+      _ -> p
+    end
+  end
+
+  defp position(p, offset) when is_integer(p), do: max(p - offset, 1)
+  defp position(p, _), do: p
+end

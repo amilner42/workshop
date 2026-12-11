@@ -204,7 +204,7 @@ more for it.
 ```elixir
 defmodule MyApp.Repo.Migrations.AddWorkshop do
   use Ecto.Migration
-  def up, do: Workshop.Migration.up(version: 12)
+  def up, do: Workshop.Migration.up(version: 13)
   # Never reverse the Workshop over what people wrote in it.
   def down, do: :ok
 end
@@ -906,6 +906,180 @@ A host whose `users` is busy keeps the two-migration pattern above
 
 `down(version: 10)` counts and refuses over facts, their rows, and any
 `truth` or `dispute` line, unless `drop_data: true`.
+
+## Queries and charts (v13)
+
+Adopt v13 with a migration of its own:
+
+```elixir
+defmodule MyApp.Repo.Migrations.WorkshopQueries do
+  use Ecto.Migration
+  # One new, empty table: expand-only.
+  def up, do: Workshop.Migration.up(version: 13)
+  def down, do: :ok
+end
+```
+
+**What v13 touches outside `workshop_*`**: one `CREATE TABLE` naming
+`users`, `workshop_queries` (`actor_user`, `actor_person`: two foreign
+keys to `users(id)`, `ON DELETE SET NULL`): SHARE ROW EXCLUSIVE on
+`users`, no scan, to the commit. Nothing in `users` changes, and no other
+host table is named.
+
+**The page routes.** Add the queries' addresses to the shell's routes
+(`/docs/queries` is served by `/docs/:slug`):
+
+```elixir
+get "/workshop/docs/queries/:name", PageController, :workshop
+get "/workshop/docs/queries/:name/edit", PageController, :workshop
+get "/workshop/docs/queries/:name/history", PageController, :workshop
+```
+
+(A doc whose slug is `queries`, made before 0.11.0, is hidden behind the
+queries' list: rename it. New docs never take that slug.)
+
+### Charts: the static file
+
+The library ships Apache ECharts 5.6.0 (Apache-2.0, its notice in
+`priv/static/ECHARTS-NOTICE.txt`) as `priv/static/echarts.esm.min.js`,
+1 MB, never in a host's bundle. Serve it from the library's own
+`priv/static`, in the endpoint before the router:
+
+```elixir
+plug Plug.Static,
+  at: "/workshop-assets",
+  from: {:workshop, "priv/static"},
+  only: ~w(echarts.esm.min.js)
+```
+
+and, if it is served anywhere else, name the URL to the client:
+`installWorkshop(app, csrfToken, { Socket, echartsUrl: "/your/path/echarts.esm.min.js" })`.
+A page fetches it only when a line, bar or combo chart is on screen. A
+Content-Security-Policy must allow the script from the host's own origin
+(`script-src 'self'` does).
+
+### The settings
+
+```elixir
+config :workshop,
+  query_timeout_ms: 5_000,   # a run's statement timeout: 100 to 5,000 (default 5,000)
+  query_concurrency: 2,      # runs at once on a node: 1 to 4 (default 2)
+  query_repo: nil            # the repo queries run on (default: the Workshop's repo)
+```
+
+Each run holds one connection of that repo's pool for at most the
+timeout plus 2 s; with `query_concurrency` at 2, charts take at most two
+connections of a node's pool.
+
+### Fencing queries
+
+**Queries refuse to run** (no override) when the repo's role is:
+
+- a **superuser**: server files (`pg_read_file`, `pg_ls_dir`), every
+  role's password hash, ending any session, reloading the configuration,
+  and replication slots that outlive the rollback and can fill the disk;
+- **REPLICATION**: replication slots and the log stream;
+- a member of `pg_read_server_files`, `pg_write_server_files` or
+  `pg_execute_server_program` (the server's files and programs),
+  `pg_signal_backend` (ending other roles' sessions), `pg_monitor`
+  (every session's SQL, the server's settings), `pg_read_all_data` (every
+  table of every database the role can connect to, not only this app's:
+  reading the app's data is accepted, reading past it is not) or
+  `pg_checkpoint`;
+- able to use **dblink** (EXECUTE on a dblink function) or a **foreign
+  server** (postgres_fdw): a second connection that is not read-only,
+  commits its own writes, can outlive the rollback and can reach the
+  database host's network.
+
+The check covers every role the session can become: the role it is,
+the session user (a host that connects as a superuser and runs `SET
+ROLE` is still a superuser's session), and every role the session user
+is a member of, inheriting or not, directly or not (a query can
+`set_config('role', ...)` to any of them). It is one catalog query, once
+a node per repo, and its answer is kept until the node restarts: a role
+given more power later is not noticed until then. The Queries page,
+each chart, the run door (409 `queries_off`) and `bin/workshop query run`
+(exit 16) say which. A host on a managed database whose app role is
+none of these needs nothing; one whose app role is a superuser (common in
+development and on some hosts) needs the fence below for queries at all.
+
+**What the default exposes** (queries on the app's own role, no fence):
+every table the app reads, emails included (decided on purpose: every
+role-holder and both agents may write queries); ending the app's own
+database sessions (`pg_terminate_backend` on its own role); holding the
+advisory locks the app uses and a table's ACCESS SHARE lock for 5 s,
+which queues a migration's lock behind it; CPU and temporary disk for
+5 s a run (at most 2 runs a node, and 20 s of running time a minute a
+caller); and `pg_logical_emit_message`, which writes to the database's
+log from a read-only transaction (about 1 GB in a 5 s run: with log
+archiving or replicas that is disk and bandwidth). The app's memory is
+not on that list: whatever the role, the saved SQL is first prepared on
+its own (so it cannot close the wrapper around it) and the wrapper's
+names are fresh each run, and the database sends a run's rows only while
+their total is within about 1 MB. What the database itself spends
+building a large row is bounded only by the statement timeout.
+
+**The host's remaining jobs**, then:
+
+- revoke `pg_logical_emit_message` from `PUBLIC` (the lines below);
+- no dblink or postgres_fdw the app's role may use (queries refuse to
+  run otherwise);
+- accept that a role-holder's query can end the app's own database
+  sessions, or fence queries with `query_repo` (below).
+
+**The fence** is a **separate database role that can log in**, granted
+`SELECT` on the tables queries may read and nothing else, and a repo
+connected as it:
+
+```sql
+-- as a superuser
+CREATE ROLE myapp_queries LOGIN PASSWORD '...'
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT CONNECTION LIMIT 2;
+ALTER ROLE myapp_queries SET statement_timeout = '5s';
+ALTER ROLE myapp_queries SET temp_file_limit = '100MB';
+ALTER ROLE myapp_queries SET work_mem = '16MB';
+GRANT CONNECT ON DATABASE myapp TO myapp_queries;
+GRANT USAGE ON SCHEMA public TO myapp_queries;
+GRANT SELECT ON orders, plans, signups TO myapp_queries;
+-- Postgres 17 and later (16 and earlier: the same without the last boolean)
+REVOKE EXECUTE ON FUNCTION pg_logical_emit_message(boolean, text, text, boolean) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_logical_emit_message(boolean, text, bytea, boolean) FROM PUBLIC;
+```
+
+And check:
+
+- it is a member of no other role: not the app's role (it would inherit
+  every table) and no predefined role (`\du myapp_queries` shows none);
+- no `dblink` or `postgres_fdw` it may use (or no such extension);
+- the app's own `SECURITY DEFINER` functions that `PUBLIC` may execute
+  run as their owner: a query can call them (`SELECT p.oid::regprocedure
+  FROM pg_proc p WHERE p.prosecdef AND has_function_privilege('myapp_queries',
+  p.oid, 'EXECUTE')` lists them; revoke from `PUBLIC` what a query must
+  not call);
+- the fence still lets a query read the catalog: table and column names,
+  function sources, other roles' names. Do not keep secrets there;
+- the fence does nothing for the app's memory: that is the library's
+  bound (above), whichever role runs.
+
+The SQL of a run goes to the database with `log: false`, so Ecto's logger
+does not print it; a host's own telemetry handlers on the repo's
+`[..., :query]` event still receive it (and its parameters, of which a
+run has none), so a handler that ships queries elsewhere ships saved SQL
+too.
+
+```elixir
+defmodule MyApp.QueriesRepo do
+  use Ecto.Repo, otp_app: :my_app, adapter: Ecto.Adapters.Postgres
+end
+# started in the host's tree, pool_size 2, its own DATABASE_URL credentials
+config :workshop, query_repo: MyApp.QueriesRepo
+```
+
+A `SET LOCAL ROLE` inside the app's own connection is **not** a fence:
+any query can step back out of it (`SELECT set_config('role', 'none',
+true), query_to_xml('select * from users', ...)` runs the second part as
+the session's user), so the library offers no such switch. Parsing SQL
+for table names is not a fence either. A login role of its own is.
 
 ## Docs (v12)
 

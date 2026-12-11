@@ -53,6 +53,7 @@ import Workshop.Config exposing (Config)
 import Workshop.Http as Api
 import Workshop.Icon as Icon
 import Workshop.Markdown as Markdown
+import Workshop.QueriesPane as Q
 import Workshop.Route as Route exposing (DocsAt(..))
 import Workshop.Time as WTime
 
@@ -175,6 +176,7 @@ type alias Model =
     , acting : Bool
     , actError : Maybe String
     , tagForm : Maybe TagForm
+    , queries : Q.Model
     }
 
 
@@ -211,6 +213,7 @@ type Msg
     | TagSaved (Result Api.Error Tag)
     | AskDeleteTag Bool
     | CloseTag
+    | QueriesMsg Q.Msg
     | DeleteTag
     | TagDeleted (Result Api.Error ())
 
@@ -245,6 +248,7 @@ init ctx at =
             , acting = False
             , actError = Nothing
             , tagForm = Nothing
+            , queries = Q.init
             }
 
         ( shown, cmd ) =
@@ -258,6 +262,31 @@ stay.
 -}
 show : Context -> DocsAt -> Model -> ( Model, Cmd Msg )
 show ctx at model0 =
+    if Q.onQueries at then
+        let
+            ( queries, cmd ) =
+                Q.show (qctx ctx) at model0.queries
+        in
+        ( { model0 | at = at, queries = queries }, Cmd.map QueriesMsg cmd )
+
+    else
+        showDocs ctx at model0
+
+
+qctx : Context -> Q.Context
+qctx ctx =
+    { config = ctx.config, now = ctx.now }
+
+
+{-| A chart block where a doc or its preview has one.
+-}
+chartOf : Context -> Model -> String -> Html Msg
+chartOf ctx model =
+    Q.chart (qctx ctx) model.queries QueriesMsg
+
+
+showDocs : Context -> DocsAt -> Model -> ( Model, Cmd Msg )
+showDocs ctx at model0 =
     let
         model =
             { model0 | at = at, deleting = Nothing, actError = Nothing }
@@ -299,6 +328,9 @@ show ctx at model0 =
             ( model, Cmd.none )
 
         DocList ->
+            ( model, Cmd.none )
+
+        _ ->
             ( model, Cmd.none )
 
 
@@ -347,8 +379,12 @@ detailOpen model =
         DocTags ->
             model.tagForm /= Nothing
 
-        _ ->
-            True
+        other ->
+            if Q.onQueries other then
+                Q.detailOpen model.queries
+
+            else
+                True
 
 
 title : Model -> String
@@ -357,6 +393,17 @@ title model =
         ( DocTags, _ ) ->
             "Tags"
 
+        ( other, _ ) ->
+            if Q.onQueries other then
+                Q.title model.queries
+
+            else
+                pageTitle model
+
+
+pageTitle : Model -> String
+pageTitle model =
+    case ( model.at, model.doc ) of
         ( DocNew, _ ) ->
             "New doc"
 
@@ -1014,6 +1061,13 @@ update ctx msg model =
                 Err e ->
                     ( { model | tagForm = Maybe.map (\f -> { f | busy = False, error = Just (Api.errorMessage e) }) model.tagForm }, Cmd.none, Nothing )
 
+        QueriesMsg m ->
+            let
+                ( queries, cmd, to ) =
+                    Q.update (qctx ctx) m model.queries
+            in
+            ( { model | queries = queries }, Cmd.map QueriesMsg cmd, to )
+
         CloseTag ->
             ( { model | tagForm = Nothing }, Cmd.none, Nothing )
 
@@ -1085,6 +1139,9 @@ columnView ctx model =
         onTags =
             model.at == DocTags
 
+        onQueries =
+            Q.onQueries model.at
+
         seg key label at on =
             Html.a
                 [ class "ws-seg-btn"
@@ -1103,21 +1160,29 @@ columnView ctx model =
     in
     [ Html.div [ class "ws-col-head ws-docs-head" ]
         [ Html.nav [ class "ws-seg", A.attribute "aria-label" "Docs" ]
-            [ seg "docs" "Docs" DocList (not onTags)
+            [ seg "docs" "Docs" DocList (not onTags && not onQueries)
+            , seg "queries" "Queries" QueryList onQueries
             , seg "tags" "Tags" DocTags onTags
             ]
-        , if onTags then
-            Html.button [ A.type_ "button", class "ws-btn-primary ws-new", id "ws-tag-new", E.onClick NewTag ]
+        , if onQueries then
+            Html.a [ class "ws-btn-primary ws-new", id "ws-query-new", A.attribute "aria-label" "New query", A.href (Route.toPath ctx.config.pageBase (Route.Docs QueryNew)) ]
+                [ Icon.icon "plus" Icon.S16, Html.span [ class "ws-new-label" ] [ Html.text "New query" ] ]
+
+          else if onTags then
+            Html.button [ A.type_ "button", class "ws-btn-primary ws-new", id "ws-tag-new", A.attribute "aria-label" "New tag", E.onClick NewTag ]
                 [ Icon.icon "plus" Icon.S16, Html.span [ class "ws-new-label" ] [ Html.text "New tag" ] ]
 
           else
-            Html.a [ class "ws-btn-primary ws-new", id "ws-doc-new", A.href (Route.toPath ctx.config.pageBase (Route.Docs DocNew)) ]
+            Html.a [ class "ws-btn-primary ws-new", id "ws-doc-new", A.attribute "aria-label" "New doc", A.href (Route.toPath ctx.config.pageBase (Route.Docs DocNew)) ]
                 [ Icon.icon "plus" Icon.S16, Html.span [ class "ws-new-label" ] [ Html.text "New doc" ] ]
         ]
     , Html.div [ class "ws-col-body ws-kn-log", id "ws-docs" ]
         [ Html.div [ class "ws-kn" ]
             (if onTags then
                 tagsColumn model
+
+             else if onQueries then
+                Q.columnView (qctx ctx) model.queries |> List.map (Html.map QueriesMsg)
 
              else
                 docsColumn ctx model
@@ -1373,6 +1438,9 @@ detailView ctx model =
         DocVersion slug n ->
             docView ctx model slug (Just n)
 
+        _ ->
+            Q.detailView (qctx ctx) model.queries |> List.map (Html.map QueriesMsg)
+
 
 head : Context -> { back : DocsAt, title : String, sub : String, action : Html Msg } -> Html Msg
 head ctx h =
@@ -1475,7 +1543,7 @@ docView ctx model slug version =
                             ]
                         , Html.p [ class "ws-doc-why", id "ws-doc-why-line" ] [ Html.text d.why ]
                         ]
-                     , Html.div [ class "ws-md", id "ws-doc-body" ] (Markdown.view d.body)
+                     , Html.div [ class "ws-md", id "ws-doc-body" ] (Markdown.viewWith (chartOf ctx model) d.body)
                      ]
                         ++ (if old || d.deleted then
                                 []
@@ -1765,7 +1833,7 @@ editorView ctx model key =
                         ]
                         []
                     , Html.div [ class "ws-doc-preview ws-doc", id "ws-doc-preview" ]
-                        [ Html.div [ class "ws-md" ] (Markdown.view d.body) ]
+                        [ Html.div [ class "ws-md" ] (Markdown.viewWith (chartOf ctx model) d.body) ]
                     ]
                 , Html.div [ class "ws-doc-save" ]
                     [ Html.label [ class "ws-sr-only", A.for "ws-doc-why" ] [ Html.text "Why this change (kept in the history)" ]

@@ -382,8 +382,9 @@ an owner), and never to an agent or on a channel.
 (asides, tags and reactions), v4 (thread names), v5 (agents), v6
 (reaction notes), v7 (my agent), v8 (pins), v9 (an owner's Telegram), v10
 (the knowledge base before docs: its tables stay, unread; "Docs", below),
-v11 (a release's `sha` may be a SHA-256 commit) and v12 (docs; their rows
-are in "Docs", below; docs/host.md, "The migration"):
+v11 (a release's `sha` may be a SHA-256 commit), v12 (docs; their rows
+are in "Docs", below) and v13 (saved queries; "Queries and charts",
+below; docs/host.md, "The migration"):
 
 | table | what |
 |---|---|
@@ -984,6 +985,188 @@ before docs (a library before 0.10.0) every docs command is a 404 (exit
 `bin/workshop --verdict ID REF` is a test hook, never an approval: it
 prints the word for whatever card answer is on its stdin, and runs only with
 `WORKSHOP_TEST_VERDICT=1`; otherwise it is a usage error.
+
+## Queries and charts
+
+A **saved query** is named SQL against this app's own database, kept
+inside Docs (`<page_path>/docs/queries`). A **chart** is a fenced `chart`
+block in a doc's Markdown that names a saved query and how to draw its
+rows. Anyone with a Workshop role and both kinds of agent may write and
+run queries: a query can read every table the app's database role can
+read, emails included. The owners chose that; a host that wants a fence
+gives queries a database role of their own (docs/host.md, "Fencing
+queries").
+
+### A saved query
+
+A name (a lowercase letter, then lowercase letters, digits and hyphens,
+40 at most; it never changes and stays taken while the query is deleted),
+a one-line description (280 at most) and the SQL (10,000 characters at
+most). Versioned as docs are: every save a new version with a why
+(required of everyone), who made it (a person and their role then, the
+deployer, or a builder and whose), when; the history; restore (a new
+version, its why saying which); delete and undelete as versions. A save
+names the version it read (`base`; 409 `changed` with `current`). A
+writer's day of query versions is capped as docs' are (500, 300, 100).
+
+### How a query runs
+
+First, once a node, the library asks the database what its role may
+do, and **queries are off** (a plain sentence on the Queries page, in each
+chart, at the run door as 409 `queries_off`, and `bin/workshop query run`
+exits 16; no switch overrides it) when that role is a superuser, has
+REPLICATION, is a member of `pg_read_server_files`,
+`pg_write_server_files`, `pg_execute_server_program`,
+`pg_signal_backend`, `pg_monitor`, `pg_read_all_data` or
+`pg_checkpoint`, or may use dblink or a foreign server (postgres_fdw).
+Each of those reaches past this app's data or past the read-only
+transaction (docs/host.md, "Fencing queries", says which and why). A
+role that may call `pg_logical_emit_message` (every role, unless
+revoked) is allowed, with a warning to the owners: it can write to the
+database's log from a read-only query.
+
+The check covers every role the session can become (a member of,
+inheriting or not, and the session user), and its answer is kept until
+the node restarts.
+
+Before anything reaches the database, the saved SQL's first word (after
+whitespace and comments) must be SELECT, WITH, VALUES or TABLE, or it
+starts with a parenthesis; anything else is refused with a sentence (and
+refused at save too). Then, on one connection checked out of the host's
+repo (or `query_repo`), two transactions:
+
+    BEGIN                                     -- the prepare, alone
+    SET TRANSACTION READ ONLY
+    SET LOCAL statement_timeout = <5 s, or less: query_timeout_ms>
+    SET LOCAL lock_timeout = '1s'
+    SET LOCAL idle_in_transaction_session_timeout = <timeout + 5 s>
+    PREPARE s_<fresh> AS <the saved SQL>; DEALLOCATE s_<fresh>
+    ROLLBACK
+    BEGIN                                     -- the run, the same settings
+    ...
+    SELECT <each row as its JSON text, while the running total of
+            bytes is within 1 MB>
+      FROM (<the saved SQL>) AS workshop_query LIMIT 1001
+    ROLLBACK
+    SELECT pg_advisory_unlock_all()
+
+- **One statement, unable to reach the wrapper.** The saved SQL is first
+  prepared on its own and never executed (parsed and analysed: one round
+  trip, under the statement timeout, nothing planned or run), in a short
+  transaction of its own, so a lock analysis takes (a data-modifying
+  `WITH` locks its table) is gone in milliseconds: it must be
+  exactly one statement, and SQL that parses alone has its parentheses
+  balanced outside literals and comments, so it cannot close the wrapper.
+  Every name the wrapper uses carries a fresh random tag each run, so
+  nothing in the saved SQL can name them. Then the SQL goes as one
+  unnamed prepared statement (the extended protocol), which cannot carry
+  two; wrapped as a subquery,
+  anything but a query (a write, DDL, `COPY`, a second statement, a
+  data-modifying `WITH`) is a syntax error before it runs. Nothing is
+  parsed by the library.
+- **Read only.** The transaction refuses writes, `SELECT ... FOR UPDATE`,
+  `nextval` and a write inside a function on this connection; it is
+  always rolled back, which undoes `set_config` and `pg_notify`. Two
+  things escape it: a function that opens a second connection (dblink's
+  `dblink_exec`, a postgres_fdw table: not read-only, committed on its
+  own, and why such a role turns queries off), and
+  `pg_logical_emit_message`, which writes to the database's log from a
+  read-only transaction (the warning; docs/host.md has the REVOKE). Session advisory locks the query
+  took are released before the connection goes back to the pool.
+- **Bounded.** The statement timeout stops the database's work (5 s,
+  lower if the host says); a run that has not answered 2 s later is
+  killed (its connection dropped, the pool makes another). At most 2 runs
+  at once on a node (`query_concurrency`, 1 to 4), so charts cannot take
+  the host's pool: past it the answer is 429 `queries_busy` at once,
+  never a queue.
+- **Capped, by the database.** At most 1,001 rows, 1,000 kept. The
+  database turns each row into its JSON text (`row_to_json`) and keeps a
+  running total of the bytes; it sends rows only while the total is
+  within 1 MB, and the first row past it as null, so the app never
+  receives more than about 1 MB whatever the query builds (a row of
+  100 MB, an array of 20 million). `truncated` says the result was cut
+  (by rows or by bytes). A row's text the database cannot build (past
+  its 1 GB limit) is the database's error, under the statement timeout,
+  and nothing is sent. In the app a cell is cut at 2,000 characters
+  before anything is re-encoded. Values go as `row_to_json` writes them:
+  numbers as numbers (an integer past 2^53, a decimal and NaN as their
+  text), dates and times as ISO 8601, JSON and arrays as their JSON text,
+  bytes as `\x` and hex, a number longer than 30 characters or written
+  with an exponent as its text (inside a JSON cell, as written), and a
+  type the driver could not read (`xml`, a custom type) as its text. Column names and order are the query's,
+  duplicates included (a query of no rows shows no columns).
+- **Shared.** A result is kept 60 s per query version and an error 10 s;
+  a run asked while the same version is running waits for it (single
+  flight). Run again (`fresh`) skips the cache; it is 10 a minute for each
+  person and each agent. Each caller has a minute's budget of runs that
+  really run, 60 runs and 20 s of running time (429 `queries_limited`);
+  an answer from the cache, or from another caller's run, costs nothing,
+  so a doc of many charts does not use up a reader's minute.
+- **What an error says.** The database's own message for a mistake in
+  the query (and where, as a character position in the saved SQL), so its
+  author can fix it; a timeout and a lock wait in plain words; never a
+  stack, a host, a credential or the connection's state. A message may
+  quote a value the query touched: its readers can read the data anyway.
+- **What it does not stop.** What a plain database role may do inside a
+  read-only `SELECT`: read every table it can read, end its own role's
+  sessions (`pg_terminate_backend`: the app's own, when queries share the
+  app's role), hold advisory locks the app uses and a table's ACCESS
+  SHARE lock for the timeout (queueing a migration behind it), and spend
+  CPU and temporary disk for the timeout. The fence for these is a role
+  of the host's (docs/host.md, "Fencing queries").
+
+### Charts
+
+    ```chart
+    query: signups-by-day
+    draw: combo
+    x: day
+    series:
+      - bar signups
+      - line conversion right
+    title: Signups and conversion
+    ```
+
+`query:` names a saved query (required); `draw:` is `table` (the
+default), `line`, `bar` or `combo`; `x:` the x column and `y:` the y
+column (line and bar); `series:` one to four lines for a combo, each `-
+bar <column>` or `- line <column>`, `right` for the right axis; `title:`
+optional (the query's name otherwise). A date or timestamp x is a time
+axis. Any other key, a missing or deleted query, or a column the result
+lacks is the chart's error state, in words; the page never breaks.
+
+Reading a doc runs nothing on the server by itself: a chart asks for its
+query's rows when it comes into view, charts naming the same query share
+one request, and the head says when the rows ran, with Run again. A
+table is a plain ruled table; a chart is drawn by Apache ECharts, loaded
+only when a chart is on screen (docs/client.md, "Charts"). Elsewhere (on
+GitHub, in an editor) a chart block is code.
+
+### The wire: queries
+
+People under `<path>`, agents under `<path>/agent` (both kinds); an
+agent's answer carrying SQL or rows carries `note`:
+
+| door | what |
+|---|---|
+| `GET queries` | `{queries}`: `{name, description, version, deleted, docs, by, at_ms}` by name (`docs`: how many current docs chart it) |
+| `GET queries/:name?v=` | `{query}`: `{name, description, sql, version, latest, deleted, why, by: {kind, id, name, role_at_write}, at_ms}` |
+| `GET queries/:name/history?before=` | `{query: {name, latest, deleted}, versions, more}`, newest first |
+| `GET queries/:name/docs` | `{docs: [{slug, title}]}`: current docs whose chart blocks name it |
+| `POST queries` | `{name, description, sql, why}`: version 1. 409 `taken` |
+| `POST queries/:name` | `{base, why, description?, sql?}`: the next version. 409 `changed` with `current`; 409 `deleted` |
+| `POST queries/:name/restore` | `{version, why}` |
+| `POST queries/:name/delete`, `/undelete` | `{why}`; twice is 409 `unchanged` |
+| `POST queries/:name/run` | `{fresh?}`: `{run: {name, version, columns, rows, truncated, ms, at_ms}}`, or `{run: {name, version, error, at_ms}}` when the query failed (a 200: the failure is the query's). 409 `deleted`; 429 `queries_busy`, `queries_limited` |
+
+### The rows (v13)
+
+| table | what |
+|---|---|
+| `workshop_queries` | a row a version: `id`; `base_id`; `version`; `superseded`; `name` (unique among current rows); `description`; `sql`; `why`; `actor_kind` (`user`, `deployer`, `builder`), `actor_role`, `actor_user`, `actor_agent`, `actor_person`; `deleted_at`; `inserted_at`. Checks: the name's form, the sizes, plain one-line description and why, the actor kinds and roles |
+
+`actor_user` and `actor_person` reference `users(id)` (`ON DELETE SET
+NULL`): two foreign keys, nothing in `users` changes.
 
 ## Skills
 

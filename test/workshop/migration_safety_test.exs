@@ -24,7 +24,7 @@ defmodule Workshop.MigrationSafetyTest do
   alias Workshop.Migration.{DataError, ShapeError}
 
   # The newest migration version: the one place this file names it.
-  @newest 12
+  @newest 13
   alias Workshop.MigrationRepo, as: Repo
 
   # A host migration whose up and down are whatever the test puts here.
@@ -264,7 +264,9 @@ defmodule Workshop.MigrationSafetyTest do
     # v12, docs: two statements naming users (docs/host.md, "Docs (v12)"):
     # three foreign keys to users(id) between them.
     ~S<CREATE TABLE IF NOT EXISTS "workshop_docs" ("id" bigserial, "base_id" bigint NOT NULL, "version" integer NOT NULL, "superseded" boolean DEFAULT false NOT NULL, "slug" text NOT NULL, "title" text NOT NULL, "summary" text, "body" text NOT NULL, "tags" text[] DEFAULT '{}'::text[] NOT NULL, "orientation" boolean DEFAULT false NOT NULL, "why" text NOT NULL, "actor_kind" text NOT NULL, "actor_role" text, "actor_user" uuid, CONSTRAINT "workshop_docs_actor_user_fkey" FOREIGN KEY ("actor_user") REFERENCES "users"("id") ON DELETE SET NULL, "actor_agent" bigint, CONSTRAINT "workshop_docs_actor_agent_fkey" FOREIGN KEY ("actor_agent") REFERENCES "workshop_agents"("id") ON DELETE SET NULL, "actor_person" uuid, CONSTRAINT "workshop_docs_actor_person_fkey" FOREIGN KEY ("actor_person") REFERENCES "users"("id") ON DELETE SET NULL, "deleted_at" timestamp, "inserted_at" timestamp NOT NULL, "search" tsvector GENERATED ALWAYS AS (setweight(to_tsvector('english'::regconfig, title), 'A') || setweight(to_tsvector('english'::regconfig, coalesce(summary, '')), 'B') || setweight(to_tsvector('english'::regconfig, body), 'C')) STORED, PRIMARY KEY ("id"))>,
-    ~S{CREATE TABLE IF NOT EXISTS "workshop_doc_tags" ("id" bigserial, "slug" text NOT NULL, "description" text NOT NULL, "color" text NOT NULL, "created_by" uuid, CONSTRAINT "workshop_doc_tags_created_by_fkey" FOREIGN KEY ("created_by") REFERENCES "users"("id") ON DELETE SET NULL, "inserted_at" timestamp NOT NULL, "updated_at" timestamp NOT NULL, PRIMARY KEY ("id"))}
+    ~S{CREATE TABLE IF NOT EXISTS "workshop_doc_tags" ("id" bigserial, "slug" text NOT NULL, "description" text NOT NULL, "color" text NOT NULL, "created_by" uuid, CONSTRAINT "workshop_doc_tags_created_by_fkey" FOREIGN KEY ("created_by") REFERENCES "users"("id") ON DELETE SET NULL, "inserted_at" timestamp NOT NULL, "updated_at" timestamp NOT NULL, PRIMARY KEY ("id"))},
+    # v13, saved queries: one statement naming users, two foreign keys.
+    ~S<CREATE TABLE IF NOT EXISTS "workshop_queries" ("id" bigserial, "base_id" bigint NOT NULL, "version" integer NOT NULL, "superseded" boolean DEFAULT false NOT NULL, "name" text NOT NULL, "description" text NOT NULL, "sql" text NOT NULL, "why" text NOT NULL, "actor_kind" text NOT NULL, "actor_role" text, "actor_user" uuid, CONSTRAINT "workshop_queries_actor_user_fkey" FOREIGN KEY ("actor_user") REFERENCES "users"("id") ON DELETE SET NULL, "actor_agent" bigint, CONSTRAINT "workshop_queries_actor_agent_fkey" FOREIGN KEY ("actor_agent") REFERENCES "workshop_agents"("id") ON DELETE SET NULL, "actor_person" uuid, CONSTRAINT "workshop_queries_actor_person_fkey" FOREIGN KEY ("actor_person") REFERENCES "users"("id") ON DELETE SET NULL, "deleted_at" timestamp, "inserted_at" timestamp NOT NULL, PRIMARY KEY ("id"))>
   ]
 
   # From an empty database to the newest version: the catalog is read (at
@@ -449,6 +451,28 @@ defmodule Workshop.MigrationSafetyTest do
     """,
     ~S"""
     DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_doc_tags_color' AND conrelid = to_regclass('workshop_doc_tags')) THEN ALTER TABLE workshop_doc_tags ADD CONSTRAINT workshop_doc_tags_color CHECK (color IN ('grey', 'blue', 'green', 'amber', 'red', 'pink', 'violet', 'ink')); END IF; END $$
+    """,
+    # v13: the saved queries' checks, on workshop_queries alone.
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_queries_version' AND conrelid = to_regclass('workshop_queries')) THEN ALTER TABLE workshop_queries ADD CONSTRAINT workshop_queries_version CHECK (version >= 1); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_queries_name' AND conrelid = to_regclass('workshop_queries')) THEN ALTER TABLE workshop_queries ADD CONSTRAINT workshop_queries_name CHECK (name ~ '^[a-z][a-z0-9-]{0,39}$'); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_queries_description' AND conrelid = to_regclass('workshop_queries')) THEN ALTER TABLE workshop_queries ADD CONSTRAINT workshop_queries_description CHECK (char_length(description) BETWEEN 1 AND 280 AND description !~ '[\x01-\x1f\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]'); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_queries_sql' AND conrelid = to_regclass('workshop_queries')) THEN ALTER TABLE workshop_queries ADD CONSTRAINT workshop_queries_sql CHECK (char_length(sql) BETWEEN 1 AND 10000); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_queries_why' AND conrelid = to_regclass('workshop_queries')) THEN ALTER TABLE workshop_queries ADD CONSTRAINT workshop_queries_why CHECK (char_length(why) BETWEEN 1 AND 500 AND why !~ '[\x01-\x1f\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]'); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_queries_actor_kind' AND conrelid = to_regclass('workshop_queries')) THEN ALTER TABLE workshop_queries ADD CONSTRAINT workshop_queries_actor_kind CHECK (actor_kind IN ('user', 'deployer', 'builder')); END IF; END $$
+    """,
+    ~S"""
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workshop_queries_actor_role' AND conrelid = to_regclass('workshop_queries')) THEN ALTER TABLE workshop_queries ADD CONSTRAINT workshop_queries_actor_role CHECK (actor_role IS NULL OR (actor_kind = 'user' AND actor_role IN ('owner', 'member'))); END IF; END $$
     """
   ]
 
@@ -713,7 +737,7 @@ defmodule Workshop.MigrationSafetyTest do
       for {s, i} <- Enum.with_index(statements), String.starts_with?(s, "LOCK TABLE"), do: i
 
     first_count = Enum.find_index(statements, &String.starts_with?(&1, "SELECT count(*)"))
-    assert length(locks) == 25
+    assert length(locks) == 26
     assert Enum.max(locks) < first_count
     assert sums(db, "t.id, t.name") == before
 
@@ -928,6 +952,8 @@ defmodule Workshop.MigrationSafetyTest do
                "found answered_at timestamp(3) without time zone null"
   end
 
+  # Marking an index invalid writes the catalog: a superuser's (test_helper.exs).
+  @tag :pg_superuser
   test "adopt refuses an invalid index" do
     message =
       drifted("workshop_test_adopt_invalid", [

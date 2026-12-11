@@ -244,6 +244,42 @@ into `NotFound`. A 404 from the releases is not one: it is drawn as
 **Height.** The page fills the visual viewport under the host's chrome:
 set `--workshop-offset` to the height of what the host draws above it.
 
+### Queries and charts
+
+Saved queries are a third column of Docs (Docs | Queries | Tags; the
+addresses `<base>/docs/queries`, `/new`, `/<name>`, `/<name>/edit`,
+`/<name>/history`; `Workshop.QueriesPane`). The list: a search on the
+page, then a row a query (its name in the mono face, what it answers,
+when it last ran here and how many docs chart it). A query's page: its
+description, its SQL, Run (the one primary action, a fresh run), the
+result as a ruled table (how many rows, how long, when), and the docs
+that use it. Its editor: the name (a new query only; it never changes),
+what it answers, the SQL in a plain textarea, the why beside Save. Its
+history: each version's why, who and when, its SQL folded, Restore.
+
+A chart block in a doc (`Workshop.Chart`; docs/workshop.md, "Charts") is
+a figure: its head (the title; the query's name, when it ran, Run again),
+then its state, each in a box of fixed height so nothing moves: waiting,
+the table or the chart, no rows, a column the result lacks, the query's
+failure, a missing query, a broken block. The editor's preview draws
+charts from the saved queries as the block is typed.
+
+**Drawing.** A table is Elm's (a ruled table, numbers to the right). A
+line, bar or combo is the `<workshop-chart>` element
+(`assets/js/workshop_chart.js`, installed by `installWorkshop`): it tells
+Elm when it comes into view (`workshopseen`: Elm then asks for the rows,
+one request a query for every chart naming it) and draws its `spec` with
+Apache ECharts, imported on demand from the host's static copy of the
+library's `priv/static/echarts.esm.min.js` (`installWorkshop(app, csrf,
+{ echartsUrl })`, default `/workshop-assets/echarts.esm.min.js`;
+docs/host.md, "Charts: the static file"). A page with no line, bar or
+combo on screen fetches none of it, and it is never in the host's bundle
+(a dynamic `import()` of a URL esbuild leaves alone). The tooltip renders
+as rich text on the canvas: no value is ever HTML. Colours are the
+tokens (`--ws-tag-blue`, `--ws-tag-amber`, `--ws-tag-violet`,
+`--ws-tag-green`, `--fg-muted`, `--ws-line`), and a chart redraws when
+`data-theme` changes.
+
 ### Skills
 
 The library's skills, read only (`Workshop.SkillsPane`, docs/workshop.md,
