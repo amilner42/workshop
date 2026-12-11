@@ -907,6 +907,15 @@ A host whose `users` is busy keeps the two-migration pattern above
 `down(version: 10)` counts and refuses over facts, their rows, and any
 `truth` or `dispute` line, unless `drop_data: true`.
 
+## Questions in the chat (v16)
+
+Adopt v16 with a migration of its own (`Workshop.Migration.up(version:
+16)`; `def down, do: :ok`). **What v16 touches outside `workshop_*`:
+nothing.** One new table, `workshop_forms`, whose foreign keys name
+`workshop_threads` and `workshop_messages` only. The client's new ports
+(`workshopStash`, `workshopUnstash`) come with the library's JS; a host
+that installs the Workshop with `installWorkshop` needs nothing else.
+
 ## Docs in the chat (v15)
 
 Adopt v15 with a migration of its own (`Workshop.Migration.up(version:

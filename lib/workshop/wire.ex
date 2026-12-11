@@ -287,6 +287,51 @@ defmodule Workshop.Wire do
     do: object([{"kind", kind}, {"key", key}, {"title", title}])
 
   @doc """
+  A form as people's client draws it: `{id, intro, questions: [{header,
+  question, multi, options: [{label, description, recommended}]}], state,
+  answers: [{choices, other, skipped}] | null, answered_at_ms, answered_by:
+  {name, role} | null}`; null for a
+  message that carries none.
+  """
+  def form_json(nil, _message), do: nil
+
+  def form_json(form, _message) do
+    object([
+      {"id", form.id},
+      {"intro", form.intro},
+      {"questions",
+       Enum.map(form.questions, fn q ->
+         object([
+           {"header", q.header},
+           {"question", q.question},
+           {"multi", q.multi},
+           {"options",
+            Enum.map(
+              q.options,
+              &object([
+                {"label", &1.label},
+                {"description", &1.description},
+                {"recommended", &1.recommended}
+              ])
+            )}
+         ])
+       end)},
+      {"state", form.state},
+      {"answers", form.answers && Enum.map(form.answers, &answer_json/1)},
+      {"answered_at_ms", form.answered_ms},
+      {"answered_by",
+       form.answered_by &&
+         object([
+           {"name", form.answered_by.name},
+           {"role", Rules.role_from_string(form.answered_by.role)}
+         ])}
+    ])
+  end
+
+  defp answer_json(a),
+    do: object([{"choices", a.choices}, {"other", a.other}, {"skipped", a.skipped}])
+
+  @doc """
   A doc's change recorded against a thread, as people's client draws it
   (a quiet line, not a message): `{id, thread_id, after_id, doc: {slug,
   title}, change, why, by: {kind, name}, changes, at_ms, updated_ms}`:
@@ -334,6 +379,10 @@ defmodule Workshop.Wire do
       {"refs",
        Enum.map(Map.get(message, :refs, []), &object([{"id", &1.id}, {"title", &1.title}]))},
       {"links", Enum.map(Map.get(message, :links, []), &link_json/1)},
+      # A form the agent asked with this message, or the form this
+      # person's message answers (docs/workshop.md, "Questions in the chat").
+      {"form", form_json(Map.get(message, :form), message)},
+      {"answers_to", Map.get(message, :answers_form) && message.answers_form.id},
       {"handover_ref", Map.get(message, :handover_ref)}
     ])
   end
@@ -442,23 +491,58 @@ defmodule Workshop.Wire do
         do: {"system", nil, "Workshop", nil, legacy_line(), true},
         else: {author_kind, author_id, name, role, text, false}
 
-    object([
-      {"id", message.id},
-      {"thread_id", message.thread_id},
-      {"thread_title", thread_title},
-      {"kind", message.kind},
-      {"author", author_kind},
-      {"author_id", author_id},
-      {"name", name},
-      {"role", role},
-      {"text", text},
-      {"replies", message.replies},
-      {"file_ids", if(legacy?, do: [], else: Enum.map(message.images, & &1.id))},
-      {"approval", approval},
-      {"at_ms", message.inserted_ms},
-      {"ref", Map.get(message, :handover_ref)},
-      {"agent", if(legacy?, do: nil, else: writer_json(message))}
-    ])
+    # A form, and a person's answer to one, are the agent's to read as
+    # such (docs/agent.md, "Questions in the chat"): `form` and
+    # `form_answers` (never a card's `answer`).
+    {kind, form} =
+      case {Map.get(message, :form), Map.get(message, :answers_form)} do
+        {%{} = f, _} -> {"form", agent_form_json(f, false)}
+        {_, %{} = f} -> {"form_answers", agent_form_json(f, true)}
+        _ -> {message.kind, nil}
+      end
+
+    object(
+      [
+        {"id", message.id},
+        {"thread_id", message.thread_id},
+        {"thread_title", thread_title},
+        {"kind", kind},
+        {"author", author_kind},
+        {"author_id", author_id},
+        {"name", name},
+        {"role", role},
+        {"text", text},
+        {"replies", message.replies},
+        {"file_ids", if(legacy?, do: [], else: Enum.map(message.images, & &1.id))},
+        {"approval", approval},
+        {"at_ms", message.inserted_ms},
+        {"ref", Map.get(message, :handover_ref)},
+        {"agent", if(legacy?, do: nil, else: writer_json(message))}
+      ] ++ if(form, do: [{"form", form}], else: [])
+    )
+  end
+
+  # A form for the agent: each question with what was chosen (an answers
+  # line), or its state (the agent's own ask).
+  defp agent_form_json(form, answers?) do
+    questions =
+      if answers? do
+        form.questions
+        |> Enum.zip(form.answers || [])
+        |> Enum.map(fn {q, a} ->
+          object([
+            {"header", q.header},
+            {"question", q.question},
+            {"chosen", a.choices},
+            {"other", a.other},
+            {"skipped", a.skipped}
+          ])
+        end)
+      else
+        Enum.map(form.questions, &object([{"header", &1.header}, {"question", &1.question}]))
+      end
+
+    object([{"id", form.id}, {"state", form.state}, {"questions", questions}])
   end
 
   @doc "What an agent reads for a `truth` or `dispute` line: a fixed line, no words of it."

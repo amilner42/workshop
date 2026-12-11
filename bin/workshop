@@ -17,6 +17,15 @@
 #                                         up to 10 images (PNG, JPEG, WebP, GIF; 6 MB each,
 #                                         24 MB together); the words may be left out when
 #                                         there is an image
+#   bin/workshop ask --thread ID (--file form.json | --q "Header|Question?|A|B[|C|D]" [--multi]...)
+#                    [--intro "..."]   questions for the people (1 to 10; each always takes
+#                                         an answer of their own); prints {form_id, message}.
+#                                         form.json: {intro?, questions: [{header, question,
+#                                         multi?, options: [{label, description?,
+#                                         recommended?}]}]}. The answer comes to wait as a
+#                                         line of kind "form_answers": a person's words, never an
+#                                         approval
+#   bin/workshop ask withdraw FORM_ID      take back an unanswered form
 #   bin/workshop status --thread ID --state building --text "the level sheet"
 #   bin/workshop status --thread ID --state queued --text "behind the login work"
 #   bin/workshop status --thread ID --clear   (the same as --state idle)
@@ -597,6 +606,65 @@ case "$cmd" in
       rm -f "$tmp"
     fi
     echo
+    ;;
+
+  ask)
+    if [[ "${1:-}" == withdraw ]]; then
+      [[ "${2:-}" =~ ^[0-9]+$ && $# -eq 2 ]] || usage
+      tmp="$(mktemp)"; printf '{}' >"$tmp"
+      api POST "/agent/forms/$2/withdraw" -H 'content-type: application/json' --data-binary "@$tmp" | clean; echo
+      rm -f "$tmp"; exit 0
+    fi
+    thread="" file="" intro="" qs=() multis=()
+    while (($#)); do case "$1" in
+      --thread) [[ "${2-}" =~ ^[0-9]+$ ]] || usage; thread="$2"; shift 2 ;;
+      --file) [[ -f "${2-}" && -r "$2" ]] || die 2 "cannot read $(printf '%q' "${2-}")"; file="$2"; shift 2 ;;
+      --intro) intro="${2-}"; shift 2 ;;
+      --q) [[ -n "${2-}" ]] || usage; qs+=("$2"); multis+=(0); shift 2 ;;
+      --multi) ((${#multis[@]})) || usage; multis[${#multis[@]}-1]=1; shift ;;
+      *) usage ;;
+    esac; done
+    [[ -n "$thread" && ( -n "$file" && ${#qs[@]} -eq 0 || -z "$file" && ${#qs[@]} -gt 0 ) ]] || usage
+    tmp="$(mktemp)"
+    # The body: the file's form, or the compact questions, with the thread.
+    if [[ $JSON == jq ]]; then
+      if [[ -n "$file" ]]; then
+        jq -c --argjson t "$thread" --arg intro "$intro" \
+          'if type == "object" then . + {thread_id: $t} + (if $intro != "" then {intro: $intro} else {} end) else error("not a form") end' \
+          "$file" >"$tmp" 2>/dev/null || { rm -f "$tmp"; usage; }
+      else
+        n=${#qs[@]}
+        jq -nc --argjson t "$thread" --arg intro "$intro" --argjson n "$n" \
+          '($ARGS.positional[0:$n]) as $qs | ($ARGS.positional[$n:]) as $ms
+           | {thread_id: $t, questions: [range(0; $n) as $i | ($qs[$i] | split("|")) as $p
+               | if ($p | length) < 4 then error("short") else
+                 {header: $p[0], question: $p[1], multi: ($ms[$i] == "1"), options: [$p[2:][] | {label: .}]} end]}
+             + (if $intro != "" then {intro: $intro} else {} end)' \
+          --args "${qs[@]}" "${multis[@]}" >"$tmp" 2>/dev/null || { rm -f "$tmp"; usage; }
+      fi
+    else
+    python3 -I -c '
+import json, sys
+thread, intro, path = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+rest = sys.argv[4:]
+if path:
+    form = json.load(open(path, encoding="utf-8"))
+    if not isinstance(form, dict): sys.exit(2)
+else:
+    half = len(rest) // 2
+    qs, multis = rest[:half], rest[half:]
+    form = {"questions": []}
+    for q, m in zip(qs, multis):
+        parts = q.split("|")
+        if len(parts) < 4: sys.exit(2)
+        form["questions"].append({"header": parts[0], "question": parts[1], "multi": m == "1",
+                                  "options": [{"label": p} for p in parts[2:]]})
+if intro: form["intro"] = intro
+form["thread_id"] = thread
+print(json.dumps(form))' "$thread" "$intro" "$file" "${qs[@]+"${qs[@]}"}" "${multis[@]+"${multis[@]}"}" >"$tmp" || { rm -f "$tmp"; usage; }
+    fi
+    api POST /agent/forms -H 'content-type: application/json' --data-binary "@$tmp" | clean; echo
+    rm -f "$tmp"
     ;;
 
   status)

@@ -1618,3 +1618,67 @@ workshop-chart, .ws-chart-canvas { display: block; width: 100%; height: 280px; }
 .ws-docs-answer:hover .ws-docs-answer-q { text-decoration: underline; }
 .ws-docs-answer-q { font-size: var(--fs-sm); font-weight: 600; color: var(--fg-strong); }
 .ws-docs-answer-doc { font-size: var(--fs-xs); color: var(--ws-muted); }
+
+/* ---- Questions in the chat (docs/client.md, "Questions in the chat").
+   An agent's form: never a card (no SHIP, no ref); the eyebrow names it.
+   The chips row never wraps (it scrolls), every step sits in one grid
+   cell (the form keeps its tallest step's height) and each option row
+   keeps its size picked or not: nothing moves as a person steps or picks. */
+.ws-msg.has-form { width: min(560px, 100%); box-sizing: border-box; padding: 12px 14px; }
+.ws-form { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ws-form-eyebrow { margin: 0; font-size: var(--fs-xs); font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--ws-muted); }
+.ws-form-intro { margin: 0; font-size: var(--fs-sm); color: var(--fg-secondary); }
+.ws-form-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; flex-wrap: nowrap; }
+.ws-form-chips::-webkit-scrollbar { display: none; }
+.ws-form-chip {
+  flex: none; height: 28px; padding: 0 10px; border-radius: 14px; border: 1px solid var(--ws-line); background: transparent;
+  font: inherit; font-size: var(--fs-xs); font-weight: 600; color: var(--fg-secondary); cursor: pointer; white-space: nowrap;
+}
+.ws-form-chip.is-done { color: var(--fg-strong); background: var(--ws-field); }
+.ws-form-chip.is-done::before { content: "\2713\00a0"; }
+.ws-form-chip.is-skipped { color: var(--ws-muted); text-decoration: line-through; }
+.ws-form-chip.is-on { border-color: var(--fg-strong); color: var(--fg-strong); }
+.ws-form-chip:focus-visible, .ws-form-option:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.ws-form-stack { display: grid; }
+.ws-form-step { grid-area: 1 / 1; visibility: hidden; min-width: 0; }
+.ws-form-step.is-on { visibility: visible; }
+.ws-form-question { margin: 2px 0 2px; font-size: var(--fs-body, 16px); font-weight: 700; line-height: 1.35; color: var(--fg-strong); outline: none; }
+.ws-form-hint { margin: 0 0 8px; font-size: var(--fs-xs); color: var(--ws-muted); }
+.ws-form-options { display: flex; flex-direction: column; gap: 6px; }
+.ws-form-option, .ws-form-other {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 48px; box-sizing: border-box; padding: 10px 12px;
+  border: 1px solid var(--ws-line); border-radius: var(--round-md, 10px); background: var(--ws-panel);
+  font: inherit; text-align: left; color: var(--fg-strong); cursor: pointer;
+}
+.ws-form-option.is-on, .ws-form-other.is-on { border-color: var(--link); background: var(--ws-field); }
+.ws-form-mark { flex: none; width: 16px; height: 16px; margin-top: 2px; border: 1.5px solid var(--border-strong); border-radius: 50%; box-sizing: border-box; }
+.ws-form-option.is-multi .ws-form-mark { border-radius: 4px; }
+.ws-form-option.is-on .ws-form-mark, .ws-form-other.is-on .ws-form-mark { border: 5px solid var(--link); }
+.ws-form-option.is-multi.is-on .ws-form-mark { border: 0; background: var(--link); }
+.ws-form-option-words { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.ws-form-option-label { font-size: var(--fs-sm); font-weight: 600; color: var(--fg-strong); overflow-wrap: anywhere; }
+.ws-form-recommended { font-weight: 500; color: var(--ws-muted); }
+.ws-form-option-desc { font-size: var(--fs-xs); color: var(--fg-secondary); overflow-wrap: anywhere; }
+.ws-form-key { flex: none; font-size: var(--fs-xs); color: var(--ws-hint); }
+@media (hover: none) { .ws-form-key { visibility: hidden; } }
+.ws-form-other { align-items: center; cursor: text; }
+.ws-form-other-input { flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; font-size: var(--fs-sm); color: var(--fg-strong); outline: none; padding: 0; }
+.ws-form-review { display: flex; flex-direction: column; gap: 4px; }
+.ws-form-review-row {
+  display: flex; gap: 10px; align-items: baseline; padding: 8px 0; border: 0; border-bottom: 1px solid var(--ws-line);
+  background: transparent; font: inherit; text-align: left; cursor: pointer; color: inherit;
+}
+.ws-form-review-head { flex: none; width: 7.5em; font-size: var(--fs-xs); font-weight: 700; color: var(--fg-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-form-review-answer { font-size: var(--fs-sm); color: var(--fg-strong); overflow-wrap: anywhere; }
+.ws-form-review-answer.is-skipped { color: var(--ws-muted); }
+.ws-form-error { margin: 0; min-height: 1.2em; font-size: var(--fs-xs); color: var(--fg-error); }
+.ws-form-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ws-form-nav { display: inline-flex; gap: 8px; }
+.ws-form-foot .ws-btn-primary, .ws-form-foot .ws-btn-secondary { min-width: 84px; }
+.ws-form-summary { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.ws-form-summary-row { display: flex; gap: 10px; align-items: baseline; }
+.ws-form-summary dt { flex: none; width: 7.5em; font-size: var(--fs-xs); font-weight: 700; color: var(--fg-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-form-summary dd { margin: 0; font-size: var(--fs-sm); color: var(--fg-strong); overflow-wrap: anywhere; }
+.ws-form-summary dd.is-skipped { color: var(--ws-muted); }
+.ws-form-quiet { margin: 0; font-size: var(--fs-xs); color: var(--ws-muted); }
+.ws-form-answer-note { color: var(--ws-muted); font-size: var(--fs-sm); }

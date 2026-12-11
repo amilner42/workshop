@@ -849,6 +849,9 @@ defmodule Workshop.Store do
     reactions = reactions_of(ids)
     referenced = Map.new(raw, fn m -> {m.id, refs_in(m)} end)
     titles = referenced |> Map.values() |> List.flatten() |> Enum.uniq() |> thread_titles()
+    forms = Workshop.Forms.of_messages(ids)
+    asked = Map.new(forms, &{&1.message_id, &1})
+    answered = for f <- forms, f.answer_message_id, into: %{}, do: {f.answer_message_id, f}
     linked = Map.new(raw, fn m -> {m.id, links_in(m)} end)
 
     linked_titles =
@@ -863,6 +866,8 @@ defmodule Workshop.Store do
       |> Map.put(:reactions, Map.get(reactions, m.id, []))
       |> Map.put(:refs, refs_of(Map.fetch!(referenced, m.id), titles))
       |> Map.put(:links, Workshop.Docs.Links.of(Map.fetch!(linked, m.id), linked_titles))
+      |> Map.put(:form, Map.get(asked, m.id))
+      |> Map.put(:answers_form, Map.get(answered, m.id))
     end)
   end
 

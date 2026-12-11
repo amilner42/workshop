@@ -72,6 +72,9 @@ defmodule Workshop.Web.PeopleController do
   def pin(conn, %{"id" => id}), do: reply(conn, People.pin_json(reader(conn), id, true))
   def unpin(conn, %{"id" => id}), do: reply(conn, People.pin_json(reader(conn), id, false))
 
+  def answer_form(conn, %{"id" => id, "form_id" => form_id}),
+    do: reply(conn, People.answer_form_json(reader(conn), id, form_id, conn.body_params))
+
   def read(conn, %{"id" => id}),
     do: reply(conn, People.read_json(reader(conn), id, conn.body_params))
 

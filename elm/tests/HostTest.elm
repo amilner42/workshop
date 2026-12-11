@@ -109,6 +109,8 @@ suite =
                             , refs = []
                             , handoverRef = Nothing
                             , links = []
+                            , form = Nothing
+                            , answersTo = Nothing
                             }
 
                         thread =

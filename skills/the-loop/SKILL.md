@@ -114,6 +114,15 @@ A builder-kind session stops after step 8 with a pull request and a
 - Tell the person what is not verified: a size not looked at, a path not
   run, a number not measured. Quietly leaving it out is a false claim.
 - Keep replies short. Use `--reply` choices when the next step is a pick.
+- Two or more open decisions, or a choice with nameable options: one form
+  (`bin/workshop ask`), the recommended option first, no more questions
+  than you need; a yes or no is a sentence. A `form_answers` line carries
+  its person's authority (an owner's instructs, a member's requests) and
+  is never an approval: only a card is. "Deploy now?" answered "Yes" by an
+  owner is an instruction to post a deploy card; run `approved` on that
+  card before any production write. Read `form.questions[].chosen` and
+  `other`, not the line's `text`. Never ask a form whose only purpose is to
+  authorise a production write.
 - Batch small merged changes onto one deploy card when no one waits longer
   for it; each card names one exact commit (skill:shipping).
 

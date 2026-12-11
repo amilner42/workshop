@@ -50,6 +50,7 @@ A host embeds it as any page of its own: `init` on a Workshop address
 -}
 
 import Browser.Events
+import Dict
 import File exposing (File)
 import File.Select
 import Html exposing (Html)
@@ -57,6 +58,7 @@ import Html.Attributes as A exposing (class, classList, id)
 import Html.Events as E
 import Html.Keyed as Keyed
 import Json.Decode as D
+import Json.Encode as Enc
 import Set exposing (Set)
 import Task
 import Time
@@ -65,6 +67,7 @@ import Workshop.Api as W exposing (Author(..), Image, Message, Shortcut, Thread)
 import Workshop.Camera as WorkshopCamera
 import Workshop.Config exposing (Config)
 import Workshop.DocsPane as Docs
+import Workshop.Form as Form
 import Workshop.Http as Api
 import Workshop.Icon as Icon
 import Workshop.QueriesPane as Q
@@ -119,6 +122,18 @@ port workshopGuard : Bool -> Cmd msg
 knowledge base address shows the docs, at their address.
 -}
 port workshopReplace : String -> Cmd msg
+
+
+{-| A half-answered form kept in this browser (`localStorage`): a value
+of "" forgets it.
+-}
+port workshopStash : { key : String, value : String } -> Cmd msg
+
+
+{-| Ask for a kept form: `workshop.js` answers on `workshopIn` as
+`{type: "stash", payload: {key, value}}`.
+-}
+port workshopUnstash : String -> Cmd msg
 
 
 
@@ -253,6 +268,9 @@ type alias Model =
     -- The runs the charts in messages share (`Workshop.QueriesPane`'s:
     -- asked when a chart comes into view, the run door's cache and budget).
     , chat : Q.Model
+
+    -- The forms being answered here (by form id): their step and picks.
+    , formDrafts : Dict.Dict Int Form.Draft
     , docsOpen : Bool
 
     -- The library's skills (docs/workshop.md, "Skills"): how many the
@@ -525,6 +543,7 @@ initPlain config at =
             , who = Nothing
             , docs = Nothing
             , chat = Q.init
+            , formDrafts = Dict.empty
             , docsOpen = False
             , skillsCount = 0
             , skills = Nothing
@@ -865,6 +884,8 @@ type Msg
     | Ignore
     | DocsMsg Docs.Msg
     | ChatMsg Q.Msg
+    | FormMsg Int Int Form.Msg
+    | FormSent Int (Result Api.Error Message)
     | SkillsMsg Skills.Msg
 
 
@@ -1067,7 +1088,28 @@ updatePage msg model =
                             , below = 0
                         }
                 in
-                ( landed, Cmd.batch [ workshopScroll "bottom", markNewest landed ], NoOut )
+                ( landed
+                , Cmd.batch
+                    (workshopScroll "bottom"
+                        :: markNewest landed
+                        -- Each open form's draft, if this browser kept one.
+                        :: List.filterMap
+                            (\m ->
+                                case m.form of
+                                    Just f ->
+                                        if f.state == "open" && not (Dict.member f.id model.formDrafts) then
+                                            Just (workshopUnstash (Form.stashKey model.me f.id))
+
+                                        else
+                                            Nothing
+
+                                    Nothing ->
+                                        Nothing
+                            )
+                            page.messages
+                    )
+                , NoOut
+                )
 
         GotThread (Err err) ->
             refused err { model | threadLoad = Failed }
@@ -1673,6 +1715,21 @@ updatePage msg model =
         SkillsMsg m ->
             ( { model | skills = Maybe.map (Skills.update m) model.skills }, Cmd.none, NoOut )
 
+        FormMsg threadId formId fmsg ->
+            formMsg threadId formId fmsg model
+
+        FormSent formId (Ok asked) ->
+            ( { model | formDrafts = Dict.remove formId model.formDrafts } |> replaceMessage asked
+            , workshopStash { key = Form.stashKey model.me formId, value = "" }
+            , NoOut
+            )
+
+        FormSent formId (Err err) ->
+            ( { model | formDrafts = Dict.update formId (Maybe.map (\d -> { d | sending = False, error = Just (Api.errorMessage err) })) model.formDrafts }
+            , Cmd.none
+            , NoOut
+            )
+
         ChatMsg m ->
             let
                 ( next, cmd, _ ) =
@@ -2203,6 +2260,31 @@ incoming value model =
             case D.decodeValue (D.list File.decoder) payload of
                 Ok (f :: more) ->
                     attach (f :: more) model
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        -- A form half-answered in this browser before, asked back.
+        Ok ( "stash", payload ) ->
+            case D.decodeValue (D.map2 Tuple.pair (D.field "key" D.string) (D.field "value" (D.nullable D.string))) payload of
+                Ok ( key, Just kept ) ->
+                    case
+                        if String.startsWith ("workshop-form-" ++ model.me ++ "-") key then
+                            String.toInt (String.dropLeft (String.length ("workshop-form-" ++ model.me ++ "-")) key)
+
+                        else
+                            Nothing
+                    of
+                        Just formId ->
+                            case ( Dict.get formId model.formDrafts, Form.decodeDraft kept ) of
+                                ( Nothing, Just draft ) ->
+                                    ( { model | formDrafts = Dict.insert formId draft model.formDrafts }, Cmd.none, NoOut )
+
+                                _ ->
+                                    ( model, Cmd.none, NoOut )
+
+                        Nothing ->
+                            ( model, Cmd.none, NoOut )
 
                 _ ->
                     ( model, Cmd.none, NoOut )
@@ -4479,7 +4561,7 @@ messageView model m =
     Html.div [ class "ws-msg-row", msgId m, classList [ ( "is-picked", model.reacting == Just m.id ) ] ]
         [ Html.div
             [ class "ws-msg"
-            , classList [ ( "is-new", Set.member m.id model.arrived ), ( "is-aside", m.aside ) ]
+            , classList [ ( "is-new", Set.member m.id model.arrived ), ( "is-aside", m.aside ), ( "has-form", m.form /= Nothing ) ]
             , id ("ws-m-" ++ String.fromInt m.id)
             ]
             ((if m.aside then
@@ -4488,17 +4570,131 @@ messageView model m =
               else
                 []
              )
-                ++ (if String.isEmpty m.body then
-                        []
+                ++ (case m.form of
+                        Just f ->
+                            [ Form.view
+                                { toMsg = FormMsg m.threadId f.id
+                                , answeredLine =
+                                    "Answered"
+                                        ++ (f.answeredBy |> Maybe.map (\n -> " by " ++ n) |> Maybe.withDefault "")
+                                        ++ (f.answeredAt |> Maybe.map (\at -> " · " ++ clock model.zone at) |> Maybe.withDefault "")
+                                }
+                                f
+                                (Dict.get f.id model.formDrafts |> Maybe.withDefault Form.empty)
+                            ]
 
-                    else
-                        bodyView model m
+                        Nothing ->
+                            if m.answersTo /= Nothing then
+                                [ Html.p [ class "ws-text ws-form-answer-note" ] [ Html.text "Answered the questions above." ] ]
+
+                            else if String.isEmpty m.body then
+                                []
+
+                            else
+                                bodyView model m
                    )
                 ++ imagesView 240 m.images
                 ++ reactionsView model m
             )
         , reactButton model m
         ]
+
+
+{-| A form's message: a pick, a word, a step (focus follows to the new
+question), a key, or Send. The draft is kept in this browser as it
+changes, so a reload or leaving the thread loses nothing.
+-}
+formMsg : Int -> Int -> Form.Msg -> Model -> ( Model, Cmd Msg, Out )
+formMsg threadId formId fmsg model =
+    let
+        found =
+            model.current
+                |> Maybe.map .messages
+                |> Maybe.withDefault []
+                |> List.filterMap .form
+                |> List.filter (\f -> f.id == formId)
+                |> List.head
+
+        draft =
+            Dict.get formId model.formDrafts |> Maybe.withDefault Form.empty
+    in
+    case found of
+        Nothing ->
+            ( model, Cmd.none, NoOut )
+
+        Just form ->
+            let
+                count =
+                    List.length form.questions
+
+                single =
+                    count == 1
+
+                -- A key, as the step it stands for.
+                resolved =
+                    case fmsg of
+                        Form.Key key ->
+                            case ( key, String.toInt key ) of
+                                ( _, Just d ) ->
+                                    case List.drop draft.step form.questions |> List.head |> Maybe.andThen (\q -> List.drop (d - 1) q.options |> List.head) of
+                                        Just o ->
+                                            Just (Form.Choose draft.step o.label)
+
+                                        Nothing ->
+                                            Nothing
+
+                                ( "Enter", _ ) ->
+                                    if single || draft.step >= count then
+                                        Just Form.Send
+
+                                    else
+                                        Just (Form.Step (draft.step + 1))
+
+                                ( "ArrowRight", _ ) ->
+                                    Just (Form.Step (draft.step + 1))
+
+                                ( "ArrowLeft", _ ) ->
+                                    Just (Form.Step (draft.step - 1))
+
+                                _ ->
+                                    Nothing
+
+                        other ->
+                            Just other
+            in
+            case resolved of
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+                Just Form.Send ->
+                    ( { model | formDrafts = Dict.insert formId { draft | sending = True, error = Nothing } model.formDrafts }
+                    , Api.post model.config
+                        (model.config.apiBase ++ "/threads/" ++ String.fromInt threadId ++ "/forms/" ++ String.fromInt formId ++ "/answer")
+                        (Enc.object [ ( "answers", Form.encodeAnswers form draft ) ])
+                        (D.field "message" W.messageDecoder)
+                        (FormSent formId)
+                    , NoOut
+                    )
+
+                Just m ->
+                    let
+                        next =
+                            Form.update form m draft
+
+                        stepped =
+                            next.step /= draft.step
+                    in
+                    ( { model | formDrafts = Dict.insert formId next model.formDrafts }
+                    , Cmd.batch
+                        [ workshopStash { key = Form.stashKey model.me formId, value = Form.encodeDraft next }
+                        , if stepped then
+                            workshopFocus ("ws-form-" ++ String.fromInt formId ++ "-q-" ++ String.fromInt next.step)
+
+                          else
+                            Cmd.none
+                        ]
+                    , NoOut
+                    )
 
 
 {-| A message's words: text with its tags and references as chips, and up

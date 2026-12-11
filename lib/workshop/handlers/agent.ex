@@ -383,6 +383,104 @@ defmodule Workshop.Handlers.Agent do
     end
   end
 
+  @doc """
+  `POST forms {thread_id, intro?, questions}`: a form of 1 to 10 questions
+  in a thread the agent may write in (the deployer any, a builder its own;
+  403 otherwise), carried by a text message whose words are its
+  plain-text copy (docs/workshop.md, "Questions in the chat"). At most
+  `Workshop.Forms.max_open/0` open forms a thread (409 `forms_open`) and
+  `Workshop.Forms.per_hour/0` forms an hour an agent (429). `{form_id,
+  message}`.
+  """
+  def ask_json(agent, body) do
+    with %{} <- body || {:error, invalid("That is not a request.")},
+         {:ok, thread} <- find_thread(form_thread_id(body["thread_id"])),
+         :ok <- owns(agent, thread),
+         {:ok, form} <- validated(Workshop.Forms.check(body)),
+         :ok <- form_rate(agent),
+         {:ok, made, message} <-
+           asked(
+             Workshop.Forms.ask(thread.id, form, fn ->
+               post_in_store(%{
+                 thread_id: thread.id,
+                 user_id: nil,
+                 kind: "text",
+                 body: Workshop.Forms.words(form),
+                 replies: [],
+                 card: nil,
+                 answer_of: nil,
+                 uploads: [],
+                 agent_id: store_id(agent)
+               })
+             end)
+           ) do
+      message = @store.message(message.id) || message
+      People.announce_message(thread, message, nil)
+
+      {:ok,
+       ok([
+         {"form_id", made.id},
+         {"message", Wire.agent_message_json(message, thread.title)}
+       ])}
+    end
+  end
+
+  defp form_thread_id(n) when is_integer(n), do: n
+  defp form_thread_id(raw) when is_binary(raw), do: parse_int(raw, 0)
+  defp form_thread_id(_), do: 0
+
+  defp form_rate(agent) do
+    if Workshop.Limiter.allow([
+         {"workshop_forms:#{store_id(agent) || "deployer"}:hour", Workshop.Forms.per_hour(), 3600}
+       ]) == :ok,
+       do: :ok,
+       else:
+         {:error,
+          {:limited, "forms_limited", "#{Workshop.Forms.per_hour()} forms an hour at most.", 3600}}
+  end
+
+  defp asked({:ok, made, message}), do: {:ok, made, message}
+
+  defp asked({:error, :full}),
+    do:
+      {:error,
+       {:conflict, "forms_open",
+        "This thread has #{Workshop.Forms.max_open()} open forms: wait for an answer, or withdraw one."}}
+
+  defp asked({:error, e}), do: {:error, e}
+
+  @doc """
+  `POST forms/:id/withdraw`: an open form taken back by the agent that may
+  write in its thread; it reads "Withdrawn" for everyone. 409 `closed` once
+  answered or withdrawn. `{form_id, state}`.
+  """
+  def withdraw_form_json(agent, raw_id) do
+    with {:ok, id} <- bounded_or_404(raw_id),
+         %{} = form <- Workshop.Forms.get(id) || {:error, Rules.not_found()},
+         {:ok, thread} <- find_thread(form.thread_id),
+         :ok <- owns(agent, thread) do
+      case Workshop.Forms.withdraw(id) do
+        :ok ->
+          message = @store.message(form.message_id)
+
+          if message,
+            do: @store.announce({:thread, thread.id, "card", Wire.message_json(message, nil)})
+
+          {:ok, ok([{"form_id", id}, {"state", "withdrawn"}])}
+
+        {:error, :closed} ->
+          {:error, {:conflict, "closed", "That form is answered or withdrawn already."}}
+      end
+    end
+  end
+
+  defp bounded_or_404(raw) do
+    case bounded(raw) do
+      {:ok, id} -> {:ok, id}
+      :error -> {:error, Rules.not_found()}
+    end
+  end
+
   defp post_kind("text"), do: {:ok, "text"}
   defp post_kind("status"), do: {:ok, "status"}
   defp post_kind(_), do: {:error, invalid("A kind is text or status.")}

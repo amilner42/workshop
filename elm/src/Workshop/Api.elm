@@ -4,6 +4,9 @@ module Workshop.Api exposing
     , Author(..)
     , Card
     , DocEvent
+    , Form
+    , FormAnswer
+    , FormQuestion
     , Image
     , Link
     , Listing
@@ -30,6 +33,7 @@ module Workshop.Api exposing
     , fetchAll
     , fetchThread
     , fetchThreads
+    , formDecoder
     , linkDecoder
     , listingDecoder
     , markRead
@@ -196,7 +200,83 @@ type alias Message =
     , refs : List ThreadRef
     , handoverRef : Maybe String
     , links : List Link
+
+    -- A form of questions the agent asked with this message; the form a
+    -- person's message answers (docs/client.md, "Questions in the chat").
+    , form : Maybe Form
+    , answersTo : Maybe Int
     }
+
+
+{-| An agent's questions: each a short header, the question, 2 to 4
+options (the first maybe recommended), one answer or several (`multi`),
+and always the person's own words. `state` is open, answered or
+withdrawn; `answers` one a question once answered.
+-}
+type alias Form =
+    { id : Int
+    , intro : Maybe String
+    , questions : List FormQuestion
+    , state : String
+    , answers : List FormAnswer
+    , answeredAt : Maybe Int
+    , answeredBy : Maybe String
+    }
+
+
+type alias FormQuestion =
+    { header : String
+    , question : String
+    , multi : Bool
+    , options : List { label : String, description : Maybe String, recommended : Bool }
+    }
+
+
+type alias FormAnswer =
+    { choices : List String, other : Maybe String, skipped : Bool }
+
+
+formDecoder : Decoder Form
+formDecoder =
+    D.map7 Form
+        (D.field "id" D.int)
+        (D.oneOf [ D.field "intro" (D.nullable D.string), D.succeed Nothing ])
+        (D.field "questions"
+            (D.list
+                (D.map4 FormQuestion
+                    (D.field "header" D.string)
+                    (D.field "question" D.string)
+                    (D.oneOf [ D.field "multi" D.bool, D.succeed False ])
+                    (D.field "options"
+                        (D.list
+                            (D.map3 (\l d r -> { label = l, description = d, recommended = r })
+                                (D.field "label" D.string)
+                                (D.oneOf [ D.field "description" (D.nullable D.string), D.succeed Nothing ])
+                                (D.oneOf [ D.field "recommended" D.bool, D.succeed False ])
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        (D.oneOf [ D.field "state" D.string, D.succeed "open" ])
+        (D.oneOf
+            [ D.field "answers"
+                (D.nullable
+                    (D.list
+                        (D.map3 FormAnswer
+                            (D.oneOf [ D.field "choices" (D.list D.string), D.succeed [] ])
+                            (D.oneOf [ D.field "other" (D.nullable D.string), D.succeed Nothing ])
+                            (D.oneOf [ D.field "skipped" D.bool, D.succeed False ])
+                        )
+                    )
+                )
+                |> D.map (Maybe.withDefault [])
+            , D.succeed []
+            ]
+        )
+        (D.oneOf [ D.field "answered_at_ms" (D.nullable D.int), D.succeed Nothing ])
+        (D.oneOf [ D.at [ "answered_by", "name" ] D.string |> D.map Just, D.succeed Nothing ])
 
 
 {-| A doc, a view or a saved query a message's words reference
@@ -458,10 +538,12 @@ messageDecoder =
                     (D.oneOf [ D.field "reactions" (D.list reactionDecoder), D.succeed [] ])
                     |> D.andThen
                         (\withReactions ->
-                            D.map3 withReactions
+                            D.map5 withReactions
                                 (D.oneOf [ D.field "refs" (D.list threadRefDecoder), D.succeed [] ])
                                 (D.oneOf [ D.field "handover_ref" (D.nullable D.string), D.succeed Nothing ])
                                 (D.oneOf [ D.field "links" (D.list linkDecoder), D.succeed [] ])
+                                (D.oneOf [ D.field "form" (D.nullable formDecoder), D.succeed Nothing ])
+                                (D.oneOf [ D.field "answers_to" (D.nullable D.int), D.succeed Nothing ])
                         )
             )
 
