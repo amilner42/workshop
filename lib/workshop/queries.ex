@@ -63,7 +63,7 @@ defmodule Workshop.Queries do
   defp relabel(ok), do: ok
 
   def check_sql(raw) when is_binary(raw) do
-    sql = raw |> String.replace("\r\n", "\n") |> String.trim()
+    sql = raw |> String.replace("\r\n", "\n") |> String.replace("\r", "\n") |> String.trim()
 
     cond do
       sql == "" -> {:error, "A query needs its SQL."}
@@ -94,8 +94,9 @@ defmodule Workshop.Queries do
 
   defp skip_comments(sql) do
     case String.trim_leading(sql) do
+      # Postgres ends a line comment at a newline or a carriage return.
       "--" <> rest ->
-        case String.split(rest, "\n", parts: 2) do
+        case String.split(rest, ["\n", "\r"], parts: 2) do
           [_, after_line] -> skip_comments(after_line)
           _ -> ""
         end

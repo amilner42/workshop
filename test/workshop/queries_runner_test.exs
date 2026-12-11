@@ -646,4 +646,12 @@ defmodule Workshop.QueriesRunnerTest do
     assert nested =~ ~S(\u0000number:1,\"evil\":2)
     refute top == ~s(1,"evil":2)
   end
+
+  test "a carriage return ends a line comment, as Postgres has it" do
+    sql = "-- x\rDELETE FROM users WHERE id IN\n(select 1)"
+    refute Workshop.Queries.query_start?(sql)
+    assert Workshop.Queries.check_sql(sql) == {:error, Workshop.Queries.not_a_query()}
+    assert Runner.run(sql) == {:error, Workshop.Queries.not_a_query()}
+    assert {:ok, %{rows: [[1]]}} = Runner.run("-- the count\rSELECT 1 AS n")
+  end
 end

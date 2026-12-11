@@ -61,8 +61,11 @@ type alias Column =
     { tag : String, count : Int, docs : List Card, more : Maybe String }
 
 
+{-| A board: its columns (at most 50 tags, then none) and how many tags
+its scope has in all.
+-}
 type alias Board =
-    { slug : String, columns : List Column }
+    { slug : String, columns : List Column, inScope : Int }
 
 
 type Load a
@@ -141,7 +144,7 @@ cardDecoder =
 
 boardDecoder : String -> D.Decoder Board
 boardDecoder slug =
-    D.map (Board slug)
+    D.map2 (Board slug)
         (D.field "columns"
             (D.list
                 (D.map4 Column
@@ -152,6 +155,7 @@ boardDecoder slug =
                 )
             )
         )
+        (D.oneOf [ D.field "tags_in_scope" D.int, D.succeed 0 ])
 
 
 {-| The saved view named, once the views have come.
@@ -481,55 +485,67 @@ boardView ctx model chip wrap =
             [ Html.p [ class "ws-kn-refused" ] [ Html.text e ] ]
 
         Got b ->
-            [ Html.div [ class "ws-board", id "ws-board" ]
-                (List.map
-                    (\c ->
-                        let
-                            open =
-                                Set.member c.tag model.open
-                        in
-                        Html.section [ class "ws-board-col", classList [ ( "is-open", open ) ], id ("ws-board-col-" ++ c.tag) ]
-                            [ Html.header [ class "ws-board-head" ]
-                                [ if c.tag == "none" then
-                                    Html.span [ class "ws-doc-tag" ] [ Html.span [ class "ws-doc-dot is-grey" ] [], Html.text "none" ]
+            (let
+                tagColumns =
+                    List.length (List.filter (\c -> c.tag /= "none") b.columns)
+             in
+             if b.inScope > tagColumns then
+                [ Html.p [ class "ws-doc-meta ws-board-capped", id "ws-board-capped" ]
+                    [ Html.text ("Showing the first " ++ String.fromInt tagColumns ++ " of " ++ String.fromInt b.inScope) ]
+                ]
 
-                                  else
-                                    chip c.tag
-                                , Html.span [ class "ws-board-count" ] [ Html.text (String.fromInt c.count) ]
-                                ]
-                            , if c.docs == [] then
-                                Html.p [ class "ws-board-empty" ] [ Html.text "Nothing here." ]
+             else
+                []
+            )
+                ++ [ Html.div [ class "ws-board", id "ws-board" ]
+                        (List.map
+                            (\c ->
+                                let
+                                    open =
+                                        Set.member c.tag model.open
+                                in
+                                Html.section [ class "ws-board-col", classList [ ( "is-open", open ) ], id ("ws-board-col-" ++ c.tag) ]
+                                    [ Html.header [ class "ws-board-head" ]
+                                        [ if c.tag == "none" then
+                                            Html.span [ class "ws-doc-tag" ] [ Html.span [ class "ws-doc-dot is-grey" ] [], Html.text "none" ]
 
-                              else
-                                Html.ul [ class "ws-board-cards" ]
-                                    (List.map
-                                        (\d ->
-                                            Html.li [ class "ws-board-card" ]
-                                                [ Html.a [ class "ws-doc-row ws-board-link", A.href (Route.toPath ctx.config.pageBase (Route.Docs (DocPage d.slug))) ]
-                                                    [ Html.span [ class "ws-doc-row-title" ] [ Html.text d.title ]
-                                                    , Html.span [ class "ws-doc-row-meta" ]
-                                                        (List.map chip (List.filter (\t -> t /= c.tag) d.tags) ++ [ Html.span [ class "ws-doc-row-by" ] [ Html.text d.by ] ])
-                                                    ]
-                                                ]
-                                        )
-                                        c.docs
-                                    )
-                            , if c.count > 3 && not open then
-                                Html.button [ A.type_ "button", class "ws-link-btn ws-board-all", E.onClick (wrap (ShowAll c.tag)) ] [ Html.text ("Show all " ++ String.fromInt c.count) ]
+                                          else
+                                            chip c.tag
+                                        , Html.span [ class "ws-board-count" ] [ Html.text (String.fromInt c.count) ]
+                                        ]
+                                    , if c.docs == [] then
+                                        Html.p [ class "ws-board-empty" ] [ Html.text "Nothing here." ]
 
-                              else
-                                Html.text ""
-                            , if c.more /= Nothing then
-                                Html.button [ A.type_ "button", class "ws-link-btn ws-board-more", E.onClick (wrap (ShowAll c.tag)) ]
-                                    [ Html.text ("More (" ++ String.fromInt (c.count - List.length c.docs) ++ ")") ]
+                                      else
+                                        Html.ul [ class "ws-board-cards" ]
+                                            (List.map
+                                                (\d ->
+                                                    Html.li [ class "ws-board-card" ]
+                                                        [ Html.a [ class "ws-doc-row ws-board-link", A.href (Route.toPath ctx.config.pageBase (Route.Docs (DocPage d.slug))) ]
+                                                            [ Html.span [ class "ws-doc-row-title" ] [ Html.text d.title ]
+                                                            , Html.span [ class "ws-doc-row-meta" ]
+                                                                (List.map chip (List.filter (\t -> t /= c.tag) d.tags) ++ [ Html.span [ class "ws-doc-row-by" ] [ Html.text d.by ] ])
+                                                            ]
+                                                        ]
+                                                )
+                                                c.docs
+                                            )
+                                    , if c.count > 3 && not open then
+                                        Html.button [ A.type_ "button", class "ws-link-btn ws-board-all", E.onClick (wrap (ShowAll c.tag)) ] [ Html.text ("Show all " ++ String.fromInt c.count) ]
 
-                              else
-                                Html.text ""
-                            ]
-                    )
-                    b.columns
-                )
-            ]
+                                      else
+                                        Html.text ""
+                                    , if c.more /= Nothing then
+                                        Html.button [ A.type_ "button", class "ws-link-btn ws-board-more", E.onClick (wrap (ShowAll c.tag)) ]
+                                            [ Html.text ("More (" ++ String.fromInt (c.count - List.length c.docs) ++ ")") ]
+
+                                      else
+                                        Html.text ""
+                                    ]
+                            )
+                            b.columns
+                        )
+                   ]
 
 
 {-| A view's settings: its name, the tags a doc must carry, edited within,
